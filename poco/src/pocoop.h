@@ -287,7 +287,6 @@ extern const Op_type po_ccall_ops[];
 extern const Op_type po_con_ops[];
 extern const Op_type po_add_offset_ops[];
 extern const Op_type po_neg_ops[];
-extern const Op_type po_not_ops[];
 extern const Op_type po_comp_ops[];
 extern const Op_type po_dupe_ops[];
 

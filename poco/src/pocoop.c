@@ -1481,8 +1481,6 @@ const Op_type po_add_offset_ops[NUM_IDOS] =
 	SE(OP_ADD_IOFFSET, OP_ADD_LOFFSET, OP_BAD, OP_BAD, OP_BAD, OP_BAD, OP_BAD, OP_BAD, OP_BAD);
 const Op_type po_neg_ops[NUM_IDOS] =
 	SE(OP_INEG, OP_LNEG, OP_DNEG, OP_BAD, OP_BAD, OP_BAD, OP_BAD, OP_BAD, OP_BAD);
-const Op_type po_not_ops[NUM_IDOS] =
-	SE(OP_INOT, OP_LNOT, OP_BAD, OP_BAD, OP_BAD, OP_BAD, OP_BAD, OP_BAD, OP_BAD);
 const Op_type po_comp_ops[NUM_IDOS] =
 	SE(OP_ICOMP, OP_LCOMP, OP_BAD, OP_BAD, OP_BAD, OP_BAD, OP_BAD, OP_BAD, OP_BAD);
 const Op_type po_dupe_ops[NUM_IDOS] =

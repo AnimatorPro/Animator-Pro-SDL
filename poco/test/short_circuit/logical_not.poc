@@ -1,0 +1,62 @@
+/* ! works on any scalar as in C: !e is (e == 0), and an int. */
+/* check() ends the run with an out-of-bounds store when a case fails, so the
+ * CLI exits non-zero and the failing case is printed first. */
+void check(int ok, char* what)
+{
+	int trap[1];
+	int i = 1;
+
+	if (!ok) {
+		printf("FAIL: %s\n", what);
+		trap[i] = 0;
+	}
+}
+
+struct point {
+	int x;
+};
+
+int x_or_zero(struct point* p)
+{
+	if (!p || p->x == 0) {
+		return 0;
+	}
+	return p->x;
+}
+
+main()
+{
+	char* p = "abc";
+	char* np = NULL;
+	struct point pt;
+	long l7 = 7L;
+	long l0 = 0L;
+	double half = 0.5;
+	double d0 = 0.0;
+	int i5 = 5;
+	char buf[32];
+
+	check(!p == 0, "!p on a non-null pointer");
+	check(!np == 1, "!p on a null pointer");
+	check(!!p == 1, "!!p");
+	pt.x = 9;
+	check(x_or_zero(&pt) == 9, "!p || p->x with a pointer");
+	check(x_or_zero(NULL) == 0, "!p || p->x with NULL does not dereference");
+
+	check(!half == 0, "!0.5");
+	check(!d0 == 1, "!0.0");
+	check(!!half == 1, "!!0.5");
+	check(!l7 == 0, "!7L");
+	check(!l0 == 1, "!0L");
+	check(!i5 == 0, "!5");
+	check(!0 == 1, "!0 constant");
+	check(!0.5 == 0, "!0.5 constant");
+
+	check(sizeof(!l7) == sizeof(int), "! on a long gives an int");
+	check(sizeof(!half) == sizeof(int), "! on a double gives an int");
+	check(sizeof(!p) == sizeof(int), "! on a pointer gives an int");
+
+	sprintf(buf, "%d %d %d %d", !l0, !half, !np, !p);
+	check(strcmp(buf, "1 0 1 0") == 0, "results print as int");
+	printf("logical_not_works_on_pointer_long_and_double OK\n");
+}
