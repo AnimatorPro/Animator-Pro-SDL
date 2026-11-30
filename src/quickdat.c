@@ -331,6 +331,31 @@ static Smu_button_list home_smblist[] = {
 	{"undo", {&qmu_undo_sel}},
 };
 
+#ifdef UI_CLASS_SPIKE
+#include "uiclass.h"
+
+/* Spike n-01-01: open and close the home panel outside its menu loop, with
+ * its button texts loaded, for test_ui_class_spike. */
+static void* spike_ss;
+
+Errcode spike_open_quick_menu(void)
+{
+	Errcode err;
+
+	err = soft_buttons("home_panel", home_smblist, Array_els(home_smblist), &spike_ss);
+	if (err < Success) {
+		return err;
+	}
+	return open_menu(vb.screen, &quick_menu, NULL, NULL);
+}
+
+void spike_close_quick_menu(void)
+{
+	close_menu(&quick_menu);
+	smu_free_scatters(&spike_ss);
+}
+#endif
+
 Errcode go_quick_menu(void)
 {
 	Errcode err;

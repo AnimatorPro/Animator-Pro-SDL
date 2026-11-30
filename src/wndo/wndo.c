@@ -10,6 +10,9 @@
 #include "ptrmacro.h"
 #include "reqlib.h"
 #include "wndo.h"
+#ifdef UI_CLASS_SPIKE
+#include "uiclass.h"
+#endif
 
 typedef void (*Bhblit)(Raster* behind, Coor x, Coor y, Raster* rast, Coor rx, Coor ry, Ucoor width,
 					   Ucoor height);
@@ -646,7 +649,14 @@ Errcode open_wndo(Wndo** pw, WndoInit* wi)
 			goto error;
 		}
 	} else {
-		if ((err = pj_open_bytemap((Rasthdr*)&w->behind, (Bytemap*)&w->behind)) < 0) {
+#ifdef UI_CLASS_SPIKE
+		/* Backing store of windows on a tagged screen carries classes. */
+		if (pj_uiclass_plane((Raster*)ws->viscel) != NULL) {
+			err = pj_open_tagged_bytemap((Rasthdr*)&w->behind, (Bytemap*)&w->behind);
+		} else
+#endif
+			err = pj_open_bytemap((Rasthdr*)&w->behind, (Bytemap*)&w->behind);
+		if (err < 0) {
 			goto error;
 		}
 	}

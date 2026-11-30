@@ -6,6 +6,35 @@
 #include "rastcurs.h"
 #include "resource.h"
 #include "picfile.h"
+#ifdef UI_CLASS_SPIKE
+#include "procblit.h"
+#include "uiclass.h"
+
+/* The cursor is a sprite drawn by the presentation step, through the UI
+ * table; nothing is written into the screen. */
+static void set_sprite(Rastcursor* rc)
+{
+	Cursorcel* r = rc->cel;
+
+	pj_uiclass_sprite_set((Raster*)r, icb.cx - r->x, icb.cy - r->y, get_cursor_xlat()->xlat);
+}
+
+void show_rastcursor(Cursorhdr* rastcursor)
+{
+	set_sprite((Rastcursor*)rastcursor);
+}
+
+void hide_rastcursor(Cursorhdr* rastcursor)
+{
+	(void)rastcursor;
+	pj_uiclass_sprite_hide();
+}
+
+void move_rastcursor(Cursorhdr* rastcursor)
+{
+	set_sprite((Rastcursor*)rastcursor);
+}
+#else
 
 /*************************************************/
 
@@ -76,3 +105,4 @@ void move_rastcursor(Cursorhdr* rastcursor)
 	abprocblit(r, 0, 0, vb.screen->viscel, cx, cy, w, h, save, 0, 0, tbli_xlatline,
 			   get_cursor_xlat());
 }
+#endif /* UI_CLASS_SPIKE */

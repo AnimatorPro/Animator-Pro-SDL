@@ -136,6 +136,11 @@ STATIC_ASSERT(wndo, OFFSET(Wndo, cmap) == OFFSET(Rcel, cmap));
 
 #define WNDO_MUCOLORS 0x0001 /* this window wants to use the menucolors */
 #define WNDO_HIDDEN 0x0002   /* window is in "hidden state" */
+#ifdef UI_CLASS_SPIKE
+#define WNDO_UICLASS 0x0010 /* drawing in this window writes UI-class pixels */
+/* uiwndo.c: route a UI-class window's library through class scopes */
+void uiwndo_wrap_lib(Wndo* w);
+#endif
 #define WNDO_BACKDROP                                     \
 	0x0004 /* window is a backdrop window that does not   \
 			* save screen behind it and may not be opened \
@@ -253,6 +258,12 @@ typedef struct wscreen {
 #define MC_WHITE 2
 #define MC_BRIGHT 3
 #define MC_RED 4
+
+#ifdef UI_CLASS_SPIKE
+/* mucolors.c: the indices (and their colours) mc_colors[] held for scripts
+ * before the class plane; for GetMenuColors and the POE host table. */
+void legacy_mucolors(Wscreen* s, Pixel* out, Rgb3* rgbs);
+#endif
 
 /* these can be used as field names on a wscreen */
 

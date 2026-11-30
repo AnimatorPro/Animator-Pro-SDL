@@ -217,6 +217,9 @@ static Errcode open_menuwndo(Wscreen* screen, Menuhdr* mh, Wndo* over)
 		wi.screen = screen;
 		wi.extrabuf = sizeof(Menuwndo) - sizeof(Wndo); /* alloc a Menuwndo */
 		wi.flags |= (WNDO_NOCLEAR | WNDO_MUCOLORS);
+#ifdef UI_CLASS_SPIKE
+		wi.flags |= WNDO_UICLASS;
+#endif
 		wi.over = over;
 		if (mh->cursor == NULL) {
 			wi.cursor = screen->menu_cursor;

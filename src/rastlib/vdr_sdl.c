@@ -13,6 +13,7 @@
 #include "rastcall.h"
 #include "rastlib.h"
 #include "vdevcall.h"
+#include "uiclass.h"
 
 // shared space for all the SDL structures and queries
 #include "pj_sdl.h"
@@ -28,6 +29,11 @@ static Errcode sdl_open_graphics(Vdevice* vd, LibRast* r, LONG w, LONG h, USHORT
 
 static Errcode sdl_close_graphics(Vdevice* vd);
 static Rastlib* get_sdl_lib(void);
+
+#ifdef UI_CLASS_SPIKE
+static void* s_planes = NULL;
+static void sdl_convert_classes(void* pixels, int pitch);
+#endif
 
 static struct vdevice_lib sdl_device_library = {
 	sdl_detect,
@@ -184,7 +190,14 @@ static Errcode sdl_open_graphics(Vdevice* vd, Raster* r, LONG w, LONG h, USHORT 
 		return Err_no_renderer;
 	}
 
+#ifdef UI_CLASS_SPIKE
+	/* Index plane and class plane in one buffer, rows of exactly w bytes:
+	 * the class plane starts at pixels + w * h. */
+	s_planes = SDL_calloc(2, (size_t)w * h);
+	s_surface = s_planes ? SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_INDEX8, s_planes, w) : NULL;
+#else
 	s_surface = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_INDEX8);
+#endif
 	if (!s_surface) {
 		SDL_Log("Failed to allocate main windows surface: %s", SDL_GetError());
 		return Err_no_surface;
@@ -209,6 +222,11 @@ static Errcode sdl_open_graphics(Vdevice* vd, Raster* r, LONG w, LONG h, USHORT 
 	r->hw.bm.bp[0] = s_surface->pixels;
 	r->hw.bm.bpr = s_surface->pitch;
 	r->type = vd->first_rtype;
+#ifdef UI_CLASS_SPIKE
+	r->hw.bm.psize = (ULONG)s_surface->pitch * h;
+	pj_uiclass_set_screen(r);
+	pj_sdl_convert = sdl_convert_classes;
+#endif
 
 	return Success;
 }
@@ -231,6 +249,11 @@ static Errcode sdl_close_graphics(Vdevice* vd)
 		SDL_DestroySurface(s_surface);
 		s_surface = NULL;
 	}
+#ifdef UI_CLASS_SPIKE
+	SDL_free(s_planes);
+	s_planes = NULL;
+	pj_uiclass_set_screen(NULL);
+#endif
 
 	if (renderer) {
 		SDL_DestroyRenderer(renderer);
@@ -278,6 +301,21 @@ static void sdl_set_colors(Raster* r, LONG start, LONG count, void* cbuf)
 	}
 }
 
+#ifdef UI_CLASS_SPIKE
+static void sdl_convert_classes(void* pixels, int pitch)
+{
+	uint32_t pic[256];
+	int i;
+
+	for (i = 0; i < 256; i++) {
+		const SDL_Color* c = &vga_palette->colors[i];
+		pic[i] = ((uint32_t)c->r << 16) | ((uint32_t)c->g << 8) | c->b;
+	}
+	pj_uiclass_present(s_surface->pixels, (const UBYTE*)s_surface->pixels + (size_t)s_surface->pitch * s_surface->h,
+					   s_surface->pitch, s_surface->w, s_surface->h, pic, pixels, pitch / 4);
+}
+#endif
+
 static void sdl_wait_vsync(Raster* r)
 {
 	(void)r;
@@ -305,7 +343,11 @@ static Rastlib* get_sdl_lib(void)
 		loaded = true;
 	}
 
+#ifdef UI_CLASS_SPIKE
+	return pj_uiclass_screen_lib(&sdl_lib);
+#else
 	return &sdl_lib;
+#endif
 }
 
 /*--------------------------------------------------------------*/

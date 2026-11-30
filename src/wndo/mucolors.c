@@ -3,6 +3,9 @@
 #include "ptrmacro.h"
 #include "input.h"
 #include "wndo.h"
+#ifdef UI_CLASS_SPIKE
+#include "uiclass.h"
+#endif
 
 /* min difference color threshold */
 #define SEE_T (24 * 24)
@@ -67,9 +70,41 @@ bool has_menu_colors(Cmap* cmap, Wscreen* s)
 	return (visible_mucolors(cmap, mc_colors));
 }
 
+#ifdef UI_CLASS_SPIKE
+/* What mc_colors[] held for a script before the class plane, with no menu
+ * up: the closest indices, forced distinct when those are not visible. */
+void legacy_mucolors(Wscreen* s, Pixel* out, Rgb3* rgbs)
+{
+	Cmap* cmap = s->viscel->cmap;
+	int i;
+
+	f_colors(s, cmap, out, false, false);
+	if (!visible_mucolors(cmap, out)) {
+		f_colors(s, cmap, out, false, true);
+	}
+	if (rgbs != NULL) {
+		for (i = 0; i < NUM_MUCOLORS; ++i) {
+			rgbs[i] = cmap->ctab[out[i]];
+		}
+	}
+}
+#endif
+
 static void f_mucolors(Wscreen* s, bool force_unique)
 {
+#ifdef UI_CLASS_SPIKE
+	/* The menu colours are the UI table's 251-255, whatever the palette. */
+	int i;
+
+	(void)force_unique;
+	for (i = 0; i < NUM_MUCOLORS; ++i) {
+		s->mc_colors[i] = (Pixel)(FIRST_MUCOLOR + i);
+		s->mc_lastrgbs[i] = s->mc_ideals[i];
+	}
+	pj_uiclass_set_menu_rgb((const UBYTE(*)[3])s->mc_ideals);
+#else
 	f_colors(s, s->viscel->cmap, s->mc_colors, true, force_unique);
+#endif
 }
 
 static void check_mucmap(Wscreen* s)
@@ -77,7 +112,12 @@ static void check_mucmap(Wscreen* s)
 	static Pixel mcolors[] = {FIRST_MUCOLOR, FIRST_MUCOLOR + 1, FIRST_MUCOLOR + 2,
 							  FIRST_MUCOLOR + 3, FIRST_MUCOLOR + 4};
 
+#ifdef UI_CLASS_SPIKE
+	/* No palette override: the UI table holds the menu colours. */
+	if (false) {
+#else
 	if (!visible_mucolors(s->viscel->cmap, s->mc_colors)) {
+#endif
 		s->mc_alt = (UBYTE)(~(((UBYTE)~0) << NUM_MUCOLORS));
 		pj_set_colors(s->viscel, FIRST_MUCOLOR, NUM_MUCOLORS, (UBYTE*)(s->mc_ideals));
 		copy_mem(mcolors, s->mc_colors, sizeof(s->mc_colors));

@@ -466,6 +466,23 @@ static void* get_pic_screen(void)
  ****************************************************************************/
 static int get_menu_colors(Pixel** indicies, Rgb3** lastrgbs, Rgb3** idealrgbs)
 {
+#ifdef UI_CLASS_SPIKE
+	/* Modules get the palette indices they got before the class plane. */
+	static Pixel legacy[NUM_MUCOLORS];
+	static Rgb3 legacy_rgbs[NUM_MUCOLORS];
+
+	legacy_mucolors(vb.screen, legacy, legacy_rgbs);
+	if (indicies != NULL) {
+		*indicies = legacy;
+	}
+	if (lastrgbs != NULL) {
+		*lastrgbs = legacy_rgbs;
+	}
+	if (idealrgbs != NULL) {
+		*idealrgbs = vb.screen->mc_ideals;
+	}
+	return NUM_MUCOLORS;
+#endif
 	if (indicies != NULL) {
 		*indicies = &vb.screen->mc_colors;
 	}

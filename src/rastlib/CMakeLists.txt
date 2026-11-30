@@ -19,6 +19,7 @@ set(RASTLOW_SRC_FILES
 set(BYMRAST_SRC_FILES
 	bymalloc.c
 	bymrast.c
+	uiclass.c
 	)
 
 ## independent bytemap raster utilities

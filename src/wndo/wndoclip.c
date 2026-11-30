@@ -373,6 +373,9 @@ void build_all_clips(Wscreen* ws, USHORT full_update)
 			w->onerast = w->W_rastid;
 			w->lib = get_wndo_r1lib(); /* never offset to itself */
 		}
+#ifdef UI_CLASS_SPIKE
+		uiwndo_wrap_lib(w);
+#endif
 
 		w = (Wndo*)(w->W_node.next);
 	}
