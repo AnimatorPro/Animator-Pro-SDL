@@ -8,9 +8,22 @@
  * block, clipped to zoom_box.
  */
 
+/* mmap's MAP_ANON for the guard page below. */
+#ifndef _WIN32
+#define _DEFAULT_SOURCE
+#define _DARWIN_C_SOURCE
+#endif
+
 #include "minunit.h"
 
 #include <string.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 #include "input.h"
 #include "jimk.h"
@@ -102,8 +115,8 @@ static int begin(void)
 			pj_put_dot(src_cel, (Pixel)(0x80 + x * 7 + y * 3), x, y);
 		}
 	}
-	/* Transparent checker inside, opaque last column so a row never ends on
-	 * the transparent colour (see zoom_put_hseg's tcolor loop). */
+	/* Transparent checker inside, opaque last column (rows ending in the
+	 * transparent colour have their own test below). */
 	for (y = 0; y < 6; y++) {
 		for (x = 0; x < 8; x++) {
 			Pixel p = (Pixel)(0x10 + x + y * 8);
@@ -553,12 +566,119 @@ MU_TEST(pj_zoomblit_scale_1_equals_blitrect)
 	mu_check(undo_fixture_checksum() == pencel_sum); /* source untouched */
 }
 
+/* Two pages, the second one inaccessible: bytes placed at the end of the
+ * first page are followed directly by memory that faults when read. */
+static UBYTE* guarded_pages(size_t* page)
+{
+#ifdef _WIN32
+	SYSTEM_INFO si;
+	DWORD old;
+	UBYTE* p;
+
+	GetSystemInfo(&si);
+	*page = si.dwPageSize;
+	p = VirtualAlloc(NULL, 2 * *page, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+	if (p == NULL || !VirtualProtect(p + *page, *page, PAGE_NOACCESS, &old)) {
+		return NULL;
+	}
+	return p;
+#else
+	void* p;
+
+	*page = (size_t)sysconf(_SC_PAGESIZE);
+	p = mmap(NULL, 2 * *page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+	if (p == MAP_FAILED || mprotect((UBYTE*)p + *page, *page, PROT_NONE) != 0) {
+		return NULL;
+	}
+	return p;
+#endif
+}
+
+static void free_guarded_pages(UBYTE* p, size_t page)
+{
+#ifdef _WIN32
+	(void)page;
+	VirtualFree(p, 0, MEM_RELEASE);
+#else
+	munmap(p, 2 * page);
+#endif
+}
+
+typedef struct {
+	const Pixel* row;
+	Coor x, y;
+} Rowref;
+
+static int guarded_row_val(Coor px, Coor py, void* data)
+{
+	Rowref* r = data;
+	Pixel p = r->row[px - r->x];
+	(void)py;
+	return p == TCOLOR ? -1 : xlat[p];
+}
+
+/* A cursor row whose last pixels are the transparent colour, lying at the
+ * very end of readable memory: zoom_txlatblit must read exactly the row's
+ * pixels (an over-read faults on the guard page) and draw the opaque ones. */
+MU_TEST(zoom_txlatblit_row_ending_in_tcolor_reads_only_its_pixels)
+{
+	enum { ROW_W = 6 };
+	static const Pixel row[ROW_W] = {0x11, TCOLOR, 0x12, 0x13, TCOLOR, TCOLOR};
+	static const int scales[] = {1, 2, 5};
+	Tcolxldat tcxl;
+	Bytemap fake;
+	UBYTE* pages;
+	UBYTE* seg;
+	size_t page, k;
+	int over, i, bad = 0;
+
+	mu_check(begin());
+	pages = guarded_pages(&page);
+	mu_check(pages != NULL);
+	if (pages == NULL) {
+		return;
+	}
+	seg = pages + page - ROW_W;
+	memcpy(seg, row, ROW_W);
+
+	/* tcel's header, pointed at the guarded row */
+	mu_assert_int_eq(RT_BYTEMAP, tcel->type);
+	memcpy(&fake, tcel, sizeof(fake));
+	fake.width = ROW_W;
+	fake.height = 1;
+	fake.bm.bpr = ROW_W;
+	fake.bm.bp[0] = seg;
+
+	memset(&tcxl, 0, sizeof(tcxl));
+	tcxl.tcolor = TCOLOR;
+	tcxl.xlat = xlat;
+	for (over = 0; over < 2; over++) {
+		mu_check(open_view(over));
+		for (k = 0; k < Array_els(scales); k++) {
+			for (i = 0; i < SENTINELS; i++) {
+				Rowref r;
+				attach(scales[k]);
+				clear_view(sentinel[i]);
+				r.row = row;
+				r.x = vl.zrect.x + 1;
+				r.y = vl.zrect.y + 1;
+				zoom_txlatblit((Raster*)&fake, 0, 0, ROW_W, 1, r.x, r.y, &tcxl);
+				expect_region(r.x, r.y, ROW_W, 1, guarded_row_val, &r);
+				bad += mismatches();
+			}
+		}
+	}
+	free_guarded_pages(pages, page);
+	mu_assert_int_eq(0, bad);
+}
+
 MU_TEST_SUITE(zoom_scale_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
 	MU_RUN_TEST(zoom_mirror_functions_at_scale_2_and_5_match_reference_scaling);
 	MU_RUN_TEST(zoom_mirror_functions_at_scale_1_characterised);
 	MU_RUN_TEST(pj_zoomblit_scale_1_equals_blitrect);
+	MU_RUN_TEST(zoom_txlatblit_row_ending_in_tcolor_reads_only_its_pixels);
 }
 
 int main(void)

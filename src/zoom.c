@@ -795,16 +795,19 @@ void zoom_put_hseg(Raster* r, Pixel* pixbuf, Coor x, Coor y, Ucoor width)
 		xlat = _zhseg_tcxl->xlat;
 		tcolor = _zhseg_tcxl->tcolor;
 
+		/* bound by position before testing transparency, so a segment
+		 * ending in tcolor reads no pixel past its end */
 		for (;;) {
-			if ((pix = *pixel++) != tcolor) {
-				if (x < maxx) {
+			pix = *pixel++;
+			if (x < maxx) {
+				if (pix != tcolor) {
 					SET_RECT(vl.zoomwndo, pix[xlat], x, y, width, height);
-				} else {
-					if ((Coor)(width -= (x - maxx)) > 0) {
-						SET_RECT(vl.zoomwndo, pix[xlat], x, y, width, height);
-					}
-					break;
 				}
+			} else {
+				if (pix != tcolor && (Coor)(width -= (x - maxx)) > 0) {
+					SET_RECT(vl.zoomwndo, pix[xlat], x, y, width, height);
+				}
+				break;
 			}
 			x += vs.zoomscale;
 		}
