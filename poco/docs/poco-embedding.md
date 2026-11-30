@@ -424,6 +424,36 @@ A cancel callback runs inside the interpreter, between two instructions.  Keep
 it cheap and side-effect free — read a deadline, check a flag — and in
 particular do not call back into Poco from it.
 
+## Keeping script state between named calls
+
+Library cleanup is what frees a script's `malloc` blocks, closes its files and
+runs every host library's `cleanup` hook.  By default it runs when each
+top-level run or named call returns, so a block a script `malloc`s in one call
+is already freed by the next.  A host that drives one activation through many
+callbacks (`main` once, then `on_tick` per frame) can ask for the libraries to
+live as long as the activation instead:
+
+```c
+poco_activation_set_library_scope(activation, POCO_LIBRARY_SCOPE_ACTIVATION);
+poco_activation_run(activation, NULL, NULL); /* global init, then main */
+/* ... named calls via poco_call_begin()/poco_call_invoke() ... */
+poco_activation_release(activation);        /* libraries cleaned up here */
+```
+
+| Scope | Libraries initialised | Libraries cleaned up |
+|---|---|---|
+| `POCO_LIBRARY_SCOPE_CALL` (default) | at each top-level run or call | when it returns |
+| `POCO_LIBRARY_SCOPE_ACTIVATION` | by the first run or call that needs them | at `poco_activation_reset()` or `poco_activation_release()` |
+
+A nested call (a host binding calling back into the script) never cleans up in
+either scope.  The setting is host configuration, like the cancel callback, and
+survives `poco_activation_reset()`; a reset still cleans up, and the next run
+initialises the libraries again.
+
+Named calls are accepted after `poco_activation_run()` even though that run
+marks the activation as needing a reset before it can run `main` again; they
+see the globals `main` left behind.
+
 ## Native modules
 
 ### Generic Poco modules

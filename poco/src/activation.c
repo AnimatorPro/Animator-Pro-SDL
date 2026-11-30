@@ -533,6 +533,18 @@ PocoStatus poco_activation_set_cancel_callback(PocoActivation* activation,
 	return POCO_STATUS_OK;
 }
 
+PocoStatus poco_activation_set_library_scope(PocoActivation* activation, PocoLibraryScope scope)
+{
+	if (activation == NULL) {
+		return POCO_STATUS_NULL_REFERENCE;
+	}
+	if (scope != POCO_LIBRARY_SCOPE_CALL && scope != POCO_LIBRARY_SCOPE_ACTIVATION) {
+		return POCO_STATUS_PARAMETER_RANGE;
+	}
+	activation->library_scope = scope;
+	return POCO_STATUS_OK;
+}
+
 static const Symbol* poco_activation_find_global(const PocoActivation* activation, const char* name)
 {
 	const Func_frame* frame;
@@ -1165,7 +1177,9 @@ Errcode po_activation_run_entry(PocoActivation* activation, const char* entry)
 		}
 	}
 	err = run_file(activation, entry);
-	po_activation_cleanup_libs(activation);
+	if (activation->library_scope == POCO_LIBRARY_SCOPE_CALL) {
+		po_activation_cleanup_libs(activation);
+	}
 	poco_pop_active_vm(previous_vm);
 	return (err);
 }
@@ -1185,7 +1199,9 @@ Errcode po_activation_run_entry_values(PocoActivation* activation, const char* e
 		}
 	}
 	err = run_file_values(activation, entry, values, value_count, result);
-	if (top_level) {
+	/* An activation-scoped library set outlives the call; reset or destroy
+	 * cleans it up. */
+	if (top_level && activation->library_scope == POCO_LIBRARY_SCOPE_CALL) {
 		po_activation_cleanup_libs(activation);
 	}
 	poco_pop_active_vm(previous_vm);

@@ -360,7 +360,9 @@ typedef struct PocoLibrary PocoLibrary;
 /*
  * Hooks run once around each program execution, in registration order.  Poco
  * calls cleanup after a completed, failed, or cancelled run when initialization
- * reached that library.  user_data is owned by the embedding host.
+ * reached that library.  An activation in POCO_LIBRARY_SCOPE_ACTIVATION runs
+ * them once per reset cycle instead; see poco_activation_set_library_scope().
+ * user_data is owned by the embedding host.
  */
 typedef PocoStatus (*PocoLibraryInitialize)(PocoLibrary* library);
 typedef void (*PocoLibraryCleanup)(PocoLibrary* library);
@@ -797,6 +799,28 @@ void poco_call_end(PocoCall* call);
  */
 PocoStatus poco_activation_set_cancel_callback(PocoActivation* activation,
 											   PocoCancelCallback callback, void* user_data);
+
+/*
+ * When an activation's libraries are initialised and cleaned up.  Cleanup is
+ * what frees a script's malloc blocks and closes its files, so it bounds how
+ * long script-held state lives.
+ *
+ * POCO_LIBRARY_SCOPE_CALL, the default, cleans up every library when a
+ * top-level run or named call returns; the next one initialises them again.
+ * POCO_LIBRARY_SCOPE_ACTIVATION initialises them once, on the first run or
+ * call that needs them, and cleans up only at poco_activation_reset() or
+ * poco_activation_release(), so state a script holds survives between the
+ * host's named calls.  Nested calls never clean up in either scope.
+ *
+ * The setting survives poco_activation_reset().  An unknown scope returns
+ * POCO_STATUS_PARAMETER_RANGE.
+ */
+typedef enum PocoLibraryScope {
+	POCO_LIBRARY_SCOPE_CALL = 0,
+	POCO_LIBRARY_SCOPE_ACTIVATION = 1
+} PocoLibraryScope;
+
+PocoStatus poco_activation_set_library_scope(PocoActivation* activation, PocoLibraryScope scope);
 
 /*
  * Read a compiled function's shape without calling it, so a host can reject a

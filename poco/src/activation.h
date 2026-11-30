@@ -170,6 +170,12 @@ struct PocoActivation {
 	 */
 	PocoCancelCallback cancel_callback;
 	void* cancel_user_data;
+	/*
+	 * Host configuration like the cancel callback: survives reset.  In
+	 * POCO_LIBRARY_SCOPE_ACTIVATION a top-level call leaves the libraries
+	 * initialised; reset and destroy clean them up.
+	 */
+	PocoLibraryScope library_scope;
 	const char* trace_file;
 	/* Borrowed destination for the DEVELOPMENT instruction trace; NULL = off. */
 	FILE* instruction_trace;
