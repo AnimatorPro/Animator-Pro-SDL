@@ -28,6 +28,7 @@ set(ANI_POCO_ADAPTER_SOURCES
 	"${CMAKE_CURRENT_LIST_DIR}/../qpoco.c"
 	"${CMAKE_CURRENT_LIST_DIR}/../qpocoed.c"
 	"${CMAKE_CURRENT_LIST_DIR}/module_policy.c"
+	"${CMAKE_CURRENT_LIST_DIR}/service_registry.c"
 )
 
 add_library(ani_poco_adapter STATIC ${ANI_POCO_ADAPTER_SOURCES})

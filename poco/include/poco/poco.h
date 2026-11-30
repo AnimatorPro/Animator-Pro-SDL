@@ -416,8 +416,11 @@ typedef struct PocoModuleHost PocoModuleHost;
 /*
  * The loader supplies these services to module initialization.  get_service
  * returns an optional host-defined service whose requested ABI version must
- * match; it returns NULL when the service is unavailable.  No host-specific
- * symbols, vtables, or globals are part of this contract.
+ * match; it returns NULL when the service is unavailable.  The embedding host
+ * answers it through PocoModuleHooks.get_service, and user_data is that hook
+ * set's user_data.  The host pointer stays valid until the module's cleanup
+ * runs.  No host-specific symbols, vtables, or globals are part of this
+ * contract.
  */
 typedef void (*PocoModuleReportDiagnostic)(const PocoModuleHost* host,
 										   const PocoDiagnostic* diagnostic);
@@ -487,6 +490,15 @@ typedef struct PocoModuleHooks {
 	 * Generic PocoModuleDescriptor modules neither need nor receive it.
 	 */
 	int allow_legacy_poe;
+	/*
+	 * Optional.  Answers PocoModuleHost.get_service for generic modules loaded
+	 * under these hooks.  The loader forwards the service name and requested
+	 * ABI version untouched, with a PocoModuleHost whose user_data is this
+	 * struct's user_data; matching the version is the host's job.  NULL makes
+	 * every service request return NULL.  It is independent of on_load and
+	 * on_unload: a host may supply services without a lifecycle policy.
+	 */
+	PocoModuleGetService get_service;
 } PocoModuleHooks;
 
 /*

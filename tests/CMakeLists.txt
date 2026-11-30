@@ -85,6 +85,18 @@ if (WITH_POCO)
 	target_link_libraries(test_color_hls PRIVATE gfxlib trdutil)
 	add_test(NAME test_color_hls COMMAND test_color_hls)
 	set_tests_properties(test_color_hls PROPERTIES TIMEOUT 30)
+
+	# --- host services offered to generic Poco modules ---
+	add_executable(test_ani_service_registry
+		test_ani_service_registry.c
+		${CMAKE_SOURCE_DIR}/src/ani_poco/service_registry.c
+	)
+	target_include_directories(test_ani_service_registry PRIVATE
+		${MINUNIT_INCLUDE_DIR}
+		${CMAKE_SOURCE_DIR}/src/ani_poco
+	)
+	add_test(NAME test_ani_service_registry COMMAND test_ani_service_registry)
+	set_tests_properties(test_ani_service_registry PROPERTIES TIMEOUT 30)
 endif()
 
 ###############################################################################
