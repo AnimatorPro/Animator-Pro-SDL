@@ -1496,6 +1496,27 @@ typedef struct po_ffi_call {
 	Po_FFI_Data result;
 } Po_FFI_Call;
 
+/* The call whose host function is running on this thread, so that host
+ * function can recover the Poco bounds of a pointer argument it was handed as
+ * a plain C pointer.  Saved and restored around each call, since a host
+ * function may run Poco code that makes further host calls. */
+static POCO_THREAD_LOCAL const Po_FFI_Call* po_ffi_running_call;
+
+bool po_ffi_running_pointer_argument(unsigned int index, Popot* out_pointer)
+{
+	const Po_FFI_Call* call = po_ffi_running_call;
+
+	if (out_pointer == NULL) {
+		return false;
+	}
+	Popot_make_null(out_pointer);
+	if (call == NULL || index >= call->arg_count || call->pointer_arguments == NULL) {
+		return false;
+	}
+	*out_pointer = call->pointer_arguments[index];
+	return true;
+}
+
 typedef struct po_ffi_activation_call {
 	struct po_ffi_activation_call* next;
 	const Po_FFI* binding;
@@ -1940,6 +1961,7 @@ Pt_num po_ffi_call(const Po_FFI* binding, const Pt_num* stack_in,
 	Pt_num result;
 	Po_FFI_Call local_call = {0};
 	Po_FFI_Call* call;
+	const Po_FFI_Call* previous_call;
 	const Pt_num* stack = stack_in;
 	PocoPointerRegistry* pointer_registry =
 		activation != NULL ? activation->pointer_registry : NULL;
@@ -2141,12 +2163,15 @@ Pt_num po_ffi_call(const Po_FFI* binding, const Pt_num* stack_in,
 		goto CLEANUP;
 	}
 
+	previous_call = po_ffi_running_call;
+	po_ffi_running_call = call;
 	ffi_call(is_variadic ? &call->interface : (ffi_cif*)&binding->interface,
 			 FFI_FN(binding->function),
 			 binding->result_ido_type == IDO_VOID
 				 ? NULL
 				 : (binding->result_ido_type == IDO_STRUCT ? result.ppt.pt : &call->result),
 			 call->args);
+	po_ffi_running_call = previous_call;
 	switch (binding->result_ido_type) {
 		case IDO_INT:
 			result.i = call->result.i;
