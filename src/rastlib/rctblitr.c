@@ -31,6 +31,13 @@ void pj_tblitrect(Raster* source,           /* source raster */
 												height, tcolor);
 		return;
 	}
+	/* Only a tagged destination knows which pixels a keyed write leaves alone, so
+	 * it, not the source, does the work. */
+	if (dest->type == RT_TAGGED_BYTEMAP) {
+		(dest->lib->tblitrect[RL_TO_OTHER])(source, src_x, src_y, dest, dest_x, dest_y, width,
+											height, tcolor);
+		return;
+	}
 	(source->lib->tblitrect[RL_TO_OTHER])(source, src_x, src_y, dest, dest_x, dest_y, width, height,
 										  tcolor);
 	return;

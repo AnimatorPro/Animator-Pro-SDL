@@ -100,6 +100,20 @@ if (WITH_POCO)
 endif()
 
 ###############################################################################
+# Tagged bytemap raster type: plain raster-library unit tests, no fixture.
+###############################################################################
+if (TARGET raster AND TARGET trdutil)
+	add_executable(test_tagrast test_tagrast.c)
+	target_include_directories(test_tagrast PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_link_libraries(test_tagrast PRIVATE raster trdutil)
+	add_test(NAME test_tagrast COMMAND test_tagrast)
+	set_tests_properties(test_tagrast PROPERTIES TIMEOUT 30)
+endif()
+
+###############################################################################
 # Undo/redo tests.  These drive the application core headlessly through the
 # vpcore static library and do not depend on WITH_POCO.
 ###############################################################################
