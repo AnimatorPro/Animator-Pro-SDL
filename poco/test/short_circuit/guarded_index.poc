@@ -1,0 +1,38 @@
+/* i < n && buf[i] with i == n must not read buf[n]: Poco bounds-checks the
+ * index, so evaluating the right operand faults the run. */
+/* check() ends the run with an out-of-bounds store when a case fails, so the
+ * CLI exits non-zero and the failing case is printed first. */
+void check(int ok, char* what)
+{
+	int trap[1];
+	int i = 1;
+
+	if (!ok) {
+		printf("FAIL: %s\n", what);
+		trap[i] = 0;
+	}
+}
+
+main()
+{
+	int buf[4];
+	int n = 4;
+	int i;
+	int r;
+
+	for (i = 0; i < n; i++) {
+		buf[i] = i + 1;
+	}
+	i = n;
+	r = i < n && buf[i];
+	check(r == 0, "guarded read at the bound");
+	r = i >= n || buf[i];
+	check(r == 1, "or-guarded read at the bound");
+
+	i = 0;
+	while (i < n && buf[i] != 99) {
+		i++;
+	}
+	check(i == n, "scan loop stopped early");
+	printf("short_circuit_guarded_index_does_not_fault_at_bound OK\n");
+}

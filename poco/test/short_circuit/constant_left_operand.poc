@@ -1,0 +1,61 @@
+/* A constant left operand may decide the result at compile time; the right
+ * operand's side effects must then never happen.  A constant right operand
+ * must not cause the left operand to be skipped. */
+/* check() ends the run with an out-of-bounds store when a case fails, so the
+ * CLI exits non-zero and the failing case is printed first. */
+void check(int ok, char* what)
+{
+	int trap[1];
+	int i = 1;
+
+	if (!ok) {
+		printf("FAIL: %s\n", what);
+		trap[i] = 0;
+	}
+}
+
+#define DEBUG_ON 0
+#define ALWAYS 1
+
+int calls = 0;
+int f(void) { calls++; return 5; }
+int z(void) { calls++; return 0; }
+
+int g_and = 3 && 2;
+int g_or = 0 || 0.5;
+int g_chain = (1 && 0) || (2 && 3);
+
+main()
+{
+	int r;
+	int x = 0;
+
+	r = 0 && f();
+	check(r == 0 && calls == 0, "0 && f()");
+	r = 1 || f();
+	check(r == 1 && calls == 0, "1 || f()");
+	r = DEBUG_ON && (x = 4);
+	check(r == 0 && x == 0, "constant false && assignment");
+	r = ALWAYS || x++;
+	check(r == 1 && x == 0, "constant true || increment");
+	if (DEBUG_ON && f()) {
+		check(0, "if (0 && f()) taken");
+	}
+	check(calls == 0, "if (0 && f()) called f");
+
+	r = 1 && f();
+	check(r == 1 && calls == 1, "1 && f() must call f");
+	r = 0 || z();
+	check(r == 0 && calls == 2, "0 || z() must call z");
+	r = f() && 0;
+	check(r == 0 && calls == 3, "f() && 0 must call f");
+	r = z() || 1;
+	check(r == 1 && calls == 4, "z() || 1 must call z");
+	r = (x = 7) && 0;
+	check(r == 0 && x == 7, "assignment && 0 must assign");
+
+	check(g_and == 1, "static init 3 && 2");
+	check(g_or == 1, "static init 0 || 0.5");
+	check(g_chain == 1, "static init chain");
+	printf("short_circuit_constant_left_operand_does_not_emit_side_effects OK\n");
+}

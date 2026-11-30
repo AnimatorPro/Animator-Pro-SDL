@@ -1,0 +1,41 @@
+/* p != NULL && p->x must not dereference a null p. */
+/* check() ends the run with an out-of-bounds store when a case fails, so the
+ * CLI exits non-zero and the failing case is printed first. */
+void check(int ok, char* what)
+{
+	int trap[1];
+	int i = 1;
+
+	if (!ok) {
+		printf("FAIL: %s\n", what);
+		trap[i] = 0;
+	}
+}
+
+struct pt {
+	int x;
+	int y;
+};
+
+main()
+{
+	struct pt s;
+	struct pt* p = NULL;
+	int r;
+
+	r = p != NULL && p->x;
+	check(r == 0, "null guard with !=");
+	r = p && p->x;
+	check(r == 0, "null guard with pointer truth");
+	r = p == NULL || p->x;
+	check(r == 1, "null guard with ||");
+
+	s.x = 0;
+	s.y = 3;
+	p = &s;
+	r = p != NULL && p->x;
+	check(r == 0, "non-null, field zero");
+	r = p && p->y;
+	check(r == 1, "non-null, field set");
+	printf("short_circuit_null_guard_does_not_dereference OK\n");
+}

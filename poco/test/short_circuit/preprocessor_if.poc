@@ -1,0 +1,53 @@
+/* #if evaluates && and || to 0 or 1.  The preprocessor parses both operands
+ * and has no side effects to skip; division by zero yields 0 rather than an
+ * error, so 1/0 in a skipped operand is harmless either way. */
+/* check() ends the run with an out-of-bounds store when a case fails, so the
+ * CLI exits non-zero and the failing case is printed first. */
+void check(int ok, char* what)
+{
+	int trap[1];
+	int i = 1;
+
+	if (!ok) {
+		printf("FAIL: %s\n", what);
+		trap[i] = 0;
+	}
+}
+
+#define TWO 2
+
+main()
+{
+	int a = 0;
+	int b = 0;
+	int c = 0;
+	int d = 0;
+	int e = 0;
+	int f = 0;
+
+#if 0 && (1 / 0)
+	a = 1;
+#endif
+#if 1 || (1 / 0)
+	b = 1;
+#endif
+#if 1 && 0 || TWO
+	c = 1;
+#endif
+#if defined(NOT_DEFINED) && NOT_DEFINED > 2
+	d = 1;
+#endif
+#if !defined(NOT_DEFINED) || NOT_DEFINED
+	e = 1;
+#endif
+#if (TWO && 3) == 1 && (0 || TWO) == 1
+	f = 1;
+#endif
+	check(a == 0, "#if 0 && ...");
+	check(b == 1, "#if 1 || ...");
+	check(c == 1, "#if 1 && 0 || 2");
+	check(d == 0, "#if defined(X) && X");
+	check(e == 1, "#if !defined(X) || X");
+	check(f == 1, "#if results are 0 or 1");
+	printf("preprocessor_if_logical_operators_short_circuit OK\n");
+}

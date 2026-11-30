@@ -1,0 +1,39 @@
+/* a && b must not evaluate b when a is false. */
+/* check() ends the run with an out-of-bounds store when a case fails, so the
+ * CLI exits non-zero and the failing case is printed first. */
+void check(int ok, char* what)
+{
+	int trap[1];
+	int i = 1;
+
+	if (!ok) {
+		printf("FAIL: %s\n", what);
+		trap[i] = 0;
+	}
+}
+
+int calls = 0;
+int f(void) { calls++; return 1; }
+
+main()
+{
+	int zero = 0;
+	long lzero = 0L;
+	double dzero = 0.0;
+	char* p = NULL;
+	int r;
+
+	r = zero && f();
+	check(calls == 0 && r == 0, "int left false still called the right operand");
+	r = lzero && f();
+	check(calls == 0 && r == 0, "long left false still called the right operand");
+	r = dzero && f();
+	check(calls == 0 && r == 0, "double left false still called the right operand");
+	r = p && f();
+	check(calls == 0 && r == 0, "null pointer left still called the right operand");
+	r = zero && (calls = 9);
+	check(calls == 0, "assignment on the right ran");
+	r = zero && calls++;
+	check(calls == 0, "increment on the right ran");
+	printf("short_circuit_and_skips_right_operand_when_left_is_false OK\n");
+}
