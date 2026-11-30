@@ -1085,6 +1085,35 @@ set_target_properties(poco_call_builder PROPERTIES
 add_test(NAME poco_call_builder COMMAND $<TARGET_FILE:poco_call_builder>)
 set_tests_properties(poco_call_builder PROPERTIES TIMEOUT 10)
 
+# && and || evaluate the right operand only when the left one leaves the
+# result undecided.  Each script ends with an out-of-bounds store when a case
+# fails, so a wrong result is a non-zero exit as well as a FAIL line.
+foreach(POCO_SC_CASE
+        "short_circuit_and_skips_right_operand_when_left_is_false|and_skips_right_operand.poc"
+        "short_circuit_or_skips_right_operand_when_left_is_true|or_skips_right_operand.poc"
+        "short_circuit_evaluates_right_operand_when_needed|evaluates_right_operand_when_needed.poc"
+        "short_circuit_guarded_index_does_not_fault_at_bound|guarded_index.poc"
+        "short_circuit_null_guard_does_not_dereference|null_guard.poc"
+        "short_circuit_result_is_int_zero_or_one_for_int_long_pointer_double|result_is_int_zero_or_one.poc"
+        "short_circuit_nested_and_mixed_chains_evaluate_left_to_right|nested_and_mixed_chains.poc"
+        "short_circuit_constant_left_operand_does_not_emit_side_effects|constant_left_operand.poc"
+        "short_circuit_in_if_while_for_and_ternary_conditions|conditions.poc"
+        "preprocessor_if_logical_operators_short_circuit|preprocessor_if.poc")
+    string(REPLACE "|" ";" POCO_SC_PARTS "${POCO_SC_CASE}")
+    list(GET POCO_SC_PARTS 0 POCO_SC_NAME)
+    list(GET POCO_SC_PARTS 1 POCO_SC_FILE)
+    add_test(
+        NAME "poco_${POCO_SC_NAME}"
+        COMMAND $<TARGET_FILE:poco_cli>
+            "${CMAKE_CURRENT_SOURCE_DIR}/short_circuit/${POCO_SC_FILE}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/short_circuit"
+    )
+    set_tests_properties("poco_${POCO_SC_NAME}" PROPERTIES
+        FAIL_REGULAR_EXPRESSION "FAIL:|Error"
+        TIMEOUT 10
+    )
+endforeach()
+
 # A by-name call can be cancelled through the activation's cancel callback.
 # The fixture's spin_forever() only ends when the callback says so, so the
 # timeout below is this test's assertion against a call that cannot be stopped.
