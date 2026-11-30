@@ -578,3 +578,31 @@ if (TARGET vpcore)
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(test_pencel_swap PROPERTIES TIMEOUT 120)
 endif()
+
+###############################################################################
+# Legacy Poco scripts: presented frame and read-back text against goldens
+# captured before the direct-colour work (tests/golden/README.md).
+###############################################################################
+if (TARGET vpcore AND WITH_POCO AND TARGET colorutl)
+	add_executable(test_ui_legacy_scripts
+		test_ui_legacy_scripts.c
+		golden_frame.c
+		undo_fixture.c
+	)
+	target_include_directories(test_ui_legacy_scripts PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/thirdparty/stb
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_ui_legacy_scripts PRIVATE CLIB_MEMORY
+		GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tests/golden"
+		LEGACY_SCRIPTS_DIR="${CMAKE_SOURCE_DIR}/tests/legacy_scripts"
+		COLTEST_POC="${CMAKE_SOURCE_DIR}/src/poekit/colorutl/COLTEST.POC"
+		COLORUTL_POE="$<TARGET_FILE:colorutl>")
+	target_link_libraries(test_ui_legacy_scripts PRIVATE vpcore ani_poco_adapter)
+	add_dependencies(test_ui_legacy_scripts colorutl)
+	add_test(NAME test_ui_legacy_scripts COMMAND test_ui_legacy_scripts
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_ui_legacy_scripts PROPERTIES TIMEOUT 120)
+endif()

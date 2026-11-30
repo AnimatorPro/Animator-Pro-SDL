@@ -213,6 +213,97 @@ int golden_compare(const GoldenFrame* f, const char* name)
 	return result;
 }
 
+static char* read_whole_file(const char* path, size_t* len)
+{
+	FILE* fp;
+	char* buf = NULL;
+	size_t cap = 0, n = 0, got;
+
+	*len = 0;
+	if ((fp = fopen(path, "rb")) == NULL) {
+		return NULL;
+	}
+	for (;;) {
+		if (n == cap) {
+			char* more;
+
+			cap = cap ? cap * 2 : 4096;
+			if ((more = (char*)realloc(buf, cap)) == NULL) {
+				free(buf);
+				fclose(fp);
+				return NULL;
+			}
+			buf = more;
+		}
+		got = fread(buf + n, 1, cap - n, fp);
+		n += got;
+		if (got == 0) {
+			break;
+		}
+	}
+	fclose(fp);
+	*len = n;
+	return buf;
+}
+
+int golden_compare_text(const char* actual_path, const char* name)
+{
+	char path[1100];
+	char *want, *got;
+	size_t want_len, got_len, i, line = 1, line_start = 0;
+	int result = 0;
+
+	snprintf(path, sizeof(path), "%s/%s.txt", golden_dir, name);
+	if ((got = read_whole_file(actual_path, &got_len)) == NULL) {
+		fprintf(stderr, "golden %s: cannot read %s\n", name, actual_path);
+		return -1;
+	}
+	if (update_requested()) {
+		FILE* fp = fopen(path, "wb");
+
+		result = -1;
+		if (fp != NULL) {
+			result = fwrite(got, 1, got_len, fp) == got_len ? 0 : -1;
+			if (fclose(fp) != 0) {
+				result = -1;
+			}
+		}
+		free(got);
+		return result;
+	}
+	if ((want = read_whole_file(path, &want_len)) == NULL) {
+		fprintf(stderr, "golden %s: %s missing or unreadable\n", name, path);
+		free(got);
+		return -1;
+	}
+	for (i = 0; i < want_len && i < got_len; i++) {
+		if (want[i] != got[i]) {
+			break;
+		}
+		if (want[i] == '\n') {
+			line++;
+			line_start = i + 1;
+		}
+	}
+	if (i < want_len || i < got_len) {
+		size_t e = line_start, a = line_start;
+
+		while (e < want_len && want[e] != '\n') {
+			e++;
+		}
+		while (a < got_len && got[a] != '\n') {
+			a++;
+		}
+		fprintf(stderr, "golden %s: text differs at line %lu\n  expected: %.*s\n  actual:   %.*s\n",
+				name, (unsigned long)line, (int)(e - line_start), want + line_start,
+				(int)(a - line_start), got + line_start);
+		result = 1;
+	}
+	free(want);
+	free(got);
+	return result;
+}
+
 int golden_dump_png(const GoldenFrame* f, const char* path)
 {
 	if (f->rgb == NULL) {

@@ -1,0 +1,73 @@
+/* menu_colors_readback.poc - what a script reads of the menu colours and of
+ * Animator's printf line.
+ *
+ * Writes the five GetMenuColors values, fills the top and bottom rows of the
+ * physical screen with colour 100, puts the printf line up, draws a small
+ * box in 200 over the top rows, then writes GetPixel over every pixel of
+ * both bands (as runs per row).  Output goes to OUT_PATH, which the test
+ * defines before including this file.
+ */
+
+#ifndef OUT_PATH
+#define OUT_PATH "menu_colors_readback.txt"
+#endif
+
+void main(void)
+{
+	FILE *out;
+	Screen *pscreen;
+	int pw, ph, lh;
+	int black, grey, light, bright, red;
+	int x, y, c, start, row;
+
+	out = fopen(OUT_PATH, "w");
+	if (out == NULL)
+		exit(-1);
+
+	pscreen = GetPhysicalScreen();
+	GetScreenSize(pscreen, &pw, &ph);
+	GetMenuColors(&black, &grey, &light, &bright, &red);
+	fprintf(out, "screen %d %d\n", pw, ph);
+	fprintf(out, "menu colors %d %d %d %d %d\n", black, grey, light, bright, red);
+
+	lh = MenuTextHeight() + 4;
+
+	/* Picture under where the line goes, then the line over it. */
+	SetBox(pscreen, 100, 0, 0, pw, lh);
+	SetBox(pscreen, 100, 0, ph - lh, pw, lh);
+	fprintf(out, "printf returns %d\n",
+			printf("Legacy read back %d %d", black, bright));
+
+	/* A script writing over the line. */
+	SetBox(pscreen, 200, 0, 1, 16, 2);
+
+	/* GetMenuColors again with the text line up. */
+	GetMenuColors(&black, &grey, &light, &bright, &red);
+	fprintf(out, "menu colors with printf line %d %d %d %d %d\n",
+			black, grey, light, bright, red);
+
+	/* The line sits at the top, or at the bottom while the cursor is near
+	 * the top (check_top_wndo_pos), so read both bands. */
+	fprintf(out, "printf line rows %d, top and bottom\n", lh);
+	for (row = 0; row < 2*lh; row++) {
+		if (row < lh)
+			y = row;
+		else
+			y = ph - 2*lh + row;
+		fprintf(out, "%d:", y);
+		/* Poco evaluates both sides of && and ||, so no GetPixel is
+		 * guarded by one. */
+		start = 0;
+		c = GetPixel(pscreen, 0, y);
+		for (x = 1; x < pw; x++) {
+			if (GetPixel(pscreen, x, y) != c) {
+				fprintf(out, " %d*%d", c, x - start);
+				c = GetPixel(pscreen, x, y);
+				start = x;
+			}
+		}
+		fprintf(out, " %d*%d", c, pw - start);
+		fprintf(out, "\n");
+	}
+	fclose(out);
+}

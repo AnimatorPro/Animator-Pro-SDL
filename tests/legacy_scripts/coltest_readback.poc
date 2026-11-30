@@ -1,0 +1,48 @@
+/* coltest_readback.poc - the POE path: colorutl.poe through COLTEST.POC.
+ *
+ * The test includes src/poekit/colorutl/COLTEST.POC unchanged, with its
+ * main() renamed to coltest_main(), and then this file.  This main() runs
+ * COLTEST and writes its result (the error count it would return to
+ * poco_colorutl_functional), followed by what colorutl.poe reports of the
+ * menu colours: GetMenuIndexes() and the current and preferred RGBs from
+ * GetMenuRGB().  Output goes to OUT_PATH.
+ */
+
+#undef main
+
+#ifndef OUT_PATH
+#define OUT_PATH "coltest_readback.txt"
+#endif
+
+void main(void)
+{
+	FILE *out;
+	int result;
+	int indexes[5];
+	int current[15];
+	int preferred[15];
+	int i;
+
+	out = fopen(OUT_PATH, "w");
+	if (out == NULL)
+		exit(-1);
+
+	result = coltest_main();
+	fprintf(out, "COLTEST errors %d\n", result);
+
+	GetMenuIndexes(indexes);
+	fprintf(out, "menu indexes");
+	for (i = 0; i < 5; i++)
+		fprintf(out, " %d", indexes[i]);
+	fprintf(out, "\n");
+
+	GetMenuRGB(current, preferred);
+	fprintf(out, "menu current rgb");
+	for (i = 0; i < 15; i++)
+		fprintf(out, " %d", current[i]);
+	fprintf(out, "\nmenu preferred rgb");
+	for (i = 0; i < 15; i++)
+		fprintf(out, " %d", preferred[i]);
+	fprintf(out, "\n");
+	fclose(out);
+}

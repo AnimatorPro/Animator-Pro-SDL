@@ -206,6 +206,11 @@ static Errcode boot(void)
 
 Errcode undo_fixture_init(int frame_count)
 {
+	return undo_fixture_init_size(frame_count, UNDO_FIXTURE_WIDTH, UNDO_FIXTURE_HEIGHT);
+}
+
+Errcode undo_fixture_init_size(int frame_count, int width, int height)
+{
 	Errcode err;
 
 	if (flic_open) {
@@ -225,7 +230,7 @@ Errcode undo_fixture_init(int frame_count)
 	}
 
 	vs = default_vs;
-	if ((err = set_penwndo_size(UNDO_FIXTURE_WIDTH, UNDO_FIXTURE_HEIGHT)) < Success) {
+	if ((err = set_penwndo_size((SHORT)width, (SHORT)height)) < Success) {
 		return err;
 	}
 	if ((err = empty_tempflx(frame_count)) < Success) {

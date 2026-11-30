@@ -59,3 +59,60 @@ All integers little-endian.
 | 12     | w*h*3 | RGB bytes, rows top to bottom, no padding    |
 
 Nothing follows the pixel data; a reader rejects a file with trailing bytes.
+
+## Legacy-script goldens
+
+`tests/test_ui_legacy_scripts.c` runs the scripts in `tests/legacy_scripts/`
+with `qrun_pocofile()` in the headless fixture (320x200 screen) and compares
+two things per case: the presented frame (`<case>.gfr`) and the text the
+script wrote of every value it read back (`<case>.txt`, compared with
+`golden_compare_text()`).
+
+**Captured at `c6e5b0e259d9cee41c2a0c050e46dececbfaabca`** on
+`feature/obj-painter`, before any of the direct-colour work. At that commit
+`src/wndo/`, `src/rastlib/`, `src/pj_sdl/`, `src/menus/`, `src/pocoblit.c`,
+`src/pocolibs.c` and `src/pjhigh/cursxlat.c` are the same as on `main`;
+`git diff <that commit> -- <those paths>` shows what has changed since.
+Regenerate only on a tree where that diff is empty:
+`GOLDEN_UPDATE=1 ctest --test-dir _build -R test_ui_legacy_scripts`.
+
+| Golden (`legacy_` + …)                        | Script                                  | Palettes |
+|-----------------------------------------------|-----------------------------------------|----------|
+| `physical_menus_<pal>`                        | `physical_menus.poc`, 64x48 flic        | 3 |
+| `physical_menus_fullscreen_<pal>`             | `physical_menus.poc`, flic the size of the screen (the physical screen is the pencel) | 3 |
+| `scroll_step_default`                         | `physical_menus.poc` with `SCROLL_STEP` | default |
+| `menu_colors_<pal>`                           | `menu_colors_readback.poc`              | 3 |
+| `coltest_<pal>` (text only)                   | `src/poekit/colorutl/COLTEST.POC` unchanged, then `coltest_readback.poc` (colorutl.poe's `GetMenuIndexes`, `GetMenuRGB`) | 3 |
+
+`<pal>` is `default` (Animator's default palette), `grey` (entry i is
+(i, i, i)) or `nowhite` (every component below 128, so nothing is near white
+and the menu colours fall back to forced-distinct closest indices). Before
+each run the test loads the palette and settles the menu colours the way
+Animator does when the last menu closes (`find_mucolors` then
+`uncheck_mucmap`).
+
+What today's tree reads back, worth knowing when the screen changes:
+`GetPixel` over the `printf` line returns the picture under the line (the
+colour the script drew there), not the line's own pixels, at both the top
+and bottom position.
+
+### The comparison rule for the regression after the change (n-01-09)
+
+- **Frames** are compared only at pixels that are picture class. Pixels of
+  Animator's own windows (UI class, such as the `printf` line) are left out,
+  because their colours change on purpose. Every picture-class pixel must
+  match the golden RGB byte for byte.
+- **Read-back text** is compared in full, byte for byte.
+
+### Not captured: cases that depend on the 251-255 override
+
+These need the menu-colour override that the change removes
+(obj-painter design, §3A.3a), so no golden exists for them; the suite never
+has a menu or requester up while a script runs, so the override is never on:
+
+| Case | Today | After |
+|---|---|---|
+| `GetMenuColors` from a callback while a requester is up on a palette poor enough for the override (only `UdQnumber`'s update callback) | 251-255 | The forced-distinct closest indices |
+| Reading the screen where Animator's own requester is drawn, override on | 251-255 | The legacy closest indices |
+| A script's picture pixels in 251-255 while a requester is up on a poor palette | Shown in menu colours | Shown in their own colours |
+| A colour above 255 | Truncated to 8 bits | Bit 8 set means a UI colour; other values truncated as before |

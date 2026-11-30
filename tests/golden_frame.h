@@ -50,6 +50,12 @@ int golden_compare_ex(const GoldenFrame* f, const char* name, GoldenDiff* diff);
 /* golden_compare_ex() that prints the first differing pixel to stderr. */
 int golden_compare(const GoldenFrame* f, const char* name);
 
+/* Compare the bytes of the file at actual_path with <dir>/<name>.txt.
+ * Returns 0 if identical; otherwise prints the first differing line to
+ * stderr and returns non-zero.  A missing golden is a failure.  Honours
+ * GOLDEN_UPDATE=1 by copying the file over the golden and returning 0. */
+int golden_compare_text(const char* actual_path, const char* name);
+
 /* Write f as a PNG for a person to look at.  Returns 0 on success. */
 int golden_dump_png(const GoldenFrame* f, const char* path);
 
