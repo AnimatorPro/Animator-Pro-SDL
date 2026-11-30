@@ -186,33 +186,43 @@ upgrade_type:
 }
 
 /*****************************************************************************
- * make a cast to reduce an expression to a boolean (int) type.
+ * reduce an expression to its C truth value: an int that is zero exactly when
+ * the expression compares equal to zero.  an int is left as it is; other
+ * types are compared with a zero of their own type, so 0.5, 1L<<40 and a
+ * pointer whose low bits are zero are all true.  this is what if, while, do,
+ * for, &&, || and ! test.
  ****************************************************************************/
 void po_coerce_to_boolean(Poco_cb* pcb, Exp_frame* e)
 {
-	if (e->ctc.ido_type != IDO_INT) {
-		switch (e->ctc.ido_type) {
-			case IDO_LONG:
-			case IDO_CPT:
-			case IDO_VPT:
-				po_code_op(pcb, &e->ecd, OP_LONG_TO_INT);
-				break;
-			case IDO_DOUBLE:
-				po_code_op(pcb, &e->ecd, OP_DOUBLE_TO_INT);
-				break;
-			case IDO_POINTER:
-				po_code_op(pcb, &e->ecd, OP_PPT_TO_CPT);
-				po_code_op(pcb, &e->ecd, OP_LONG_TO_INT);
-				break;
-			default:
-				po_say_fatal(pcb, "expecting boolean expression");
-				PO_CHECK_ABORT_VOID(pcb);
-				return;
-		}
-		e->ctc.comp[0] = TYPE_INT;
-		e->ctc.comp_count = 1;
-		e->ctc.ido_type = IDO_INT;
+	switch (e->ctc.ido_type) {
+		case IDO_INT:
+			return;
+		case IDO_LONG:
+			po_code_long(pcb, &e->ecd, OP_LCON, 0L);
+			po_code_op(pcb, &e->ecd, OP_LNE);
+			break;
+		case IDO_DOUBLE:
+			po_code_double(pcb, &e->ecd, OP_DCON, 0.0);
+			po_code_op(pcb, &e->ecd, OP_DNE);
+			break;
+		case IDO_POINTER:
+			/* the same null pointer constant NULL compiles to */
+			po_code_popot(pcb, &e->ecd, OP_PCON, (void*)1, NULL, NULL);
+			po_code_op(pcb, &e->ecd, OP_PNE);
+			break;
+		case IDO_CPT:
+		case IDO_VPT:
+			/* raw C pointers only exist as arguments to C functions; no
+			 * comparison op takes one, so keep the old conversion. */
+			po_code_op(pcb, &e->ecd, OP_LONG_TO_INT);
+			break;
+		default:
+			po_say_fatal(pcb, "expecting boolean expression");
+			PO_CHECK_ABORT_VOID(pcb);
+			return;
 	}
+	po_set_base_type(pcb, &e->ctc, TYPE_INT, 0, NULL);
+	po_fold_const(pcb, e);
 }
 
 /*****************************************************************************
@@ -664,8 +674,15 @@ void po_get_unop_expression(Poco_cb* pcb, Exp_frame* e)
 		op_group = po_neg_ops;
 		fok = true;
 	} else if (ttype == '!') {
+		/* as in C: !e is (e == 0) for any scalar e, and an int */
 		po_get_unop_expression(pcb, e);
-		op_group = po_not_ops;
+		PO_CHECK_ABORT_VOID(pcb);
+		po_coerce_to_boolean(pcb, e);
+		PO_CHECK_ABORT_VOID(pcb);
+		po_code_op(pcb, &e->ecd, OP_INOT);
+		po_fold_const(pcb, e);
+		clear_code_buf(pcb, &e->left);
+		return;
 	} else if (ttype == '~') {
 		po_get_unop_expression(pcb, e);
 		op_group = po_comp_ops;
@@ -708,7 +725,7 @@ void po_get_unop_expression(Poco_cb* pcb, Exp_frame* e)
 	}
 	if (op_group != NULL) {
 		if ((t1 == IDO_DOUBLE) && !fok) {
-			po_say_fatal(pcb, "~ and ! operators can't be used with floats or doubles");
+			po_say_fatal(pcb, "~ operator can't be used with floats or doubles");
 			PO_CHECK_ABORT_VOID(pcb);
 			return;
 		}

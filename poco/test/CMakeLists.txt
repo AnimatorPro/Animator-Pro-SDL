@@ -1098,7 +1098,9 @@ foreach(POCO_SC_CASE
         "short_circuit_nested_and_mixed_chains_evaluate_left_to_right|nested_and_mixed_chains.poc"
         "short_circuit_constant_left_operand_does_not_emit_side_effects|constant_left_operand.poc"
         "short_circuit_in_if_while_for_and_ternary_conditions|conditions.poc"
-        "preprocessor_if_logical_operators_short_circuit|preprocessor_if.poc")
+        "preprocessor_if_logical_operators_short_circuit|preprocessor_if.poc"
+        "truth_value_of_conditions_compares_with_zero|truth_value.poc"
+        "logical_not_works_on_pointer_long_and_double|logical_not.poc")
     string(REPLACE "|" ";" POCO_SC_PARTS "${POCO_SC_CASE}")
     list(GET POCO_SC_PARTS 0 POCO_SC_NAME)
     list(GET POCO_SC_PARTS 1 POCO_SC_FILE)

@@ -139,38 +139,6 @@ static void cat_exp(Poco_cb* pcb, Exp_frame* dest, Exp_frame* tail, short copy_t
 }
 
 /*****************************************************************************
- * code a test of e against zero, leaving an int that is zero exactly when e
- * is.  an int is left as it is; other types are compared with a zero of
- * their own type, so 0.5 and 1L<<40 are true as in C.
- ****************************************************************************/
-static void code_truth_value(Poco_cb* pcb, Exp_frame* e)
-{
-	switch (e->ctc.ido_type) {
-		case IDO_INT:
-			return;
-		case IDO_LONG:
-			po_code_long(pcb, &e->ecd, OP_LCON, 0L);
-			po_code_op(pcb, &e->ecd, OP_LNE);
-			break;
-		case IDO_DOUBLE:
-			po_code_double(pcb, &e->ecd, OP_DCON, 0.0);
-			po_code_op(pcb, &e->ecd, OP_DNE);
-			break;
-		case IDO_POINTER:
-			/* the same null pointer constant NULL compiles to */
-			po_code_popot(pcb, &e->ecd, OP_PCON, (void*)1, NULL, NULL);
-			po_code_op(pcb, &e->ecd, OP_PNE);
-			break;
-		default:
-			po_say_fatal(pcb, "expecting boolean expression");
-			PO_CHECK_ABORT_VOID(pcb);
-			return;
-	}
-	po_set_base_type(pcb, &e->ctc, TYPE_INT, 0, NULL);
-	po_fold_const(pcb, e);
-}
-
-/*****************************************************************************
  * code left && right or left || right into left, evaluating right only when
  * left leaves the result undecided.  the result is an int, 0 or 1.
  *
@@ -186,9 +154,9 @@ static void code_logical(Poco_cb* pcb, Exp_frame* left, Exp_frame* right, bool i
 	int decided = is_and ? 0 : 1;
 	long skip1, skip2, to_end;
 
-	code_truth_value(pcb, left);
+	po_coerce_to_boolean(pcb, left);
 	PO_CHECK_ABORT_VOID(pcb);
-	code_truth_value(pcb, right);
+	po_coerce_to_boolean(pcb, right);
 	PO_CHECK_ABORT_VOID(pcb);
 
 	clear_code_buf(pcb, &left->left);
