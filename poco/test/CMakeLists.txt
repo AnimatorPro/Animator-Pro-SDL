@@ -1302,6 +1302,20 @@ set_tests_properties(poco_api_version_is_2_1_0 PROPERTIES
     TIMEOUT 10
 )
 
+# An activation in library scope ACTIVATION keeps its libraries, and with them
+# script malloc blocks, initialised across named calls until reset or release.
+add_executable(poco_library_scope library_scope/library_scope.c)
+target_compile_definitions(poco_library_scope PRIVATE
+    POCO_LIBRARY_SCOPE_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/library_scope"
+)
+target_link_libraries(poco_library_scope PRIVATE Poco::poco)
+set_target_properties(poco_library_scope PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED YES
+)
+add_test(NAME poco_library_scope COMMAND $<TARGET_FILE:poco_library_scope>)
+set_tests_properties(poco_library_scope PROPERTIES TIMEOUT 10)
+
 # A by-name call can be cancelled through the activation's cancel callback.
 # The fixture's spin_forever() only ends when the callback says so, so the
 # timeout below is this test's assertion against a call that cannot be stopped.

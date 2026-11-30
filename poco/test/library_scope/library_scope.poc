@@ -1,0 +1,46 @@
+int counter = 3;
+int *kept;
+
+int read_counter()
+{
+	return counter;
+}
+
+int bump()
+{
+	counter = counter + 1;
+	return counter;
+}
+
+int keep_block(int value)
+{
+	kept = malloc(sizeof(int));
+	if (kept == NULL) {
+		return 0;
+	}
+	*kept = value;
+	return 1;
+}
+
+int read_kept()
+{
+	return *kept;
+}
+
+int release_kept()
+{
+	free(kept);
+	kept = NULL;
+	return 1;
+}
+
+int cleanups_seen()
+{
+	return host_cleanups();
+}
+
+int main()
+{
+	counter = 7;
+	return counter;
+}
