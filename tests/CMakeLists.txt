@@ -558,3 +558,23 @@ if (TARGET vpcore)
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(test_zoom_scale PROPERTIES TIMEOUT 120)
 endif()
+
+if (TARGET vpcore)
+	add_executable(test_pencel_swap
+		test_pencel_swap.c
+		undo_fixture.c
+	)
+	target_include_directories(test_pencel_swap PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_pencel_swap PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_pencel_swap PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_pencel_swap PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_pencel_swap COMMAND test_pencel_swap
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_pencel_swap PROPERTIES TIMEOUT 120)
+endif()
