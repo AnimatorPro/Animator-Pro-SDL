@@ -14,6 +14,7 @@
 #include "render.h"
 #include "softmenu.h"
 #include "timemenu.h"
+#include "undo_redo/undo_redo.h"
 #include "zoom.h"
 
 /* globals for cel menu functions */
@@ -1006,6 +1007,7 @@ static void do_cel_menu(bool no_draw_tools)
 		return;
 	}
 
+	undo_session_begin(); /* the whole Anim Cel visit is one undo step */
 	clear_struct(&celcb);
 	/* clear, and plug stack buffer into global pointer */
 	cmcb = &celcb;
@@ -1071,6 +1073,7 @@ error:
 	flxtime_data = oflxdata;     /* restore old fli seek control block */
 	flx_draw_olays();            /* restore what was there */
 	show_mp();
+	undo_session_end();
 }
 
 void go_cel_menu(void)

@@ -28,8 +28,11 @@ extern void qmake_frames(void);
 extern void set_frame_count(int x);
 extern Errcode check_max_frames(int count);
 extern Errcode insert_frames(int count, int where);
+extern Errcode insert_after_current(int x);
+extern Errcode set_flx_length(int frames);
 
 /* timemenu.c */
+extern void spread_flx_frames(int mult);
 extern void insert_a_frame(void);
 extern void kill_a_frame(void);
 extern void set_total_frames(void);

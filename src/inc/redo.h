@@ -109,6 +109,15 @@ extern void clear_redo(void);
 /* quickdat.c */
 extern void see_undo(struct button* b);
 extern void see_redo(struct button* b);
+extern void see_repeat(struct button* b);
+extern void undo_redo_redraw_buttons(void);
+extern void palet2_redraw_undo_button(void);
+extern void options_redraw_undo_buttons(void);
+extern bool palet2_undo_button_disabled(void);
+extern bool options_buttons_disabled(bool* undo, bool* redo);
+extern bool undo_button_enabled(void);
+extern bool redo_button_enabled(void);
+extern bool repeat_button_enabled(void);
 
 /* vpsubs.c */
 extern void undo_dot(SHORT x, SHORT y, void* data);
@@ -127,5 +136,8 @@ extern void save_undo_rect_lbh(Coor x, Coor y, Coor w, Coor h, void* data);
 
 /* for poco */
 extern Errcode _redo_draw(Redo_rec* r);
+
+/* True while _redo_draw is replaying a stroke (Repeat). */
+extern bool redo_replaying(void);
 
 #endif

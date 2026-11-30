@@ -18,6 +18,8 @@
 #include "progids.h"
 #include "rastcurs.h"
 #include "resource.h"
+#include "undo_redo/undo_redo.h"
+#include "vpsubs.h"
 #include "vdevcall.h"
 #include "zoom.h"
 #include "memory.h"
@@ -97,8 +99,16 @@ static Errcode clear_vtemps(bool reset)
 		pj_delete(optics_name); /* get rid of optics moves */
 		pj_delete(ppoly_name);  /* and optics path */
 	}
-	pj_delete(tflxname); /* and old tempflx */
+	retire_tempflx(false); /* and old tempflx */
 	return Success;
+}
+
+/* The temp flic is about to be replaced by a new one at w x h; 'oldsize' is
+ * the size it had.  At an unchanged size it becomes one Flic undo step (see
+ * retire_tempflx).  At another size set_penwndo_size drops the history. */
+static void keep_old_flic_for_undo(const Rectangle* oldsize, SHORT w, SHORT h)
+{
+	retire_tempflx(oldsize->width == w && oldsize->height == h);
 }
 
 static void push_close_toscreen(void)
@@ -108,19 +118,6 @@ static void push_close_toscreen(void)
 	close_downto_screen();            /* close all but screen */
 }
 
-
-Errcode empty_newflx(void)
-/* Open a new empty flx, but with old settings */
-{
-	Vset_flidef fdef;
-
-	if (load_default_flidef(&fdef) < Success || fdef.frame_count < 1) {
-		fdef.frame_count = 1;
-	}
-	vs.bframe_ix = 0;
-	rethink_settings();
-	return empty_tempflx(fdef.frame_count);
-}
 
 static Errcode reopen_tempflx(bool reset)
 {
@@ -176,6 +173,8 @@ static Errcode resize_screen(void)
 			/* put back old cmap since it was trashed when screen was freed */
 			pj_cmap_copy(&ocolors, vb.pencel->cmap);
 			see_cmap();
+
+			keep_old_flic_for_undo(&oldsize, vb.screen->wndo.width, vb.screen->wndo.height);
 
 			err = empty_newflx();
 			if (err < Success) {
@@ -239,7 +238,7 @@ static Errcode go_vpaint(void)
 	init_zoom();
 	find_colors();
 	fliborder_on();
-	vl.undoit = swap_undo;
+	vl.undoit = stack_undo;
 	vl.redoit = do_auto_redo;
 	menu_to_quickcent(&quick_menu);
 
@@ -357,6 +356,7 @@ void cleanup(bool save_state)
 		flush_tempflx();       /* update tempflx header and stuff */
 		flush_tsettings(true); /* update temp settings file */
 	}
+	undo_exit(save_state); /* keep the history only for Exit, after the flush */
 
 	close_temp_flx();
 	/* push a copy of current screen and alt,cel etc for when program
@@ -458,6 +458,11 @@ int main(int argc, char** argv)
 		resize_load_fli(cl_flic_name);
 	}
 
+	undo_init();
+	if (cl_flic_name != NULL) {
+		undo_clear_all(); /* a flic named on the command line is a new document */
+	}
+
 	err = go_vpaint();
 
 	for (;;) {
@@ -534,6 +539,7 @@ static Errcode resize_pencel(bool err_on_abort, bool reset)
 				err = go_resize_screen(init_after_screen, close_init_after, NULL);
 
 				if (err >= Success) {
+					keep_old_flic_for_undo(&flisize, vb.screen->wndo.width, vb.screen->wndo.height);
 					err = clear_vtemps(reset);
 					if (err < Success) {
 						return err;
@@ -552,6 +558,7 @@ static Errcode resize_pencel(bool err_on_abort, bool reset)
 			return err;
 		}
 
+		keep_old_flic_for_undo(&flisize, newsize.width, newsize.height);
 		clear_vtemps(reset);
 		if (set_flisize(&newsize) >= Success) {
 			break;

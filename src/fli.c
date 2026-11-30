@@ -12,6 +12,7 @@
 #include "picdrive.h"
 #include "picfile.h"
 #include "timemenu.h"
+#include "undo_redo/undo_redo.h"
 #include "unchunk.h"
 #include "zoom.h"
 
@@ -141,6 +142,16 @@ Errcode flisize_error(Errcode err, SHORT width, SHORT height)
 	}
 }
 
+/* Start replacing the current flic: drop the undo history (a history
+ * barrier, no snapshot may outlive its flic), close the temp file. */
+void begin_flic_load(void)
+{
+	undo_clear_all();
+	unzoom();
+	push_most();
+	close_temp_flx();
+}
+
 /* Make sure that a file-name refers to an existing FLI file
  * or a valid pic format.
  * attempt reset of current fli window environment to
@@ -160,9 +171,7 @@ Errcode resize_load_fli(char* flicname)
 		goto reshow_out;
 	}
 
-	unzoom();
-	push_most();
-	close_temp_flx();
+	begin_flic_load();
 
 	err = set_penwndo_size((SHORT)anim_info.width, (SHORT)anim_info.height);
 	if (err < Success) {
@@ -214,6 +223,44 @@ reshow_out:
 	return softerr(err, "!%s", "fli_load", flicname);
 }
 
+/* The temp flic is about to be thrown away for a new one.  At an unchanged
+ * size (keep_for_undo) it becomes one Flic undo step and the history stays.
+ * Otherwise, or if that snapshot fails, it is deleted and the history goes
+ * with it: older Frame entries would land on the new flic's frames.  Callers
+ * have already closed the screen down, so this cannot be refused. */
+Errcode retire_tempflx(bool keep_for_undo)
+{
+	Errcode err = Success;
+
+	if (!pj_exists(tflxname)) {
+		return Success;
+	}
+	if (keep_for_undo) {
+		err = undo_push_flic_adopt(tflxname);
+		if (err < Success && err != Err_undo_init) {
+			errline(err, "%s", "The old flic could not be saved for Undo: the undo history is cleared.");
+		}
+	}
+	if (pj_exists(tflxname)) { /* not handed to the undo stack */
+		pj_delete(tflxname);
+		undo_clear_all();
+	}
+	return err;
+}
+
+Errcode empty_newflx(void)
+/* Open a new empty flx, but with old settings */
+{
+	Vset_flidef fdef;
+
+	if (load_default_flidef(&fdef) < Success || fdef.frame_count < 1) {
+		fdef.frame_count = 1;
+	}
+	vs.bframe_ix = 0;
+	rethink_settings();
+	return empty_tempflx(fdef.frame_count);
+}
+
 /* resets settings to default values in fli (default_name) and creates
  * an empty tflx for these settings at current fli window size */
 Errcode open_default_flx(void)
@@ -221,6 +268,7 @@ Errcode open_default_flx(void)
 	Errcode err;
 	Vset_flidef fdef;
 
+	undo_clear_all(); /* history barrier: reset */
 	err = load_default_settings(&fdef);
 	if (err >= Success) {
 		err = empty_tempflx(Max(fdef.frame_count, 1));

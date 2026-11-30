@@ -88,9 +88,6 @@ bool varg_qreq_string(char* strbuf, int bufsize, char* formats, char* text, va_l
 int qchoicef(USHORT* qc_flags, char* fmt, ...);
 int soft_qchoice(USHORT* qc_flags, char* key, ...);
 
-char* pj_get_filename(char* prompt, char* suffi, char* button, char* inpath, char* outpath,
-					  bool force_suffix, SHORT* scroll_top_name, char* wildcard);
-
 /**** device button allocator *****/
 
 extern Errcode alloc_dev_sels(Button* hanger, Rectangle* size320x200, int numcols, int numrows,

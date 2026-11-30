@@ -24,6 +24,7 @@
 #include "render.h"
 #include "softmenu.h"
 #include "tween.h"
+#include "undo_redo/undo_redo.h"
 #include "zoom.h"
 
 static Errcode ado_mouse_ptfunc(Pentool* pt, Wndo* w);
@@ -817,7 +818,7 @@ int a3d_get_auto_flags(void)
 {
 	int autoflags;
 
-	autoflags = (AUTO_UNZOOM | AUTO_HIDEMP | AUTO_PUSHINKS | AUTO_PUSHCEL);
+	autoflags = (AUTO_UNZOOM | AUTO_HIDEMP | AUTO_PUSHINKS | AUTO_PUSHCEL | AUTO_EDITOR_RENDER);
 	if (vs.ado_source == OPS_THECEL || vs.ink_id == celt_INKID) {
 		autoflags |= AUTO_USESCEL;
 	}
@@ -1603,7 +1604,8 @@ void qload_a3d(void)
 {
 	char buf[50];
 	char* title =
-		vset_get_filename(stack_string("load_opt", buf), opt_suff, load_str, OPTICS_PATH, NULL, 0);
+		vset_file_dialog(PJ_DIALOG_OPEN, stack_string("load_opt", buf), opt_suff, load_str,
+						 OPTICS_PATH, NULL, 0);
 	if (title != NULL) {
 		eload_a3d(title);
 	}
@@ -1614,12 +1616,11 @@ void qsave_a3d(void)
 {
 	char buf[50];
 	char* title =
-		vset_get_filename(stack_string("save_opt", buf), opt_suff, save_str, OPTICS_PATH, NULL, 1);
+		vset_file_dialog(PJ_DIALOG_SAVE, stack_string("save_opt", buf), opt_suff, save_str,
+						 OPTICS_PATH, NULL, 1);
 
 	if (title != NULL) {
-		if (overwrite_old(title)) {
-			save_a3d(title);
-		}
+		save_a3d(title);
 	}
 }
 
@@ -1745,8 +1746,16 @@ void go_ado(void)
 	void* ss;
 	Pentool* optool;
 	bool no_poly, no_tween;
+	VFUNC oundo;
+	VFUNC oredo;
 
 	stack_string("optics_str", optics_str);
+	/* No global Undo or Redo in here (from the ink or options panel either). */
+	oundo = vl.undoit;
+	oredo = vl.redoit;
+	vl.undoit = NULL;
+	vl.redoit = NULL;
+	undo_session_begin(); /* the whole Optics visit is one undo step */
 	unzoom();
 	a3d_check_el(&no_poly, &no_tween); /* Need this before get_a3d_state */
 	get_a3d_state();
@@ -1774,4 +1783,7 @@ error:
 	show_mp();
 	set_a3d_state();
 	rezoom();
+	vl.undoit = oundo;
+	vl.redoit = oredo;
+	undo_session_end();
 }

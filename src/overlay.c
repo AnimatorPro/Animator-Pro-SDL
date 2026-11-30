@@ -6,12 +6,50 @@
 #include "flx.h"
 #include "inks.h"
 #include "jimk.h"
+#include "pj_sdl.h"
 #include "render.h"
 #include "softmenu.h"
+#include "undo_redo/undo_redo.h"
 #include "zoom.h"
+#include <string.h>
 
 static void load_overlay(int how);
 static int load_fli_overlay(char* title, int how);
+
+/* The user has accepted the overlay: record the flic as it was before the
+ * first frame is written. */
+void overlay_commit_undo(void)
+{
+	undo_push(UNDO_TIME_SEGMENT);
+}
+
+/* Make the colours of the overlay fit the current picture.  On the first
+ * frame the pending edits are flushed to the flic first, so the undo snapshot
+ * taken at commit sees the frame as it was before the colour fit. */
+void overlay_fit_cmap(int frame, int fit_option, Cmap* loadcmap, Cmap* cmap)
+{
+	switch (fit_option) {
+		case 0: /* both are same.  yea! */
+		case 2: /* keep current */
+		case 4: /* No Fit */
+			pj_cmap_copy(vb.pencel->cmap, cmap);
+			break;
+		case 3: /*use overlay cmap */
+		case 1: /* compromise cmap */
+			if (frame == 0) {
+				scrub_cur_frame();
+			}
+			if (fit_option == 3) {
+				pj_cmap_copy(loadcmap, cmap);
+			} else {
+				compromise_cmap(vb.pencel->cmap, loadcmap, cmap);
+			}
+			cfit_rcel(vb.pencel, cmap);
+			pj_cmap_copy(cmap, vb.pencel->cmap);
+			see_cmap();
+			break;
+	}
+}
 
 void qload_overlay(void)
 {
@@ -41,12 +79,24 @@ static void load_overlay(int how)
 	char* title;
 	SHORT ounder;
 	char sbuf[50];
+	char patterns[32];
+	char filter_name[32];
 	Vset_path cpath;
 
 	vset_get_pathinfo(FLI_PATH, &cpath);
 
-	title = pj_get_filename(stack_string(overl_msgs[how], sbuf), ".FLC;.CEL;.FLI", ok_str,
-							cpath.path, NULL, false, &cpath.scroller_top, cpath.wildcard);
+	if (pj_dialog_suffi_to_patterns(".FLC;.CEL;.FLI", patterns, sizeof(patterns)) < Success
+		|| pj_dialog_filter_name(".FLC;.CEL;.FLI", filter_name, sizeof(filter_name)) < Success) {
+		return;
+	}
+	title = pj_dialog_file(PJ_DIALOG_OPEN, stack_string(overl_msgs[how], sbuf), ok_str,
+						   filter_name, patterns, cpath.path);
+	if (title != NULL && strlen(title) < sizeof(cpath.path)) {
+		strcpy(cpath.path, title);
+		title = cpath.path;
+	} else {
+		title = NULL;
+	}
 
 	if (title != NULL) {
 		ounder = vs.render_under;
@@ -150,24 +200,7 @@ static int load_fli_overlay(char* title, int how)
 			fit_option = 0;
 		}
 
-		/* switch to get the color map into cmap */
-		switch (fit_option) {
-			case 0: /* both are same.  yea! */
-			case 2: /* keep current */
-			case 4: /* No Fit */
-				pj_cmap_copy(vb.pencel->cmap, cmap);
-				break;
-			case 3: /*use overlay cmap */
-				pj_cmap_copy(loadcel->cmap, cmap);
-				goto do_screen_cfit;
-			case 1: /* compromise cmap */
-				compromise_cmap(vb.pencel->cmap, loadcel->cmap, cmap);
-do_screen_cfit:
-				cfit_rcel(vb.pencel, cmap);
-				pj_cmap_copy(cmap, vb.pencel->cmap);
-				see_cmap();
-				break;
-		}
+		overlay_fit_cmap(i, fit_option, loadcel->cmap, cmap);
 
 		if (i == 0) /* let user position first frame */
 		{
@@ -193,6 +226,7 @@ do_screen_cfit:
 			}
 			/* we're committed now */
 			pj_delete(screen_name);
+			overlay_commit_undo();
 			dirties();
 		}
 		switch (how) {

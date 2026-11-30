@@ -177,17 +177,17 @@ static int po_cel_frame_count(void)
  * ErrCode CelWhere(int *x, int *y, double *angle);
  * returns x,y position of cel, and angle.
  ****************************************************************************/
-static Errcode po_cel_where(Popot px, Popot py, Popot pangle)
+static Errcode po_cel_where(int* px, int* py, double* pangle)
 {
-	if (px.pt == NULL || py.pt == NULL || pangle.pt == NULL) {
+	if (px == NULL || py == NULL || pangle == NULL) {
 		return builtin_err = Err_null_ref;
 	}
 	if (thecel == NULL) {
 		return Err_not_found;
 	}
-	vass(px.pt, int) = thecel->cd.cent.x;
-	vass(py.pt, int) = thecel->cd.cent.y;
-	vass(pangle.pt, double) = thecel->cd.rotang.z * 360.0 / 1024.0;
+	*px = thecel->cd.cent.x;
+	*py = thecel->cd.cent.y;
+	*pangle = thecel->cd.rotang.z * 360.0 / 1024.0;
 	return Success;
 }
 

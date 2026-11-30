@@ -1,4 +1,6 @@
 #include "jimk.h"
+#include "undo_redo/undo_redo.h"
+#include "undo_sites.h"
 #include "errcodes.h"
 #include "fli.h"
 #include "palmenu.h"
@@ -57,7 +59,9 @@ static void led_text(Text_file* gf)
    Text_file structure common to all uses of the editor in this file */
 {
 	attatch_vs_to_gf(&vs, gf);
+	undo_modal_enter();
 	edit_text_file(gf);
+	undo_modal_leave();
 	detatch_vs(&vs, gf);
 	save_text_file(gf);
 }
@@ -85,6 +89,16 @@ void etext_undraw_dot(SHORT x, SHORT y, void* r)
 	pj_put_dot((Raster*)r, sblack, x, y);
 }
 
+/* Paste the text window into the frame as one undo step; no text, no step. */
+void titles_paste(Text_file* gf)
+{
+	if (gf->text_buf == NULL || gf->text_size <= 0) {
+		return;
+	}
+	undo_begin(UNDO_FRAME);
+	rendr_twin(gf);
+}
+
 void qpwtitles(int paste)
 /* Edit existing text and optionally past a copy on pencel.  */
 {
@@ -106,7 +120,7 @@ void qpwtitles(int paste)
 	led_text(gf);
 	zoom_unundo();
 	if (paste) {
-		rendr_twin(gf);
+		titles_paste(gf);
 	}
 	free_text_file(gf);
 	show_mp();
@@ -142,7 +156,7 @@ void ttool(int paste)
 	led_text(gf);
 	zoom_unundo();
 	if (paste) {
-		rendr_twin(gf);
+		titles_paste(gf);
 	}
 	free_text_file(gf);
 	show_mp();

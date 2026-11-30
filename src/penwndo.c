@@ -5,6 +5,7 @@
 #include "pentools.h"
 #include "rastcurs.h"
 #include "render.h"
+#include "undo_redo/undo_redo.h"
 #include "zoom.h"
 
 static Errcode alloc_undof(SHORT width, SHORT height)
@@ -117,6 +118,12 @@ Errcode set_penwndo_size(SHORT width, SHORT height)
 	void* cbuf;
 	static bool restore_size; /* for restore if error */
 
+	/* history barrier: snapshots must never be restored at another size.
+	 * The same size again (a size dialog cancelled, or confirmed unchanged)
+	 * keeps the history. */
+	if (vb.pencel == NULL || vb.pencel->width != width || vb.pencel->height != height) {
+		undo_clear_all();
+	}
 
 	if (undof && (undof->width != width || undof->height != height)) {
 		free_undof(); /* free old wrong size undo screen if any */

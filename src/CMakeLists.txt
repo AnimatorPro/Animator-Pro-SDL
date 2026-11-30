@@ -216,6 +216,7 @@ set(PJMAIN_SRC_FILES
 	tweenhi.c
 	tweenlo.c
 	tweenmag.c
+	undo_redo/undo_redo.c
 	vfeelme.c
 	vmarqi.c
 	vpaint.c
@@ -227,9 +228,25 @@ set(PJMAIN_SRC_FILES
 	)
 
 if (WITH_ANI)
+	# Everything except main() lives in a static library so tests can link
+	# the application's code without the program entry point.
+	set(VPCORE_SRC_FILES ${PJMAIN_SRC_FILES})
+	list(REMOVE_ITEM VPCORE_SRC_FILES main.c)
+	add_library(vpcore STATIC ${VPCORE_SRC_FILES})
+	# Match util/CLIB_MEMORY so main.c can log pj memory stats on exit
+	target_compile_definitions(vpcore PUBLIC CLIB_MEMORY)
+	target_link_libraries(vpcore PUBLIC
+		trdfile flilib fontlib gfxlib macinput menulib picdrive pjhigh pj_sdl
+		raster minirex softmenu trdutil wndolib
+		SDL3-static SDL3_image-static miniz giflib
+	)
+	if (UNIX)
+		target_link_libraries(vpcore PUBLIC m)
+	endif()
+
 	add_executable(
 		${PROJECT_NAME}
-			${PJMAIN_SRC_FILES}
+			main.c
 	)
 
 	## VS-specific stuff
@@ -259,6 +276,7 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE CLIB_MEMORY)
 
 target_link_libraries(
 		${PROJECT_NAME}
+			vpcore
 			trdfile
 			flilib
 			fontlib

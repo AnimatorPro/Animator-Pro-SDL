@@ -7,6 +7,7 @@
 #include "fli.h"
 #include "mask.h"
 #include "timemenu.h"
+#include "undo_redo/undo_redo.h"
 #include "zoom.h"
 
 static Errcode blue1(void* data, int ix, int intween, int scale, Autoarg* aa)
@@ -96,6 +97,13 @@ void insert_tween(void)
 	unzoom();
 
 	scrub_cur_frame();
+
+	/* Snapshot while still on the frame Insert Tween was run on, so Undo
+	 * comes back to it. */
+	if (undo_refuse_failed_push(undo_push(UNDO_TIME_SEGMENT)) < Success) {
+		rezoom();
+		return;
+	}
 
 	/* Make undo buffer hold current frame, vga screen hold next screen */
 	oix = vs.frame_ix;
@@ -300,18 +308,69 @@ static void restore_blue(Rcel* src, Rcel* dest, Pixel ink)
 }
 
 
+/* undof holds the unmodified frame vs.frame_ix now points at; vb.pencel
+ * holds the previous frame.  Snapshot undof as the undo entry for the frame
+ * about to be changed. */
+static void push_undo_of_advanced_frame(void)
+{
+	Rcel_save keep;
+
+	if (report_temp_save_rcel(&keep, vb.pencel) >= 0) {
+		pj_rcel_copy(undof, vb.pencel);
+		undo_push(UNDO_FRAME);
+		report_temp_restore_rcel(&keep, vb.pencel);
+	}
+}
+
+/* Next Blue strips the current frame's unsaved blue strokes before moving
+ * on, so an entry for the next frame alone would lose them.  Snapshot the
+ * whole flic instead, with the strokes written into the current frame, so
+ * one Undo gives back both frames.  The entry lands on the next frame, where
+ * Next Blue leaves you.  undof (the current frame as last saved) and
+ * dirty_frame come back as they were, so the stripped frame is still written
+ * over the one in the snapshot.  Returns the push result; Success means an
+ * entry was pushed and the redo stack kept. */
+static Errcode push_undo_of_next_blue(void)
+{
+	Rcel_save saved;
+	char was_dirty = dirty_frame;
+	int oix = vs.frame_ix;
+	Errcode err;
+
+	if ((err = report_temp_save_rcel(&saved, undof)) < Success) {
+		return err;
+	}
+	if ((err = scrub_cur_frame()) >= Success) {
+		advance_frame_ix();
+		err = undo_push_keep_redo(UNDO_TIME_SEGMENT);
+		vs.frame_ix = oix;
+		dirty_frame = was_dirty;
+	}
+	report_temp_restore_rcel(&saved, undof);
+	return err;
+}
+
 static void next_bc(int blue) /* blue it or copy changes */
 /* Either do repeat changes or next blue */
 {
 	Bitmap* mask;
 	int err, oix;
 	Rcel_save opic;
+	bool pushed = false; /* Next Blue's flic entry */
+	bool done = false;
 
 	oix = vs.frame_ix;
 	unzoom();
 	maybe_push_most();
 	fli_abs_tseek(undof, vs.frame_ix);
 	if (blue) {
+		err = push_undo_of_next_blue();
+		if (undo_refuse_failed_push(err) < Success) {
+			maybe_pop_most();
+			rezoom();
+			return;
+		}
+		pushed = (err == Success);
 		restore_blue(undof, vb.pencel, (Pixel)vs.inks[1]);
 	}
 
@@ -324,6 +383,14 @@ static void next_bc(int blue) /* blue it or copy changes */
 			err = unfli(undof, vs.frame_ix, 0);
 			report_temp_restore_rcel(&opic, vb.pencel);
 			if (err >= 0) {
+				done = true;
+				if (blue) {
+					if (pushed) {
+						undo_discard_redo();
+					}
+				} else {
+					push_undo_of_advanced_frame();
+				}
 				if (blue) /* make changes blue in render form */
 				{
 					pj_rcel_copy(undof, vb.pencel);
@@ -339,6 +406,9 @@ static void next_bc(int blue) /* blue it or copy changes */
 			}
 			free_mask(mask);
 		}
+	}
+	if (pushed && !done) {
+		undo_pop(); /* failed: leave history as it was */
 	}
 	maybe_pop_most();
 	see_cmap();

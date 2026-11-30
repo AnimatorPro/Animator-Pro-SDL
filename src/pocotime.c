@@ -8,6 +8,7 @@
 #include "auto.h"
 #include "flx.h"
 #include "render.h"
+#include "undo_redo/undo_redo.h"
 
 /* Must follow every header that still declares the old global. */
 #include "ani_builtin_err.h"
@@ -65,6 +66,9 @@ static void po_set_speed(int speed)
 	if (speed > max) {
 		speed = max;
 	}
+	if (speed != flix.hdr.speed) {
+		undo_push(UNDO_SPEED);
+	}
 	flix.hdr.speed = speed;
 }
 
@@ -121,6 +125,7 @@ Errcode po_insert_frames(int count)
 	if ((err = scrub_cur_frame()) < Success) {
 		return (err);
 	}
+	undo_push(UNDO_TIME_SEGMENT);
 	return (insert_frames(count, vs.frame_ix));
 }
 

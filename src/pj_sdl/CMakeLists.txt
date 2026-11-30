@@ -5,6 +5,7 @@ set(PJ_SDL_SOURCES
 		./pj_sdl.c
 		./pj_sdl.h
 		./fs_sdl.c
+		./dialog_filter.c
 )
 
 if (WIN32)

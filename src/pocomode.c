@@ -245,14 +245,14 @@ static void po_set_star_ratio(int ratio)
 /*****************************************************************************
  * void GetSplineTCB(int *t, int *c, int *b)
  ****************************************************************************/
-static void po_get_spline_tcb(Popot t, Popot c, Popot b)
+static void po_get_spline_tcb(int* t, int* c, int* b)
 {
-	if (t.pt == NULL || c.pt == NULL || b.pt == NULL) {
+	if (t == NULL || c == NULL || b == NULL) {
 		builtin_err = Err_null_ref;
 	} else {
-		*(int*)t.pt = vs.sp_tens;
-		*(int*)c.pt = vs.sp_cont;
-		*(int*)b.pt = vs.sp_bias;
+		*t = vs.sp_tens;
+		*c = vs.sp_cont;
+		*b = vs.sp_bias;
 	}
 }
 

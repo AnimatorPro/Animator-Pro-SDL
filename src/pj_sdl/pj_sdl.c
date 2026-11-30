@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
+#include <string.h>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_filesystem.h>
@@ -20,9 +21,6 @@ SDL_Surface* s_window_surface = NULL;
 SDL_Renderer* renderer = NULL;
 SDL_Texture* render_target = NULL;
 SDL_Palette* vga_palette = NULL;
-
-// for the file requestors
-static char last_path[PATH_MAX] = "";
 
 /*--------------------------------------------------------------*/
 int pj_sdl_get_video_size(LONG* width, LONG* height)
@@ -181,9 +179,16 @@ const char* pj_sdl_preferences_path()
 {
 	static char preferences_path[PATH_MAX] = {0};
 	if (preferences_path[0] == '\0') {
-		snprintf(preferences_path, PATH_MAX, SDL_GetPrefPath("skeletonheavy", "vpaint"));
-		// eat the last separator
-		preferences_path[SDL_strlen(preferences_path) - 1] = '\0';
+		/* VPAINT_PREFS_DIR redirects all preferences and temp files; the
+		 * test fixture uses it to work in a scratch directory. */
+		const char* override_path = SDL_getenv("VPAINT_PREFS_DIR");
+		if (override_path != NULL && override_path[0] != '\0') {
+			snprintf(preferences_path, PATH_MAX, "%s", override_path);
+		} else {
+			snprintf(preferences_path, PATH_MAX, SDL_GetPrefPath("skeletonheavy", "vpaint"));
+			// eat the last separator
+			preferences_path[SDL_strlen(preferences_path) - 1] = '\0';
+		}
 	}
 
 	return preferences_path;
@@ -256,12 +261,9 @@ static void FileDialogCallback(void* userdata, const char* const* files, int fil
 	SDL_UnlockMutex(result->mutex);
 }
 
-static char** ShowDialogBlocking(SDL_Window* window,
-								 void (*show_dialog)(SDL_DialogFileCallback, void*, SDL_Window*,
-													 const SDL_DialogFileFilter*, int, const char*,
-													 bool),
-								 const SDL_DialogFileFilter* filters, int nfilters,
-								 const char* default_location, bool allow_many)
+/* Show a file dialog configured by props and pump events until it closes.
+ * Returns the selected file list (free with FreeFileList) or NULL. */
+static char** ShowDialogBlocking(SDL_FileDialogType type, SDL_PropertiesID props)
 {
 	DialogResult result = {0};
 	result.mutex = SDL_CreateMutex();
@@ -270,8 +272,7 @@ static char** ShowDialogBlocking(SDL_Window* window,
 		return NULL;
 	}
 
-	show_dialog(FileDialogCallback, &result, window, filters, nfilters, default_location,
-				allow_many);
+	SDL_ShowFileDialogWithProperties(type, FileDialogCallback, &result, props);
 
 	// Event processing loop
 	SDL_Event event;
@@ -308,62 +309,73 @@ static char** ShowDialogBlocking(SDL_Window* window,
 	return final_files;
 }
 
-static char** ShowOpenFileDialogBlocking(SDL_Window* window, const SDL_DialogFileFilter* filters,
-										 int nfilters, const char* default_location,
-										 bool allow_many)
+static bool has_text(const char* s)
 {
-	return ShowDialogBlocking(window, SDL_ShowOpenFileDialog, filters, nfilters, default_location,
-							  allow_many);
-}
-
-static char** ShowSaveFileDialogBlocking(SDL_Window* window, const SDL_DialogFileFilter* filters,
-										 int nfilters, const char* default_location)
-{
-	return ShowDialogBlocking(
-		window,
-		(void (*)(SDL_DialogFileCallback, void*, SDL_Window*, const SDL_DialogFileFilter*, int,
-				  const char*, bool))SDL_ShowSaveFileDialog,
-		filters, nfilters, default_location, false);
+	return s != NULL && s[0] != '\0';
 }
 
 /*--------------------------------------------------------------*/
-void pj_dialog_set_last_path(const char* path)
+char* pj_dialog_file(Pj_dialog_mode mode, const char* title, const char* accept_label,
+					 const char* filter_name, const char* patterns,
+					 const char* default_location)
 {
-	if (path) {
-		strncpy(last_path, path, PATH_MAX);
-	} else {
-		//! TODO: Set to home folder?
-		last_path[0] = '\0';
+	static char chosen_path[PATH_MAX];
+
+	SDL_PropertiesID props = SDL_CreateProperties();
+	if (props == 0) {
+		fprintf(stderr, "Dialog properties creation failed: %s\n", SDL_GetError());
+		return NULL;
 	}
+
+	const SDL_DialogFileFilter filters[] = {
+		{has_text(filter_name) ? filter_name : "Files", patterns}};
+	if (has_text(patterns)) {
+		SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, (void*)filters);
+		SDL_SetNumberProperty(props, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, 1);
+	}
+	if (window) {
+		SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, window);
+	}
+	if (has_text(title)) {
+		SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, title);
+	}
+	if (has_text(accept_label)) {
+		SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_ACCEPT_STRING, accept_label);
+	}
+	if (has_text(default_location)) {
+		SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_LOCATION_STRING, default_location);
+	}
+	SDL_SetBooleanProperty(props, SDL_PROP_FILE_DIALOG_MANY_BOOLEAN, false);
+
+	SDL_FileDialogType type =
+		(mode == PJ_DIALOG_SAVE) ? SDL_FILEDIALOG_SAVEFILE : SDL_FILEDIALOG_OPENFILE;
+	char** files = ShowDialogBlocking(type, props);
+	SDL_DestroyProperties(props);
+
+	if (files == NULL || files[0] == NULL) {
+		FreeFileList(files);
+		return NULL;
+	}
+
+	size_t len = strlen(files[0]);
+	if (len >= sizeof(chosen_path)) {
+		fprintf(stderr, "Dialog path too long: %s\n", files[0]);
+		FreeFileList(files);
+		return NULL;
+	}
+	memcpy(chosen_path, files[0], len + 1);
+	FreeFileList(files);
+	return chosen_path;
 }
 
 /*--------------------------------------------------------------*/
 char* pj_dialog_file_open(const char* type_name, const char* extensions, const char* default_path)
 {
-	const SDL_DialogFileFilter filters[] = {{type_name, extensions}};
-
-	char** open_files = ShowOpenFileDialogBlocking(window, filters, 1, NULL, false);
-	if (open_files) {
-		strncpy(last_path, open_files[0], PATH_MAX);
-		FreeFileList(open_files);
-		return last_path;
-	}
-
-	return NULL;
+	return pj_dialog_file(PJ_DIALOG_OPEN, NULL, NULL, type_name, extensions, default_path);
 }
 
 /*--------------------------------------------------------------*/
 char* pj_dialog_file_save(const char* type_name, const char* extensions, const char* default_path)
 {
-	const SDL_DialogFileFilter filters[] = {{type_name, extensions}};
-
-	char** open_files = ShowSaveFileDialogBlocking(
-		window, filters, 1, strnlen(last_path, PATH_MAX) == 0 ? NULL : last_path);
-	if (open_files) {
-		strncpy(last_path, open_files[0], PATH_MAX);
-		FreeFileList(open_files);
-		return last_path;
-	}
-
-	return NULL;
+	return pj_dialog_file(PJ_DIALOG_SAVE, NULL, NULL, type_name, extensions, default_path);
 }

@@ -47,12 +47,11 @@ void cleanup_poco_tween(void)
 /*****************************************************************************
  * ErrCode TweenLoad(char *file_name);
  ****************************************************************************/
-static ErrCode po_tween_load(Popot pop_file_name)
+static ErrCode po_tween_load(char* file_name)
 {
 	Errcode err;
-	char* file_name;
 
-	if ((file_name = pop_file_name.pt) == NULL) {
+	if (file_name == NULL) {
 		return builtin_err = Err_null_ref;
 	}
 	trash_tween_state(&poco_tween_state);
@@ -65,14 +64,12 @@ static ErrCode po_tween_load(Popot pop_file_name)
 /*****************************************************************************
  * ErrCode TweenSave(char *file_name);
  ****************************************************************************/
-static ErrCode po_tween_save(Popot pop_file_name)
+static ErrCode po_tween_save(char* file_name)
 {
-	char* file_name;
-
 	if (!po_tween_exists()) {
 		return Err_not_found;
 	}
-	if ((file_name = pop_file_name.pt) == NULL) {
+	if (file_name == NULL) {
 		return builtin_err = Err_null_ref;
 	}
 	return save_tween(file_name, &poco_tween_state);
@@ -97,19 +94,23 @@ static void po_tween_clear(void)
 /*----------------------------------------------------------------------------
  * Set one of the tween polygons to a pocy 2 array style poly.
  * If the other poly is empty, set it too.
+ * The arrays arrive as plain pointers, so their extent is only what ptcount
+ * claims; wrap them in Popots covering exactly that for the array helpers.
  *--------------------------------------------------------------------------*/
-static ErrCode po_tween_set_poly(int ptcount, Popot* px, Popot* py, Poly* poly, Poly* other_poly)
+static ErrCode po_tween_set_poly(int ptcount, int* x, int* y, Poly* poly, Poly* other_poly)
 {
 	Errcode err;
+	Popot px = po_ptr2ppt(x, ptcount * (int)sizeof(int));
+	Popot py = po_ptr2ppt(y, ptcount * (int)sizeof(int));
 
-	if ((err = po_2_arrays_check(ptcount, px, py)) < Success) {
+	if ((err = po_2_arrays_check(ptcount, &px, &py)) < Success) {
 		return err;
 	}
 	free_polypoints(poly);
 	po_tween_clear_links();
-	if ((err = po_arrays_to_ll_poly(poly, ptcount, px, py)) >= Success) {
+	if ((err = po_arrays_to_ll_poly(poly, ptcount, &px, &py)) >= Success) {
 		if (other_poly->polymagic != POLYMAGIC) {
-			err = po_arrays_to_ll_poly(other_poly, ptcount, px, py);
+			err = po_arrays_to_ll_poly(other_poly, ptcount, &px, &py);
 		}
 	}
 	return err;
@@ -118,17 +119,15 @@ static ErrCode po_tween_set_poly(int ptcount, Popot* px, Popot* py, Poly* poly, 
 /*----------------------------------------------------------------------------
  Get Set one of the tween polygons into a pocy 2 array style poly.
  *--------------------------------------------------------------------------*/
-static ErrCode po_tween_get_poly(Poly* poly, Popot* pptcount, Popot* ppx, Popot* ppy)
+static ErrCode po_tween_get_poly(Poly* poly, int* ptcount, Popot* px, Popot* py)
 {
-	int* ptcount;
-	Popot *px, *py;
 	Errcode err;
 
 	if (!po_tween_exists()) {
 		return Err_not_found;
 	}
-	/* Make sure that input Popot's are non-null. */
-	if ((ptcount = pptcount->pt) == NULL || (px = ppx->pt) == NULL || (py = ppy->pt) == NULL) {
+	/* Make sure that the receiving pointers are non-null. */
+	if (ptcount == NULL || px == NULL || py == NULL) {
 		return builtin_err = Err_null_ref;
 	}
 	if ((err = po_poly_to_arrays(poly, px, py)) < Success) {
@@ -141,33 +140,33 @@ static ErrCode po_tween_get_poly(Poly* poly, Popot* pptcount, Popot* ppx, Popot*
 /*****************************************************************************
  * ErrCode TweenSetStart(int ptcount, int *x, int *y);
  ****************************************************************************/
-static ErrCode po_tween_set_start(int ptcount, Popot pop_x, Popot pop_y)
+static ErrCode po_tween_set_start(int ptcount, int* x, int* y)
 {
-	return po_tween_set_poly(ptcount, &pop_x, &pop_y, &poco_tween_state.p0, &poco_tween_state.p1);
+	return po_tween_set_poly(ptcount, x, y, &poco_tween_state.p0, &poco_tween_state.p1);
 }
 
 /*****************************************************************************
  * ErrCode TweenGetStart(int *ptcount, int **x, int **y);
  ****************************************************************************/
-static ErrCode po_tween_get_start(Popot pop_ptcount, Popot pop_x, Popot pop_y)
+static ErrCode po_tween_get_start(int* ptcount, Popot* x, Popot* y)
 {
-	return po_tween_get_poly(&poco_tween_state.p0, &pop_ptcount, &pop_x, &pop_y);
+	return po_tween_get_poly(&poco_tween_state.p0, ptcount, x, y);
 }
 
 /*****************************************************************************
  * ErrCode TweenSetEnd(int ptcount, int *x, int *y);
  ****************************************************************************/
-static ErrCode po_tween_set_end(int ptcount, Popot pop_x, Popot pop_y)
+static ErrCode po_tween_set_end(int ptcount, int* x, int* y)
 {
-	return po_tween_set_poly(ptcount, &pop_x, &pop_y, &poco_tween_state.p1, &poco_tween_state.p0);
+	return po_tween_set_poly(ptcount, x, y, &poco_tween_state.p1, &poco_tween_state.p0);
 }
 
 /*****************************************************************************
  * ErrCode TweenGetEnd(int *ptcount, int **x, int **y);
  ****************************************************************************/
-static ErrCode po_tween_get_end(Popot pop_ptcount, Popot pop_x, Popot pop_y)
+static ErrCode po_tween_get_end(int* ptcount, Popot* x, Popot* y)
 {
-	return po_tween_get_poly(&poco_tween_state.p1, &pop_ptcount, &pop_x, &pop_y);
+	return po_tween_get_poly(&poco_tween_state.p1, ptcount, x, y);
 }
 
 /*****************************************************************************
@@ -202,11 +201,10 @@ static ErrCode po_tween_one_link(int start_point, int end_point)
 /*****************************************************************************
  * Errcode TweenSetLinks(int link_count, int *starts, int *ends);
  ****************************************************************************/
-static ErrCode po_tween_set_links(int link_count, Popot pop_starts, Popot pop_ends)
+static ErrCode po_tween_set_links(int link_count, int* starts, int* ends)
 {
 	Errcode err;
 	Tween_link* nlink;
-	int *starts, *ends;
 	int start, end;
 	int start_diff, end_diff;
 	int p0count, p1count;
@@ -219,12 +217,9 @@ static ErrCode po_tween_set_links(int link_count, Popot pop_starts, Popot pop_en
 	if (link_count <= 0) {  /* If no new ones return now. */
 		return Success;
 	}
-	if ((err = po_2_arrays_check(link_count, &pop_starts, &pop_ends)) <
-		Success) { /* Make sure data is really there. */
-		return err;
+	if (starts == NULL || ends == NULL) { /* Make sure data is really there. */
+		return builtin_err = Err_null_ref;
 	}
-	starts = pop_starts.pt;
-	ends = pop_ends.pt;
 	/* Do the first link separately because... */
 	start = starts[0];
 	end = ends[0];
@@ -279,10 +274,8 @@ static Errcode po_lmalloc_2(Popot* x, Popot* y, int size)
 /*****************************************************************************
  * Errcode TweenGetLinks(int *link_count, int **starts, int **ends);
  ****************************************************************************/
-static ErrCode po_tween_get_links(Popot pop_link_count, Popot pop_starts, Popot pop_ends)
+static ErrCode po_tween_get_links(int* plink_count, Popot* pstarts, Popot* pends)
 {
-	int* plink_count;
-	Popot *pstarts, *pends;
 	Popot starts, ends;
 	int *s, *e;
 	int link_count;
@@ -290,8 +283,7 @@ static ErrCode po_tween_get_links(Popot pop_link_count, Popot pop_starts, Popot 
 	Tween_link *link, *next;
 
 	/* Make sure the recieving pointers are all there. */
-	if ((plink_count = pop_link_count.pt) == NULL || (pstarts = pop_starts.pt) == NULL ||
-		(pends = pop_ends.pt) == NULL) {
+	if (plink_count == NULL || pstarts == NULL || pends == NULL) {
 		return builtin_err = Err_null_ref;
 	}
 	link_count = listlen(&poco_tween_state.links);
@@ -357,6 +349,8 @@ static ErrCode po_tween_trails(int steps)
 	free_render_cashes();
 	err = tween_trail_frame(&poco_tween_state, steps);
 	make_render_cashes();
+	dirties(); /* the trails must be written back, not dropped on a seek */
+	return err;
 }
 
 /*----------------------------------------------------------------------------
@@ -397,10 +391,8 @@ static ErrCode po_short_xyz_to_arrays(int point_count, Short_xyz* point_list, Po
  * ErrCode TweenMakePoly(double time, int *ptcount, int **x, int **y);
  * Convert a tween-state and a time to a some coordinate lists for Poco.
  ****************************************************************************/
-static ErrCode po_tween_make_poly(double time, Popot pop_ptcount, Popot pop_x, Popot pop_y)
+static ErrCode po_tween_make_poly(double time, int* ppoint_count, Popot* px, Popot* py)
 {
-	Popot *px, *py;
-	int* ppoint_count;
 	Errcode err;
 	Tw_tlist tlist;
 	int scale;
@@ -415,8 +407,7 @@ static ErrCode po_tween_make_poly(double time, Popot pop_ptcount, Popot pop_x, P
 					   * interesting. */
 		time = 2.0;
 	}
-	if ((ppoint_count = pop_ptcount.pt) == NULL || (px = pop_x.pt) == NULL ||
-		(py = pop_y.pt) == NULL) {
+	if (ppoint_count == NULL || px == NULL || py == NULL) {
 		err = builtin_err = Err_null_ref;
 		goto CLEANUP;
 	}
@@ -481,22 +472,6 @@ bool TweenGetSplined(void);
 ErrCode TweenTrails(int steps);
 ErrCode TweenMakePoly(double time, int* ptcount, int** x, int** y);
 ErrCode TweenRender(void);
-
-
-ErrCode po_tween_load(Popot pop_file_name) ErrCode
-	po_tween_save(Popot pop_file_name) bool po_tween_exists(void) void po_tween_clear(void) ErrCode
-	po_tween_set_start(int ptcount, Popot pop_x, Popot pop_y) ErrCode
-	po_tween_get_start(Popot pop_ptcount, Popot pop_x, Popot pop_y) ErrCode
-	po_tween_set_end(int ptcount, Popot pop_x, Popot pop_y) ErrCode
-	po_tween_get_end(Popot pop_ptcount, Popot pop_x,
-					 Popot pop_y) void po_tween_swap_ends(void) ErrCode
-	po_tween_end_to_start(void) ErrCode po_tween_one_link(int start_point, int end_point) ErrCode
-	po_tween_set_links(int link_count, Popot pop_starts, Popot pop_ends) ErrCode
-	po_tween_get_links(Popot pop_link_count, Popot pop_starts, Popot pop_ends) void po_tween_clear_links(
-		void) void po_tween_set_splined(bool is_splined) bool po_tween_get_splined(void) ErrCode
-	po_tween_trails(void) ErrCode
-	po_tween_make_poly(double time, Popot pop_ptcount, Popot pop_x, Popot pop_y) ErrCode
-	po_tween_render(void)
 #endif /* NEVER */
 
 	/*----------------------------------------------------------------------------

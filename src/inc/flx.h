@@ -5,6 +5,8 @@
 #include "ptrmacro.h"
 #endif
 
+#include "cmap.h"
+
 #ifndef FLI_H
 #include "fli.h"
 #endif
@@ -130,6 +132,8 @@ extern void flx_clear_olays(void);
 extern void flx_draw_olays(void);
 extern bool flx_olays_hidden(void);
 extern void qload_overlay(void);
+extern void overlay_commit_undo(void);
+extern void overlay_fit_cmap(int frame, int fit_option, Cmap* loadcmap, Cmap* cmap);
 
 /* findfree.c */
 extern LONG flx_file_hi(void);
@@ -138,8 +142,9 @@ extern LONG ff_tflx(LONG size, int xcount, Flx* xpt);
 extern Errcode make_flx_record(Flxfile* flx, ULONG recnum, void* newdata, LONG size,
 							   bool overwrite);
 
-/* main.c */
+/* fli.c */
 extern Errcode empty_newflx(void);
+extern Errcode retire_tempflx(bool keep_for_undo);
 
 /* tempflx.c */
 extern Errcode flush_flx_hidx(Flxfile* flx);
@@ -148,13 +153,18 @@ extern void close_temp_flx(void);
 extern Errcode ring_tflx(Fli_frame* cbuf);
 extern Errcode empty_tempflx(int iframes);
 extern Errcode otempflx(void);
+extern Errcode otempflx_keep_settings(void);
 extern Errcode open_tempflx(bool reload_settings);
 
 extern Errcode make_pdr_tempflx(char* pdr_name, char* flicname, struct anim_info* ainfo);
 
 extern Errcode make_tempflx(char* name, bool allow_abort);
 extern void qset_first_frame(void* data);
+extern Errcode set_first_frame(int ix);
 extern void empty_cleared_flx(Pixel color);
+
+/* vpaint.c */
+extern Errcode new_flic_same_size(void);
 
 /* writeflx.c */
 extern void copy_fhead_common(Fli_head* sh, Fli_head* dh);

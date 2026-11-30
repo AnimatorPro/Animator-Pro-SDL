@@ -34,6 +34,9 @@ typedef struct optPos
 	long bp, bq;          /* both scale.	Applied after x and y scale */
 } OptPos;
 
+/* Lives in script memory, and Poco lays structs out with no padding. */
+#pragma pack(push, 1)
+
 typedef struct optState
 /* Contains all the motion information for an optics transformation */
 {
@@ -47,6 +50,8 @@ typedef struct optState
 	UBYTE outlined;    /* is element outlined? */
 	UBYTE el_type;     /* one of OPT_EL defines below */
 } OptState;
+
+#pragma pack(pop)
 
 /****** Support routines for converting between Poco's optics state
 		structures and Animator's *********/
@@ -170,6 +175,7 @@ static int opt_getp(Popot* px, Popot* py)
 		return 0; /* just no path... */
 	}
 
+	clear_struct(&p); /* load_a_poly() frees any points p already holds */
 	err = load_a_poly(ppoly_name, &p);
 	if (err < 0) {
 		return err;
@@ -275,15 +281,15 @@ static Errcode opt_ss(OptState* state)
 /*****************************************************************************
  * void OptSetState(struct optState *os);
  ****************************************************************************/
-static Errcode opt_set_state(Popot sta)
+static Errcode opt_set_state(OptState* state)
 {
-	Errcode err = Popot_bufcheck(&sta, sizeof(OptState));
+	Errcode err;
 
-	if (err < Success) {
-		return err;
+	if (state == NULL) {
+		return builtin_err = Err_null_ref;
 	}
 	get_a3d_state();
-	err = opt_ss(sta.pt);
+	err = opt_ss(state);
 	set_a3d_state();
 	return err;
 }
@@ -291,20 +297,17 @@ static Errcode opt_set_state(Popot sta)
 /*****************************************************************************
  * void OptGetState(struct optState *os);
  ****************************************************************************/
-static Errcode opt_get_state(Popot sta)
+static Errcode opt_get_state(OptState* state)
 {
 	struct ado_setting* ado_set;
 	int pos_count;
-	OptState* state;
 	OptPos* pos;
+	Errcode err;
 
-	Errcode err = Popot_bufcheck(&sta, sizeof(OptState));
-
-	if (err < Success) {
-		return err;
+	if (state == NULL) {
+		return builtin_err = Err_null_ref;
 	}
 	get_a3d_state();
-	state = sta.pt;
 	clear_struct(state);
 	err = state->path_count = opt_getp(&state->xpath, &state->ypath);
 	if (err < Success) {
@@ -331,20 +334,17 @@ static Errcode opt_get_state(Popot sta)
 		pos += 1;
 	}
 	set_a3d_state();
+	return Success;
 }
 
 /*****************************************************************************
  * void OptFreeState(struct optState *os);
  ****************************************************************************/
-static Errcode opt_free_state(Popot sta)
+static Errcode opt_free_state(OptState* state)
 {
-	OptState* state;
-	Errcode err = Popot_bufcheck(&sta, sizeof(OptState));
-
-	if (err < Success) {
-		return err;
+	if (state == NULL) {
+		return builtin_err = Err_null_ref;
 	}
-	state = sta.pt;
 	poco_freez(&state->xpath);
 	poco_freez(&state->ypath);
 	poco_freez(&state->pos);
@@ -365,13 +365,14 @@ static void opt_clear_pos(void)
 /*****************************************************************************
  * void OptSetPos(struct optPos *op);
  ****************************************************************************/
-static void opt_set_pos(Popot pod)
+static void opt_set_pos(OptPos* pos)
 {
-	if (Popot_bufcheck(&pod, sizeof(OptPos)) < Success) {
+	if (pos == NULL) {
+		builtin_err = Err_null_ref;
 		return;
 	}
 	get_a3d_state();
-	opt_to_ado(pod.pt, &vs.move3);
+	opt_to_ado(pos, &vs.move3);
 	make_rot_op();
 	set_a3d_state();
 }
@@ -379,13 +380,14 @@ static void opt_set_pos(Popot pod)
 /*****************************************************************************
  * void OptGetPos(struct optPos *op);
  ****************************************************************************/
-static void opt_get_pos(Popot pod)
+static void opt_get_pos(OptPos* pos)
 {
-	if (Popot_bufcheck(&pod, sizeof(OptPos)) < Success) {
+	if (pos == NULL) {
+		builtin_err = Err_null_ref;
 		return;
 	}
 	get_a3d_state();
-	ado_to_opt(&vs.move3, pod.pt);
+	ado_to_opt(&vs.move3, pos);
 	set_a3d_state();
 }
 
@@ -400,18 +402,20 @@ static void opt_clear_path(void)
 /*****************************************************************************
  * void OptSetPath(int ptcount, int *x, int *y);
  ****************************************************************************/
-static Errcode opt_set_path(int ptcount, Popot px, Popot py)
+static Errcode opt_set_path(int ptcount, int* x, int* y)
 {
+	/* Plain pointers carry no extent; bound them by the caller's count. */
+	Popot px = po_ptr2ppt(x, ptcount * (int)sizeof(int));
+	Popot py = po_ptr2ppt(y, ptcount * (int)sizeof(int));
+
 	return opt_setp(ptcount, &px, &py);
 }
 
 /*****************************************************************************
  * int OptGetPath(int **x, int **y);
  ****************************************************************************/
-static int opt_get_path(Popot pxlist, Popot pylist)
+static int opt_get_path(Popot* px, Popot* py)
 {
-	Popot *px = pxlist.pt, *py = pylist.pt;
-
 	if (px == NULL || py == NULL) {
 		return builtin_err = Err_null_ref;
 	}
@@ -421,10 +425,8 @@ static int opt_get_path(Popot pxlist, Popot pylist)
 /*****************************************************************************
  * void OptFreePath(int **x, int **y);
  ****************************************************************************/
-void opt_free_path(Popot pxlist, Popot pylist)
+void opt_free_path(Popot* px, Popot* py)
 {
-	Popot *px = pxlist.pt, *py = pylist.pt;
-
 	if (px == NULL || py == NULL) {
 		builtin_err = Err_null_ref;
 		return;

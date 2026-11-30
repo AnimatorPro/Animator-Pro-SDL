@@ -450,6 +450,7 @@ Errcode po_arrays_to_ll_poly(Poly* poly, int ptcount, Popot* px, Popot* py)
 	err = clone_ppoints(&lpoly, poly);
 	poly->polymagic = POLYMAGIC;
 	pj_free(lpoly.clipped_list);
+	return err;
 }
 
 /*****************************************************************************

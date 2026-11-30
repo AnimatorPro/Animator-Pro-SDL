@@ -10,6 +10,7 @@
 #include "picdrive.h"
 #include "picfile.h"
 #include "pj_sdl.h"
+#include "undo_redo/undo_redo.h"
 #include "unchunk.h"
 #include "util.h"
 #include "zoom.h"
@@ -700,12 +701,16 @@ error:
 	return err;
 }
 
+static Errcode load_the_cel_replace(void* data)
+{
+	return pdr_load_any_flicel((char*)data, cel_name, cel_fli_name, &thecel);
+}
+
 Errcode load_the_cel(char* path)
 {
-	Errcode err;
-
-	err = pdr_load_any_flicel(path, cel_name, cel_fli_name, &thecel);
-	return cant_load(err, path);
+	/* Also records "no cel" so the load can be undone back to nothing.  A
+	 * load that fails before the old cel is let go records nothing. */
+	return cant_load(cel_replace_undoable(load_the_cel_replace, path), path);
 }
 
 Errcode go_load_the_cel(void)

@@ -209,8 +209,8 @@ Errcode save_polygon(char* name)
 static void qload_path(void)
 {
 	char buf[PJ_PATH_MAX];
-	char* path =
-		vset_get_filename(stack_string("load_path", buf), ".PLY", load_str, OPTPATH_PATH, NULL, 0);
+	char* path = vset_file_dialog(PJ_DIALOG_OPEN, stack_string("load_path", buf), ".PLY", load_str,
+								  OPTPATH_PATH, NULL, 0);
 
 	if (path != NULL) {
 		cant_load(load_path(path), path);
@@ -221,21 +221,19 @@ static void qload_path(void)
 static void qsave_path(void)
 {
 	char buf[PJ_PATH_MAX];
-	char* path = vset_get_filename(stack_string("save_path", buf), ".PLY", save_str, OPTPATH_PATH,
-								   NULL, true);
+	char* path = vset_file_dialog(PJ_DIALOG_SAVE, stack_string("save_path", buf), ".PLY", save_str,
+								  OPTPATH_PATH, NULL, true);
 
 	if (path != NULL) {
-		if (overwrite_old(path)) {
-			save_path(path);
-		}
+		save_path(path);
 	}
 }
 
 static void qload_polygon(void)
 {
 	char buf[PJ_PATH_MAX];
-	char* path =
-		vset_get_filename(stack_string("load_poly", buf), ".PLY", load_str, POLY_PATH, NULL, 0);
+	char* path = vset_file_dialog(PJ_DIALOG_OPEN, stack_string("load_poly", buf), ".PLY", load_str,
+								  POLY_PATH, NULL, 0);
 
 	if (path != NULL) {
 		load_polygon(path);
@@ -246,13 +244,11 @@ static void qload_polygon(void)
 static void qsave_polygon(void)
 {
 	char buf[PATH_MAX];
-	char* path =
-		vset_get_filename(stack_string("save_poly", buf), ".PLY", save_str, POLY_PATH, NULL, true);
+	char* path = vset_file_dialog(PJ_DIALOG_SAVE, stack_string("save_poly", buf), ".PLY", save_str,
+								  POLY_PATH, NULL, true);
 
 	if (path != NULL) {
-		if (overwrite_old(path)) {
-			save_polygon(path);
-		}
+		save_polygon(path);
 	}
 }
 
@@ -404,8 +400,8 @@ static void fml_kill(void)
 
 	ends = file_ends[vs.file_type];
 	parse_to_semi(&ends, suffix, sizeof(suffix));
-	path = vset_get_filename(stack_string("del_file", buf1), suffix, stack_string("del_str", buf2),
-							 file_paths[vs.file_type], NULL, 0);
+	path = vset_file_dialog(PJ_DIALOG_OPEN, stack_string("del_file", buf1), suffix,
+							stack_string("del_str", buf2), file_paths[vs.file_type], NULL, 0);
 	if (path != NULL) {
 		if (!pj_exists(path)) {
 			cant_find(path);

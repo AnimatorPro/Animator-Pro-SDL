@@ -5,6 +5,9 @@
 #include <string.h>
 
 #include "aaconfig.h"
+#include "undo_redo/undo_redo.h"
+#include "undo_sites.h"
+#include "vpsubs.h"
 #include "auto.h"
 #include "broadcas.h"
 #include "brush.h"
@@ -149,6 +152,20 @@ static Redraw_node palette_rn = {{NULL, NULL}, /* node */
 								 NULL,
 								 NEW_CCOLOR | NEW_CMAP};
 
+/* Redraw the Undo button after the undo state changes. */
+void palet2_redraw_undo_button(void)
+{
+	set_button_disable(&pal_res_sel, !undo_button_enabled());
+	if (MENU_ISOPEN(&palette_menu) && palette_menu.mw != NULL) {
+		draw_button(&pal_res_sel);
+	}
+}
+
+bool palet2_undo_button_disabled(void)
+{
+	return (pal_res_sel.flags & MB_DISABLED) != 0;
+}
+
 static void pmu_on_showhide(Menuhdr* mh, bool showing)
 {
 	(void)mh;
@@ -179,11 +196,16 @@ Menuhdr palette_menu = MENU_INIT0(320, 97, 0, 103,                   /* width, h
 /*
  * Called when a palette color slider has changed.
  */
+void pal_slider_run(Button* m, void (*feel)(Button* m))
+{
+	undo_begin(UNDO_FRAME);
+	feel(m);
+	dirties();
+}
+
 static void pal_feel_qslider(Button* m)
 {
-	save_undo();
-	feel_qslider(m);
-	dirties();
+	pal_slider_run(m, feel_qslider);
 }
 
 static Errcode cmapcopy1(void* data, int ix, int intween, int scale, Autoarg* aa)
@@ -525,7 +547,7 @@ static void get_menu_colors(void)
 static void crestore(void)
 {
 	hide_mp();
-	restore();
+	restore_undoable();
 	sliders_from_ccolor();
 	show_mp();
 }
@@ -813,7 +835,8 @@ void palette(void)
 	oundo = vl.undoit;
 	oredo = vl.redoit;
 	if (oundo != NULL) { /* in case came from anim cel menu... */
-		vl.undoit = swap_undo;
+		/* Inside a modal editor the global stack is off; keep a local undo. */
+		vl.undoit = undo_global_suspended() ? swap_undo : stack_undo;
 	}
 	vl.redoit = NULL;
 

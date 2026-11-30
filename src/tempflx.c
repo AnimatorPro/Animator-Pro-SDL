@@ -9,6 +9,7 @@
 #include "jimk.h"
 #include "menus.h"
 #include "picdrive.h"
+#include "undo_redo/undo_redo.h"
 #include "unchunk.h"
 #include "zoom.h"
 #include <string.h>
@@ -254,6 +255,14 @@ Errcode otempflx(void)
 	}
 
 	return err;
+}
+
+/* Reopen the temp flic without reloading the settings file: the ram settings
+ * (ink strengths, dither, the rest of vs) keep their current values. */
+Errcode otempflx_keep_settings(void)
+{
+	close_temp_flx();
+	return open_flx(tflxname, &flix, XREADWRITE_OPEN);
 }
 
 Errcode open_tempflx(bool reload_settings)
@@ -604,7 +613,7 @@ Errcode make_tempflx(char* name, bool allow_abort)
 	return (err);
 }
 
-static Errcode set_first_frame(int ix)
+Errcode set_first_frame(int ix)
 {
 	Errcode err;
 	Fli_frame* cbuf;
@@ -621,6 +630,10 @@ static Errcode set_first_frame(int ix)
 	flx_clear_olays(); /* undraw cels cursors etc */
 
 	soft_put_wait_box("wait_reorder");
+	cbuf = NULL;
+	if ((err = undo_refuse_failed_push(undo_push(UNDO_TIME_SEGMENT))) < Success) {
+		goto error;
+	}
 	save_undo();
 
 	sz = pj_fli_cel_cbuf_size(vb.pencel);
@@ -637,7 +650,7 @@ static Errcode set_first_frame(int ix)
 	zoom_unundo();
 
 	oftab = (Flx*)cbuf;
-	copy_mem(flix.idx, oftab, sz);
+	copy_mem(flix.idx, oftab, tsz);
 
 	for (i = 1; i <= flix.hdr.frame_count; ++i) {
 		if (++ix > flix.hdr.frame_count) {
@@ -685,6 +698,13 @@ void empty_cleared_flx(Pixel color)
 
 	hide_mp();
 	unzoom();
+	/* The flic is rebuilt (as one frame if that fails): without a snapshot
+	 * older entries would land on the wrong frames. */
+	if (undo_refuse_failed_push(undo_push(UNDO_TIME_SEGMENT)) < Success) {
+		rezoom();
+		show_mp();
+		return;
+	}
 	push_most();
 
 	/* start with empty tempflx with table large enough for current flx */

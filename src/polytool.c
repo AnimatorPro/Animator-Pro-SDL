@@ -7,6 +7,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include "jimk.h"
+#include "undo_redo/undo_redo.h"
 #include "brush.h"
 #include "commonst.h"
 #include "errcodes.h"
@@ -304,6 +305,9 @@ Errcode finish_polyt(bool filled, bool closed)
 {
 	Errcode err;
 
+	if (working_poly.pt_count > 0) {
+		undo_begin(UNDO_FRAME);
+	}
 	save_poly(poly_name, &working_poly); /* if we can't save don't report */
 	err = render_poly(&working_poly, filled, closed);
 	free_polypoints(&working_poly);

@@ -781,8 +781,8 @@ title "Home"
 clusid "AB"  // first char is clus #0 2nd #1
 grid "Grid"
 mask "Mask"
-files "Files..."
-redo "Redo" "\nr"
+repeat "Repeat"
+redo "Redo"
 undo "Undo" "\n\b"
 }
 
@@ -805,7 +805,8 @@ togm " "
 togb "b"
 clrp "x"
 undo "\b"
-redo "r"
+repeat "r"
+redo "R"
 flp5 "5"
 flpr "\r"
 celcut "g"
@@ -844,6 +845,8 @@ Strings home_help
 	"Left Arrow  - Back one frame"
 	"Right Arrow - Forward one frame"
 	"Backspace   - Undo"
+	"r           - Repeat"
+	"R (Shift+r) - Redo"
 	"Escape      - Cancel/Quit"
 	"Space       - Cancel/Toggle menus"
 	"Return      - Flip through segment"
@@ -1159,16 +1162,6 @@ del "Delete" "\nd"
 save "Save" "\ns"
 load "Load" "\nl"
 exit "Exit" "\ne"
-}
-
-NameString fscroll_panel
-{
-ok "\n\r" // text is input
-cancel "Cancel"
-plus "+" "\n+"
-wild "Wildcard:"
-dir "Dir:"
-file "File:"
 }
 
 NameString palette_panel
@@ -1720,7 +1713,6 @@ Text poco_abort {"Abort poco program?"}
 
 Text chop_end_ok {"This will chop off ![1] frames at the end ok?"}
 Text really_del {"![1]\nReally delete file permanently?"}
-Text over_old {"Overwrite old\n![1]?"}
 Text setting_cmap {
 	"There is no palette chunk present.\n"
 	"Load default colors?"

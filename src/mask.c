@@ -14,6 +14,7 @@
 #include "render.h"
 #include "softmenu.h"
 #include "zoom.h"
+#include "undo_redo/undo_redo.h"
 
 void free_mask(Bitmap* mask)
 {
@@ -77,27 +78,49 @@ int save_the_mask(char* name)
 	return (Err_nogood);
 }
 
+/* Load a mask file.  The old mask is replaced only if the load works. */
 int load_the_mask(char* name)
 {
 	Errcode err;
+	Bitmap* mask;
 
 	/* note even though mask has no cmap save pic will work since
 	 * load_colors is FALSE */
 
-	if ((err = newmask()) < 0) {
+	if ((err = alloc_mask(&mask, 0, 0)) < 0) {
 		return (err);
 	}
-	return (load_pic(name, (Rcel*)mask_rast, 0, false));
+	pj_clear_rast(mask);
+	if ((err = load_pic(name, (Rcel*)mask, 0, false)) < 0) {
+		free_mask(mask);
+		return (err);
+	}
+	free_the_mask();
+	mask_rast = mask;
+	return (err);
 }
 
-static void qcreate_mask(void)
+Errcode load_mask_undoable(char* name)
 {
-	vs.make_mask = !vs.make_mask;
+	bool pushed = undo_push(UNDO_MASK) == Success;
+	Errcode err = load_the_mask(name);
+
+	if (err < Success && pushed) {
+		undo_pop();
+	}
+	return err;
+}
+
+void qcreate_mask(void)
+{
 	if (vs.make_mask) {
-		if (newmask() >= 0) {
-			vs.make_mask = 1;
-			vs.use_mask = 0;
-		}
+		vs.make_mask = 0;
+		return;
+	}
+	undo_push(UNDO_MASK); /* before make_mask changes: undo returns it */
+	vs.make_mask = 1;
+	if (newmask() >= 0) {
+		vs.use_mask = 0;
 	}
 }
 
@@ -205,7 +228,8 @@ static void qshow_mask(void)
 }
 
 /* this assumes the mask is the same dimension as the vb.pencel */
-static void qgrab_mask(void)
+/* Build the mask from the picture (everything but ink 0); undoable. */
+bool mask_grab_picture(void)
 {
 	UBYTE* hline;
 	UBYTE* hbyte;
@@ -216,8 +240,9 @@ static void qgrab_mask(void)
 	UBYTE* mbyte;
 	UBYTE* mplane;
 
+	undo_push(UNDO_MASK);
 	if (newmask() < 0) {
-		return;
+		return false;
 	}
 
 	if ((hline = pj_malloc(vb.pencel->width)) == NULL) {
@@ -247,10 +272,25 @@ static void qgrab_mask(void)
 		}
 	}
 	pj_free(hline);
-	qshow_mask();
-	return;
+	return true;
 error:
 	free_the_mask();
+	return false;
+}
+
+static void qgrab_mask(void)
+{
+	if (mask_grab_picture()) {
+		qshow_mask();
+	}
+}
+
+void qdelete_mask(void)
+{
+	undo_push(UNDO_MASK);
+	free_the_mask();
+	set_trd_maxmem();
+	vs.make_mask = vs.use_mask = 0;
 }
 
 static void do_qfunc(void (*gfunc)(void), bool keep_undo)
@@ -268,10 +308,16 @@ static void do_qfunc(void (*gfunc)(void), bool keep_undo)
 	}
 }
 
-static void qinvert_mask(void)
+void mask_invert(void)
 {
+	undo_push(UNDO_MASK);
 	pj_xor_rect(mask_rast, 1, /* xor plane [0] or mask with color 1 */
 				0, 0, mask_rast->width, mask_rast->height);
+}
+
+static void qinvert_mask(void)
+{
+	mask_invert();
 	qshow_mask();
 }
 
@@ -321,9 +367,7 @@ static void do_qmask(bool keep_undo)
 				break;
 			case 6:
 				if (soft_yes_no_box("mask_del")) {
-					free_the_mask();
-					set_trd_maxmem();
-					vs.make_mask = vs.use_mask = 0;
+					qdelete_mask();
 				}
 				break;
 			case 7:

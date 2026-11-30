@@ -64,6 +64,18 @@ if (WITH_POCO)
 	add_test(NAME test_fnsplit COMMAND test_fnsplit)
 	set_tests_properties(test_fnsplit PROPERTIES TIMEOUT 30)
 
+	# --- native dialog filter tests ---
+	add_executable(test_dialog_filter
+		test_dialog_filter.c
+		${CMAKE_SOURCE_DIR}/src/pj_sdl/dialog_filter.c
+	)
+	target_include_directories(test_dialog_filter PRIVATE
+		${MINUNIT_INCLUDE_DIR}
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	add_test(NAME test_dialog_filter COMMAND test_dialog_filter)
+	set_tests_properties(test_dialog_filter PROPERTIES TIMEOUT 30)
+
 	# --- color HLS tests ---
 	add_executable(test_color_hls test_color_hls.c)
 	target_include_directories(test_color_hls PRIVATE
@@ -73,4 +85,401 @@ if (WITH_POCO)
 	target_link_libraries(test_color_hls PRIVATE gfxlib trdutil)
 	add_test(NAME test_color_hls COMMAND test_color_hls)
 	set_tests_properties(test_color_hls PROPERTIES TIMEOUT 30)
+endif()
+
+###############################################################################
+# Undo/redo tests.  These drive the application core headlessly through the
+# vpcore static library and do not depend on WITH_POCO.
+###############################################################################
+if (TARGET vpcore)
+	add_executable(test_undo_fixture
+		test_undo_fixture.c
+		undo_fixture.c
+	)
+	target_include_directories(test_undo_fixture PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_compile_definitions(test_undo_fixture PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_undo_fixture PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_undo_fixture PRIVATE ani_poco_adapter)
+	endif()
+	# The app finds its resources in <cwd>/resource.
+	add_test(NAME test_undo_fixture COMMAND test_undo_fixture
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_undo_fixture PROPERTIES TIMEOUT 60)
+endif()
+
+if (TARGET vpcore)
+	add_executable(test_undo_bugs
+		test_undo_bugs.c
+		undo_fixture.c
+	)
+	target_include_directories(test_undo_bugs PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_compile_definitions(test_undo_bugs PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_undo_bugs PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_undo_bugs PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_undo_bugs COMMAND test_undo_bugs
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_undo_bugs PROPERTIES TIMEOUT 120)
+endif()
+
+if (TARGET vpcore)
+	add_executable(test_undo_stack
+		test_undo_stack.c
+		undo_fixture.c
+	)
+	target_include_directories(test_undo_stack PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_undo_stack PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_undo_stack PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_undo_stack PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_undo_stack COMMAND test_undo_stack
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_undo_stack PROPERTIES TIMEOUT 120)
+endif()
+
+if (TARGET vpcore)
+	add_executable(test_undo_hooks
+		test_undo_hooks.c
+		undo_fixture.c
+	)
+	target_include_directories(test_undo_hooks PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_undo_hooks PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_undo_hooks PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_undo_hooks PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_undo_hooks COMMAND test_undo_hooks
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_undo_hooks PROPERTIES TIMEOUT 120)
+endif()
+
+if (TARGET vpcore)
+	add_executable(test_undo_flic
+		test_undo_flic.c
+		undo_fixture.c
+	)
+	target_include_directories(test_undo_flic PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_undo_flic PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_undo_flic PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_undo_flic PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_undo_flic COMMAND test_undo_flic
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_undo_flic PROPERTIES TIMEOUT 120)
+endif()
+
+if (TARGET vpcore)
+	add_executable(test_undo_cel
+		test_undo_cel.c
+		undo_fixture.c
+	)
+	target_include_directories(test_undo_cel PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_undo_cel PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_undo_cel PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_undo_cel PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_undo_cel COMMAND test_undo_cel
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_undo_cel PROPERTIES TIMEOUT 120)
+endif()
+
+if (TARGET vpcore)
+	add_executable(test_undo_new_ops
+		test_undo_new_ops.c
+		undo_fixture.c
+	)
+	target_include_directories(test_undo_new_ops PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_undo_new_ops PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_undo_new_ops PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_undo_new_ops PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_undo_new_ops COMMAND test_undo_new_ops
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_undo_new_ops PROPERTIES TIMEOUT 120)
+endif()
+
+if (TARGET vpcore)
+	add_executable(test_undo_frames
+		test_undo_frames.c
+		undo_fixture.c
+	)
+	target_include_directories(test_undo_frames PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_undo_frames PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_undo_frames PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_undo_frames PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_undo_frames COMMAND test_undo_frames
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_undo_frames PROPERTIES TIMEOUT 120)
+endif()
+
+if (TARGET vpcore)
+	add_executable(test_undo_screen_mask
+		test_undo_screen_mask.c
+		undo_fixture.c
+	)
+	target_include_directories(test_undo_screen_mask PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_undo_screen_mask PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_undo_screen_mask PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_undo_screen_mask PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_undo_screen_mask COMMAND test_undo_screen_mask
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_undo_screen_mask PROPERTIES TIMEOUT 120)
+endif()
+
+if (TARGET vpcore)
+	add_executable(test_undo_range
+		test_undo_range.c
+		undo_fixture.c
+	)
+	target_include_directories(test_undo_range PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_undo_range PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_undo_range PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_undo_range PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_undo_range COMMAND test_undo_range
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_undo_range PROPERTIES TIMEOUT 120)
+endif()
+
+if (TARGET vpcore)
+	add_executable(test_undo_keys
+		test_undo_keys.c
+		undo_fixture.c
+	)
+	target_include_directories(test_undo_keys PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_undo_keys PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_undo_keys PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_undo_keys PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_undo_keys COMMAND test_undo_keys
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_undo_keys PROPERTIES TIMEOUT 120)
+endif()
+
+if (TARGET vpcore)
+	add_executable(test_undo_direct
+		test_undo_direct.c
+		undo_fixture.c
+	)
+	target_include_directories(test_undo_direct PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_undo_direct PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_undo_direct PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_undo_direct PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_undo_direct COMMAND test_undo_direct
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_undo_direct PROPERTIES TIMEOUT 120)
+endif()
+
+if (TARGET vpcore)
+	add_executable(test_undo_modal
+		test_undo_modal.c
+		undo_fixture.c
+	)
+	target_include_directories(test_undo_modal PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_undo_modal PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_undo_modal PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_undo_modal PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_undo_modal COMMAND test_undo_modal
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_undo_modal PROPERTIES TIMEOUT 120)
+endif()
+
+if (TARGET vpcore)
+	add_executable(test_undo_aborts
+		test_undo_aborts.c
+		undo_fixture.c
+	)
+	target_include_directories(test_undo_aborts PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_undo_aborts PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_undo_aborts PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_undo_aborts PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_undo_aborts COMMAND test_undo_aborts
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_undo_aborts PROPERTIES TIMEOUT 120)
+endif()
+
+if (TARGET vpcore)
+	add_executable(test_undo_misc
+		test_undo_misc.c
+		undo_fixture.c
+	)
+	target_include_directories(test_undo_misc PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_undo_misc PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_undo_misc PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_undo_misc PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_undo_misc COMMAND test_undo_misc
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_undo_misc PROPERTIES TIMEOUT 120)
+endif()
+
+if (TARGET vpcore)
+	add_executable(test_undo_persist
+		test_undo_persist.c
+		undo_fixture.c
+	)
+	target_include_directories(test_undo_persist PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_undo_persist PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_undo_persist PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_undo_persist PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_undo_persist COMMAND test_undo_persist
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_undo_persist PROPERTIES TIMEOUT 120)
+endif()
+
+if (TARGET vpcore)
+	add_executable(test_undo_refuse
+		test_undo_refuse.c
+		undo_fixture.c
+	)
+	target_include_directories(test_undo_refuse PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_undo_refuse PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_undo_refuse PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_undo_refuse PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_undo_refuse COMMAND test_undo_refuse
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_undo_refuse PROPERTIES TIMEOUT 120)
+endif()
+
+if (TARGET vpcore AND WITH_POCO)
+	add_executable(test_undo_poco
+		test_undo_poco.c
+		undo_fixture.c
+	)
+	target_include_directories(test_undo_poco PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_undo_poco PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_undo_poco PRIVATE vpcore ani_poco_adapter)
+	add_test(NAME test_undo_poco COMMAND test_undo_poco
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_undo_poco PROPERTIES TIMEOUT 120)
+endif()
+
+if (TARGET vpcore AND WITH_POCO)
+	add_executable(test_poco_ptr_args
+		test_poco_ptr_args.c
+		undo_fixture.c
+	)
+	target_include_directories(test_poco_ptr_args PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_poco_ptr_args PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_poco_ptr_args PRIVATE vpcore ani_poco_adapter)
+	add_test(NAME test_poco_ptr_args COMMAND test_poco_ptr_args
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_poco_ptr_args PROPERTIES TIMEOUT 120)
+endif()
+
+if (TARGET vpcore)
+	add_executable(test_undo_fileio
+		test_undo_fileio.c
+		undo_fixture.c
+	)
+	target_include_directories(test_undo_fileio PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_undo_fileio PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_undo_fileio PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_undo_fileio PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_undo_fileio COMMAND test_undo_fileio
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_undo_fileio PROPERTIES TIMEOUT 120)
 endif()

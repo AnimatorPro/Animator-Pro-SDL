@@ -4,6 +4,7 @@
 #include "fli.h"
 #include "flicel.h"
 #include "pocolib.h"
+#include "qpoco.h"
 #include "palchunk.h"
 #include "textedit.h"
 #include "mask.h"
@@ -32,10 +33,14 @@ extern Errcode save_titles(char* title);  // from options.c
  ****************************************************************************/
 static Errcode po_load_fli(char* name)
 {
+	Errcode err;
+
 	if (name == NULL) {
 		return builtin_err = Err_null_ref;
 	}
-	return resize_load_fli(name);
+	err = resize_load_fli(name);
+	poco_undo_after_barrier();
+	return err;
 }
 
 /*****************************************************************************

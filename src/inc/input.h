@@ -462,6 +462,8 @@ extern void qmacro(void);
 /* vpaint.c */
 extern bool common_header_keys(void);
 extern Errcode load_home_keys(void);
+extern void (*home_key_action(SHORT key))(void);
+extern void (*home_key_pressed(SHORT key, bool shift))(void);
 extern bool hit_undo_key(void);
 extern bool home_dokeys(void);
 

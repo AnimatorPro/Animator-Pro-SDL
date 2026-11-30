@@ -53,11 +53,19 @@ long pj_tell(Jfile f);
 Errcode pj_readoset(Jfile f, void* buf, long offset, size_t size);
 
 bool pj_exists(const char* path);
+bool pj_folder_exists(const char* path);
 Errcode pj_ioerr(void);
 
 void remove_path_name(char* path);
+/* Map "=:"/"<:" temp-drive names to real paths in buf; others returned as-is. */
+const char* pj_real_path(const char* name, char* buf, size_t size);
 Errcode pj_delete(const char* path);
 Errcode pj_rename(const char* oldname, const char* newname);
+/* Rename over newname if it exists (Windows rename() refuses to). */
+Errcode pj_rename_replace(const char* oldname, const char* newname);
+Errcode pj_make_dir(const char* path);
+/* Call fn with each entry name in dir except "." and "..", until it returns false. */
+Errcode pj_dir_each(const char* dir, bool (*fn)(const char* name, void* data), void* data);
 
 #ifdef PRIVATE_CODE
 
@@ -81,8 +89,25 @@ Errcode pj_copydata(XFILE* src, XFILE* dst, size_t size);
 #define PJ_COPY_FILE_BLOCK (32 * 1024L)
 
 extern Errcode pj_copyfile(const char* src, const char* dst);
+/* Like pj_copyfile, but shares the data blocks (copy on write) where the
+ * filesystem can: APFS, btrfs, XFS.  Falls back to a byte copy. */
+extern Errcode pj_clonefile(const char* src, const char* dst);
+/* Make dst a second name for src (a hard link); falls back to
+ * pj_clonefile.  Only for files nothing writes in place afterwards. */
+extern Errcode pj_linkfile(const char* src, const char* dst);
 
 extern Errcode pj_cpfile(const char* src, const char* dst, Errcode* opt_errfile);
+
+/* Test hooks that force file operations to fail.  Each counter, when > 0,
+ * counts down on every call of its kind; the call that takes it to 0 fails.
+ *  pj_fault_copy: a pj_cpfile/pj_clonefile copy gets a read error after part
+ *                 of the data (pj_clonefile does not clone while it is set).
+ *  pj_fault_rename: pj_rename fails; < 0 makes every call fail.
+ * pj_fault_open_read, while set, makes every read-only open of that file
+ * fail. */
+extern int pj_fault_copy;
+extern int pj_fault_rename;
+extern const char* pj_fault_open_read;
 
 extern Errcode pj_copydata_oset(XFILE* src, XFILE* dst, LONG soset, LONG doset, size_t size);
 

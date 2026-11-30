@@ -17,6 +17,7 @@
 #include "scroller.h"
 #include "softmenu.h"
 #include "textedit.h"
+#include "vpsubs.h"
 #include "zoom.h"
 
 static Optgroup_data optgroup;
@@ -383,7 +384,7 @@ static Button omu_redo_sel = MB_INIT1(&omu_std1_sel, /* next */
 									  NOCHILD,       /* children */
 									  33, 9, 94, 3,  /* w,h,x,y */
 									  NODATA,        /* "Redo", */
-									  see_redo, menu_doredo, NOOPT, NOGROUP, 0, 'r', 0 /* flags */
+									  see_redo, menu_doredo_undo, NOOPT, NOGROUP, 0, 'r', 0 /* flags */
 );
 static Button omu_undo_sel = MB_INIT1(&omu_redo_sel, /* next */
 									  NOCHILD,       /* children */
@@ -395,6 +396,24 @@ static Button omu_title_sel =
 	MB_INIT1(&omu_undo_sel, NOCHILD, 53, 9, 3, 3, NOTEXT, see_titlebar, feel_titlebar,
 			 mb_menu_to_bottom, &tbg_moveclose, 0, 'q', 0 /* flags */
 	);
+
+/* Redraw the Undo and Redo buttons after the undo state changes. */
+void options_redraw_undo_buttons(void)
+{
+	set_button_disable(&omu_undo_sel, !undo_button_enabled());
+	set_button_disable(&omu_redo_sel, !redo_button_enabled());
+	if (MENU_ISOPEN(&options_menu) && options_menu.mw != NULL) {
+		draw_button(&omu_undo_sel);
+		draw_button(&omu_redo_sel);
+	}
+}
+
+bool options_buttons_disabled(bool* undo, bool* redo)
+{
+	*undo = (omu_undo_sel.flags & MB_DISABLED) != 0;
+	*redo = (omu_redo_sel.flags & MB_DISABLED) != 0;
+	return *undo || *redo;
+}
 
 Menuhdr options_menu = {
 	{320, 98, 0, 120},          /* width, height, x, y */
@@ -715,8 +734,8 @@ void qload_titles(void)
 	char sbuf[50];
 
 	unzoom();
-	if ((title = vset_get_filename(stack_string("load_text", sbuf), ".TXT", load_str, TEXT_PATH,
-								   NULL, 0)) != NULL) {
+	if ((title = vset_file_dialog(PJ_DIALOG_OPEN, stack_string("load_text", sbuf), ".TXT", load_str,
+								  TEXT_PATH, NULL, 0)) != NULL) {
 		cant_load(load_titles(title), title);
 	}
 	rezoom();
@@ -740,11 +759,9 @@ void qsave_titles(void)
 	char sbuf[50];
 
 	if (pj_exists(text_name)) {
-		if ((title = vset_get_filename(stack_string("save_text", sbuf), ".TXT", save_str, TEXT_PATH,
-									   NULL, 0)) != NULL) {
-			if (overwrite_old(title)) {
-				save_titles(title);
-			}
+		if ((title = vset_file_dialog(PJ_DIALOG_SAVE, stack_string("save_text", sbuf), ".TXT",
+									  save_str, TEXT_PATH, NULL, 0)) != NULL) {
+			save_titles(title);
 		}
 	}
 }

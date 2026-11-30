@@ -16,6 +16,8 @@
 #include "ptrmacro.h"
 #include "softmenu.h"
 #include "timemenu.h"
+#include "undo_redo/undo_redo.h"
+#include "undo_sites.h"
 #include "zoom.h"
 
 
@@ -304,6 +306,21 @@ void swap_undo(void)
 	dirties();
 }
 
+/* Default vl.undoit: step back through the global undo stack. */
+void stack_undo(void)
+{
+	undo_perform();
+}
+
+/* True redo (reverses the last undo).  Like undo, only active while the
+ * global stack is the installed undo handler; modal modes disable it. */
+void menu_doredo_undo(void)
+{
+	if (vl.undoit == stack_undo) {
+		redo_perform();
+	}
+}
+
 /* undo called from menus */
 void menu_doundo(void)
 {
@@ -327,6 +344,13 @@ void menu_doredo(void)
 	if (vl.redoit != NULL) {
 		(*vl.redoit)();
 	}
+}
+
+/* Restore the frame from the flic as one undo step. */
+void restore_undoable(void)
+{
+	undo_begin(UNDO_FRAME);
+	restore();
 }
 
 void restore(void)

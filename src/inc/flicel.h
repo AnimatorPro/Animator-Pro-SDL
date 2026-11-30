@@ -206,6 +206,20 @@ this file may be either a fli or a file pointing to a fli,
 	extern Errcode go_load_the_cel(void); extern void qload_the_cel(void);
 	extern void qsave_the_cel(void);
 
+	extern void cel_position_done(const Fcelpos * before);
+	extern void cel_render_done(const Fcelpos * before);
+	extern Errcode cel_render_done_with(const Fcelpos * before, Errcode (*render)(void));
+	extern Errcode cel_paste_render(void);
+	extern Errcode cel_paste_commit(const Fcelpos * before, int frame_mode);
+	extern Errcode cel_paste_render_with(Errcode (*render)(void));
+	extern void cel_move_done(const Fcelpos * before);
+	extern Errcode cel_get_rect(Rectangle * rect);
+	/* Run 'replace', which may replace thecel, as one Cel undo step.  If it
+	 * fails and thecel is still the cel it was, nothing is recorded and Redo
+	 * is kept. */
+	extern Errcode cel_replace_undoable(Errcode (*replace)(void* data), void* data);
+	struct poly;
+	extern Errcode lasso_cel_from_poly(struct poly * shape, Rcel * undosave);
 	extern Errcode cel_from_rect(Rectangle * rect, bool render_only);
 
 #endif

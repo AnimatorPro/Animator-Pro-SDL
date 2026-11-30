@@ -2,6 +2,8 @@
    edge tool from the looks of it. */
 
 #include "jimk.h"
+#include "undo_redo/undo_redo.h"
+#include "undo_sites.h"
 #include "auto.h"
 #include "errcodes.h"
 #include "inks.h"
@@ -198,6 +200,25 @@ Errcode do_sep_redo(Sep_p* sep)
 	return (err);
 }
 
+/* The pen-tool branch of Separate: one undo step, then the render. */
+static Errcode sep_tool_commit_cb(Sep_cb* sep)
+{
+	undo_begin(UNDO_FRAME);
+	sep1(sep);
+	return save_redo_sep(&sep->p);
+}
+
+Errcode sep_tool_commit(const Rectangle* rect, UBYTE* ctable, int ccount)
+{
+	Sep_cb sep;
+
+	clear_struct(&sep);
+	sep.p.rect = *rect;
+	sep.p.ctable = ctable;
+	sep.p.ccount = ccount;
+	return sep_tool_commit_cb(&sep);
+}
+
 static UBYTE from_menu;
 
 static Errcode do_sep_tool(void)
@@ -223,8 +244,7 @@ static Errcode do_sep_tool(void)
 
 			err = go_autodraw(auto_sep1, &sep, flags);
 		} else {
-			sep1(&sep);
-			err = save_redo_sep(&sep.p);
+			err = sep_tool_commit_cb(&sep);
 		}
 	}
 	free_ctable(&sep);

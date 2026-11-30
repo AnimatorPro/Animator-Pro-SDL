@@ -10,6 +10,7 @@
 #include "rastcurs.h"
 #include "softmenu.h"
 #include "timemenu.h"
+#include "undo_redo/undo_redo.h"
 #include "zoom.h"
 
 #define TR1 155
@@ -40,6 +41,7 @@ static void feel_speed_sl(Button* b)
 	ojiffies = jiffies = millisec_to_jiffies(flix.hdr.speed);
 	feel_qslider(b);
 	if (jiffies != ojiffies) {
+		undo_push(UNDO_SPEED);
 		flix.hdr.speed = jiffies_to_millisec(jiffies);
 	}
 }
@@ -166,11 +168,18 @@ static void jump_to_mark(Button* b)
 
 static void insert_some(int frames)
 {
+	Errcode pushed;
+
 	hide_mp();
 	unzoom();
 	flx_clear_olays();
 	scrub_frame_save_undo();
-	insert_frames(frames, vs.frame_ix);
+	pushed = undo_push(UNDO_TIME_SEGMENT);
+	if (undo_refuse_failed_push(pushed) >= Success) {
+		if (insert_frames(frames, vs.frame_ix) < Success && pushed == Success) {
+			undo_pop(); /* nothing was inserted */
+		}
+	}
 	flx_draw_olays();
 	rezoom();
 	show_mp();
@@ -279,18 +288,24 @@ static void attatch_marks(void)
 
 static void spread_frames(Button* m)
 {
+	spread_flx_frames(m->identity);
+}
+
+void spread_flx_frames(int mult)
+{
 	Flx* fdest;
 	Flx* fsrc;
 	int scount;
 	int dcount;
-	int mult;
 
 	hide_mp();
 	unzoom();
 	flx_clear_olays();
-	scrub_cur_frame();
+	scrub_frame_save_undo();
+	if (undo_refuse_failed_push(undo_push(UNDO_TIME_SEGMENT)) < Success) {
+		goto error;
+	}
 
-	mult = m->identity;
 	scount = flix.hdr.frame_count;
 	dcount = mult * scount;
 

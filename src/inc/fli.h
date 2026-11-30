@@ -321,6 +321,7 @@ extern Errcode flx_ringseek(struct rcel* screen, int curix, int ix);
 extern Errcode unfli(struct rcel* f, int ix, int wait);
 extern Errcode flisize_error(Errcode err, SHORT width, SHORT height);
 extern Errcode resize_load_fli(char* flicname);
+extern void begin_flic_load(void);
 extern Errcode open_default_flx(void);
 extern int wrap_frame(int frame);
 extern void check_loop(void);

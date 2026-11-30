@@ -34,36 +34,133 @@
 #include <io.h>
 #else /* __WATCOMC__ */
 #include <sys/stat.h>
-#ifndef _MSC_VER
+#include <sys/types.h>
+#ifdef _MSC_VER
+#include <direct.h>
+#include <io.h>
+#else
+#include <dirent.h>
 #include <unistd.h>
 #endif
-#include <sys/types.h>
-#include <sys/stat.h>
 #endif /* __WATCOMC__ */
+
+#ifdef _MSC_VER
+/* From <windows.h>, which clashes with the project's own names. */
+__declspec(dllimport) int __stdcall MoveFileExA(const char* existing, const char* new_name,
+												unsigned long flags);
+#define PJ_MOVEFILE_REPLACE_EXISTING 0x1UL
+#ifndef S_ISDIR
+#define S_ISDIR(m) (((m) & _S_IFMT) == _S_IFDIR)
+#endif
+#endif /* _MSC_VER */
 
 #include <ctype.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <string.h>
+#include "aaconfig.h"
 #include "errcodes.h"
 #include "jfile.h"
 #include "memory.h"
 #include "msfile.h"
+#include "tfile.h"
 
 /*
  * Delete a file.
  */
+/* "=:" and "<:" name files in the temp directory, as xfopen() does. */
+const char* pj_real_path(const char* name, char* buf, size_t size)
+{
+	if (is_tdrive(name)) {
+		snprintf(buf, size, "%s/%s", vconfg.temp_path, name + 2);
+		return buf;
+	}
+	return name;
+}
+
 Errcode pj_delete(const char* name)
 {
-	int ret;
+	char real_path[PATH_MAX * 2];
 
-	ret = unlink(name);
-	return ret == 0 ? Success : Err_stdio;
+	return unlink(pj_real_path(name, real_path, sizeof(real_path))) == 0 ? Success : Err_stdio;
 }
+
+int pj_fault_rename;
 
 Errcode pj_rename(const char* old, const char* new)
 {
-	int ret = rename(old, new);
-	return ret == 0 ? Success : Err_stdio;
+	char real_old[PATH_MAX * 2];
+	char real_new[PATH_MAX * 2];
+
+	if (pj_fault_rename < 0 || (pj_fault_rename > 0 && --pj_fault_rename == 0)) {
+		return Err_stdio;
+	}
+	old = pj_real_path(old, real_old, sizeof(real_old));
+	new = pj_real_path(new, real_new, sizeof(real_new));
+	return rename(old, new) == 0 ? Success : Err_stdio;
+}
+
+/* Rename, replacing new if it exists.  rename() already does that on POSIX;
+ * on Windows it refuses an existing target. */
+Errcode pj_rename_replace(const char* old, const char* new)
+{
+	char real_old[PATH_MAX * 2];
+	char real_new[PATH_MAX * 2];
+
+	old = pj_real_path(old, real_old, sizeof(real_old));
+	new = pj_real_path(new, real_new, sizeof(real_new));
+#ifdef _MSC_VER
+	return MoveFileExA(old, new, PJ_MOVEFILE_REPLACE_EXISTING) ? Success : Err_stdio;
+#else
+	return rename(old, new) == 0 ? Success : Err_stdio;
+#endif
+}
+
+Errcode pj_make_dir(const char* path)
+{
+#ifdef _MSC_VER
+	return _mkdir(path) == 0 ? Success : Err_stdio;
+#else
+	return mkdir(path, 0755) == 0 ? Success : Err_stdio;
+#endif
+}
+
+/* Call fn with the name of each entry in dir, other than "." and "..",
+ * until fn returns false. */
+Errcode pj_dir_each(const char* dir, bool (*fn)(const char* name, void* data), void* data)
+{
+#ifdef _MSC_VER
+	char pattern[PATH_MAX * 2];
+	struct _finddata_t fd;
+	intptr_t h;
+
+	snprintf(pattern, sizeof(pattern), "%s/*", dir);
+	h = _findfirst(pattern, &fd);
+	if (h == -1) {
+		return Err_stdio;
+	}
+	do {
+		if (strcmp(fd.name, ".") != 0 && strcmp(fd.name, "..") != 0 && !fn(fd.name, data)) {
+			break;
+		}
+	} while (_findnext(h, &fd) == 0);
+	_findclose(h);
+	return Success;
+#else
+	DIR* d = opendir(dir);
+	struct dirent* e;
+
+	if (d == NULL) {
+		return Err_stdio;
+	}
+	while ((e = readdir(d)) != NULL) {
+		if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0 && !fn(e->d_name, data)) {
+			break;
+		}
+	}
+	closedir(d);
+	return Success;
+#endif
 }
 
 /* Does file exist? Boolean does not handle errors now */
@@ -80,6 +177,17 @@ bool pj_exists(const char* title)
 	xffclose(&xf);
 	return true;
 }
+
+bool pj_folder_exists(const char *path)
+{
+	struct stat st;
+
+	if (stat(path, &st) == 0) {
+		return S_ISDIR(st.st_mode);
+	}
+	return false;
+}
+
 
 /*
  * Return size of a (closed) file.
