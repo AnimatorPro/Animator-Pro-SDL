@@ -33,6 +33,7 @@ char tween_name[] = "=:AATEMP.TWE";
 char poco_source_name[] = "=:AATEMP.POC";
 char poco_err_name[] = "=:AATEMP.ERR";
 char macro_name[] = "=:AATEMP.REC";
+char gvar_temp_name[] = "=:aatemp.glv"; /* Poco temporary GlobalVars */
 
 char default_name[] = "DEFAULT.SET"; /* User defined startup-state */
 
@@ -44,5 +45,6 @@ char* state_temp_files[] = /* files that are needed to save state */
 		tflxname,   tsettings_name,   alt_name,      screen_name, bscreen_name,
 		cel_name,   cel_fli_name,     text_name,     cclip_name,  mask_name,
 		poly_name,  ppoly_name,       another_name,  optics_name, rbf_name,
-		tween_name, poco_source_name, poco_err_name, macro_name,  NULL,
+		tween_name, poco_source_name, poco_err_name, macro_name,  gvar_temp_name,
+		NULL,
 };

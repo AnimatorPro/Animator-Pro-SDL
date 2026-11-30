@@ -254,6 +254,49 @@ MU_TEST(globalvar_dump_returns_success_when_nothing_fails)
 	mu_assert_int_eq(Success, end_program());
 }
 
+MU_TEST(globalvar_store_compacts_itself_after_the_change_limit)
+{
+	char path[PATH_SIZE];
+	char value[VALUE_SIZE];
+	int i;
+
+	mu_check(suite_ready);
+	/* Below the limit the store is only in memory until the program ends. */
+	for (i = 0; i < 10; i++) {
+		mu_assert_int_eq(Success, gv_set("$count", "low"));
+	}
+	prefs_file(path);
+	mu_check(!pj_exists(path));
+
+	/* Past CHANGE_COUNT_LIMIT (50) changes the store dumps and reloads
+	 * itself, which writes the files mid-program. */
+	for (i = 0; i < 60; i++) {
+		snprintf(value, sizeof(value), "%d", i);
+		mu_assert_int_eq(Success, gv_set("$count", value));
+	}
+	mu_check(pj_exists(path));
+	mu_assert_int_eq(Success, gv_get("$count", value));
+	mu_check(strcmp(value, "59") == 0);
+}
+
+MU_TEST(globalvar_temp_file_is_deleted_with_the_session_temp_files)
+{
+	char want[PATH_SIZE];
+	char path[PATH_SIZE];
+	char** name;
+	bool listed = false;
+
+	mu_check(suite_ready);
+	temp_file(want);
+	for (name = state_temp_files; *name != NULL; name++) {
+		get_full_path(*name, path);
+		if (strcmp(path, want) == 0) {
+			listed = true;
+		}
+	}
+	mu_check(listed);
+}
+
 MU_TEST_SUITE(globalvar_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -262,6 +305,8 @@ MU_TEST_SUITE(globalvar_suite)
 	MU_RUN_TEST(globalvar_reads_legacy_resource_dir_file_once_as_fallback);
 	MU_RUN_TEST(globalvar_temp_values_do_not_survive_but_permanent_do);
 	MU_RUN_TEST(globalvar_dump_returns_success_when_nothing_fails);
+	MU_RUN_TEST(globalvar_store_compacts_itself_after_the_change_limit);
+	MU_RUN_TEST(globalvar_temp_file_is_deleted_with_the_session_temp_files);
 }
 
 int main(void)

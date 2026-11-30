@@ -197,6 +197,7 @@ extern char cel_name[];
 extern char default_name[];
 extern char disk_tflx_name[];
 extern char flxolayname[];
+extern char gvar_temp_name[];
 extern char macro_name[];
 extern char mask_name[];
 extern char optics_name[];

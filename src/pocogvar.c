@@ -19,8 +19,10 @@
  *		delete request.  Older builds kept that file in the resource
  *		directory; it is read from there once, when the preferences copy does
  *		not exist yet, and the next save writes the preferences copy.  The
- *		temporary ones are stored in a PJ tempfile (device '=:'), and will
- *		disappear when a 'Reset' is done, or when a Quit/Abandon happens.
+ *		temporary ones are stored in a PJ tempfile (device '=:', named by
+ *		gvar_temp_name in tempname.c).  It is one of the state_temp_files, so
+ *		it is deleted with the rest of the session's temp files when Animator
+ *		quits without saving its state, and kept when an Exit saves it.
  *
  *		The logic for maintaining these variables is cheesy to the max.  The
  *		first time a poco program makes a call to a routine in this library,
@@ -50,6 +52,7 @@
 #include "memory.h"
 #include "filepath.h"
 #include "jfile.h"
+#include "jimk.h"
 #include "resource.h"
 #include "pj_sdl/pj_sdl.h"
 
@@ -61,7 +64,6 @@
  *--------------------------------------------------------------------------*/
 
 static char permfname[] = "aaperm.glv";
-static char tempfname[] = "=:aatemp.glv";
 
 #define CHANGE_COUNT_LIMIT 50  // number of changes before auto-list-compaction
 #define PERMVAR_FLAG '$'       // names starting with this outlive resets.
@@ -79,7 +81,7 @@ typedef struct globalv {
 
 static Globalv* varlist = NULL;
 static Globalv* listnext = NULL;
-static bool listchangecount = 0;
+static int listchangecount = 0;
 
 /*----------------------------------------------------------------------------
  * code...
@@ -134,7 +136,7 @@ static void perm_file_path(char* path)
  ****************************************************************************/
 static void temp_file_path(char* path)
 {
-	get_full_path(tempfname, path);
+	get_full_path(gvar_temp_name, path);
 }
 
 /*****************************************************************************
