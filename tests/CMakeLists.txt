@@ -123,6 +123,32 @@ if (TARGET vpcore)
 	set_tests_properties(test_undo_fixture PROPERTIES TIMEOUT 60)
 endif()
 
+###############################################################################
+# Golden-frame harness: capture the presented frame as RGB and compare it
+# byte for byte with tests/golden/<name>.gfr (GOLDEN_UPDATE=1 rewrites).
+###############################################################################
+if (TARGET vpcore)
+	add_executable(test_golden_frame
+		test_golden_frame.c
+		golden_frame.c
+		undo_fixture.c
+	)
+	target_include_directories(test_golden_frame PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/thirdparty/stb
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_compile_definitions(test_golden_frame PRIVATE CLIB_MEMORY
+		GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tests/golden")
+	target_link_libraries(test_golden_frame PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_golden_frame PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_golden_frame COMMAND test_golden_frame
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_golden_frame PROPERTIES TIMEOUT 60)
+endif()
+
 if (TARGET vpcore)
 	add_executable(test_undo_bugs
 		test_undo_bugs.c
