@@ -48,4 +48,8 @@ extern void unzoom(void);
 extern void rezoom(void);
 extern void init_zoom(void);
 
+/* test-only: the static zoom_box rectangle */
+struct rectangle;
+extern struct rectangle* zoom_box_rect_for_test(void);
+
 #endif

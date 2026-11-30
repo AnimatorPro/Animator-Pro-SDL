@@ -538,3 +538,23 @@ if (TARGET vpcore AND WITH_POCO)
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(test_globalvar PROPERTIES TIMEOUT 60)
 endif()
+
+if (TARGET vpcore)
+	add_executable(test_zoom_scale
+		test_zoom_scale.c
+		undo_fixture.c
+	)
+	target_include_directories(test_zoom_scale PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_zoom_scale PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_zoom_scale PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_zoom_scale PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_zoom_scale COMMAND test_zoom_scale
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_zoom_scale PROPERTIES TIMEOUT 120)
+endif()

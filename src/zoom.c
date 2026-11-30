@@ -1031,6 +1031,14 @@ error:
 	show_mp();
 }
 
+/* Test-only accessor for the static zoom_box rectangle (relative to
+ * vl.zoomwndo), so tests can attach the zoom state to a window by hand.
+ * Temporary: replaced by zoom_attach_view(). */
+Rectangle* zoom_box_rect_for_test(void)
+{
+	return (Rectangle*)&(zoom_box.RECTSTART);
+}
+
 void zoom_it(void)
 {
 	if (vs.zoom_open && vl.zoomwndo) {
