@@ -521,3 +521,20 @@ if (TARGET vpcore)
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(test_undo_fileio PROPERTIES TIMEOUT 120)
 endif()
+
+if (TARGET vpcore AND WITH_POCO)
+	add_executable(test_globalvar
+		test_globalvar.c
+		undo_fixture.c
+	)
+	target_include_directories(test_globalvar PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_globalvar PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_globalvar PRIVATE vpcore ani_poco_adapter)
+	add_test(NAME test_globalvar COMMAND test_globalvar
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_globalvar PROPERTIES TIMEOUT 60)
+endif()
