@@ -8,19 +8,24 @@ Reference images for tests that check what the application presents.
 
 The gate is `pixi run test`. It configures `_build` with
 `-DWITH_ANI=1 -DWITH_POCO=1` (Ninja), builds and installs into `_install`, then
-runs `ctest --test-dir _build --output-on-failure`. That run covers:
+runs `ctest --test-dir _build --output-on-failure`. At commit a569d9ff, the
+commit that added this file, that run covers:
 
 | Directory                                            | Tests |
 |------------------------------------------------------|-------|
-| `poco/test/` (`POCO_BUILD_TESTS ON`)                 | 161   |
+| `poco/test/` (`POCO_BUILD_TESTS ON`)                 | 165   |
 | `poco/` (`poco_generic_hello`)                       | 1     |
 | `src/` and `src/test/` (adapter, registration, softmenu) | 14 |
 | `src/poekit/` (POE module tests: `poco_colorutl*`, `poco_neg_lib*`) | 6 |
-| `tests/` (unit and headless undo/redo tests, `test_golden_frame`) | 24 |
+| `tests/` (unit and headless undo/redo tests, `test_golden_frame`) | 25 |
 
-Baseline: **206 tests** on macOS arm64 at the commit that added this file
-(205 before `test_golden_frame` was registered). A later run that reports fewer
-means a suite has dropped out of the gate.
+Baseline: **211 tests** on macOS arm64 at a569d9ff. That tree already holds
+two Poco commits made just before it: b64cabcc adds `module_get_service_*` (3, in
+`poco/test/`) and `test_ani_service_registry` (1, in `tests/`), and 3524c32a
+adds `poco_library_scope` (1, in `poco/test/`). Without those five tests the
+count is 206 (`poco/test/` 161, `tests/` 24), and 205 without
+`test_golden_frame` as well. A later run that reports fewer than the baseline
+for its tree means a suite has dropped out of the gate.
 
 ## Using the harness
 
