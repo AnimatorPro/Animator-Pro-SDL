@@ -12,6 +12,7 @@
 #include "poly.h"
 #include "rastcall.h"
 #include "render.h"
+#include "undo_redo/undo_redo.h"
 #include "xfile.h"
 #include "zoom.h"
 
@@ -366,8 +367,30 @@ static Errcode _redo_edit(Redo_rec* r)
 	return Success + 1;
 }
 
+static int redo_replay_depth;
+
+bool redo_replaying(void)
+{
+	return redo_replay_depth > 0;
+}
+
 /* actually draws a redo record onto the screen */
+static Errcode _redo_draw_inner(Redo_rec* r);
+
+/* The caller of a replay owns its undo entry (redo() pushes one Frame entry,
+ * a time-mode run one entry for the range); the tool loops the record is
+ * played through push nothing while it runs. */
 Errcode _redo_draw(Redo_rec* r)
+{
+	Errcode err;
+
+	redo_replay_depth++;
+	err = _redo_draw_inner(r);
+	redo_replay_depth--;
+	return err;
+}
+
+static Errcode _redo_draw_inner(Redo_rec* r)
 {
 	Errcode err;
 	Errcode (*rfunc)(Redo_rec* r);
@@ -455,7 +478,7 @@ static Errcode redo(void)
 /* saves undo first does redo and sets dirties flag */
 {
 	Errcode err;
-	save_undo();
+	undo_begin(UNDO_FRAME);
 	err = _redo_draw(&vs.redo);
 	dirties();
 	return err;
@@ -537,7 +560,6 @@ Errcode save_redo_flood(Short_xy p[2])
 
 Errcode save_redo_edge(Short_xy* p)
 {
-	save_undo();
 	vs.redo.type = REDO_EDGE;
 	vs.redo.p.edge_p = *p;
 	return redo();

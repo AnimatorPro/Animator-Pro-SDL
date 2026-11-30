@@ -277,7 +277,11 @@ file(MAKE_DIRECTORY "${_sandbox}")
 get_filename_component(_sandbox "${_sandbox}" REALPATH)
 
 set(_copied_poco_source "${_sandbox}/poco")
-file(COPY "${POCO_SOURCE_DIR}" DESTINATION "${_sandbox}")
+# Leave out build directories (git-ignores `build` at any depth): they are
+# not part of the extracted source, and copying a stale CMakeCache.txt into the
+# sandbox would undermine the point of building from a clean tree.
+file(COPY "${POCO_SOURCE_DIR}" DESTINATION "${_sandbox}"
+    REGEX "/build(_[^/]*)?$" EXCLUDE)
 
 set(_install_prefix "${_sandbox}/install")
 
@@ -374,8 +378,9 @@ else()
         list(APPEND _gate_failures "could not find ctest to run the copied Poco tree")
     else()
         execute_process(
+            # The outer test reserves PROCESSORS 4; use them.
             COMMAND "${_ctest_command}" --test-dir "${_sandbox}/poco-build" --output-on-failure
-                -E "^poco_extraction_boundary$"
+                -j 4 -E "^poco_extraction_boundary$"
             RESULT_VARIABLE _ctest_result
             OUTPUT_VARIABLE _ctest_stdout
             ERROR_VARIABLE _ctest_stderr

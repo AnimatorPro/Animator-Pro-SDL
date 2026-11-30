@@ -92,9 +92,35 @@ int pj_key_in(void)
 	return 0;
 }
 
+/* Modifier keys in the BIOS shift-flag layout that input.c shifts into the
+ * KBxxx bits of icb.state. */
 int dos_key_shift(void)
 {
-	return 0;
+	const SDL_Keymod mod = SDL_GetModState();
+	int flags = 0;
+
+	if (mod & SDL_KMOD_RSHIFT) {
+		flags |= KBRSHIFT >> 16;
+	}
+	if (mod & SDL_KMOD_LSHIFT) {
+		flags |= KBLSHIFT >> 16;
+	}
+	if (mod & SDL_KMOD_CTRL) {
+		flags |= KBRCTRL >> 16;
+	}
+	if (mod & SDL_KMOD_ALT) {
+		flags |= KBRALT >> 16;
+	}
+	if (mod & SDL_KMOD_SCROLL) {
+		flags |= KBSCRLOCK >> 16;
+	}
+	if (mod & SDL_KMOD_NUM) {
+		flags |= KBNUMLOCK >> 16;
+	}
+	if (mod & SDL_KMOD_CAPS) {
+		flags |= KBCAPLOCK >> 16;
+	}
+	return flags;
 }
 
 /*--------------------------------------------------------------*/
@@ -133,6 +159,7 @@ static Errcode sdl_idr_input(Idriver* idr)
 		switch (ev.type) {
 			case SDL_EVENT_KEY_DOWN:
 				idr->key_code = sdl_key_event_to_ascii(&ev);
+				break;
 
 			case SDL_EVENT_MOUSE_MOTION:
 				idr->pos[0] = ev.motion.x - rect.x;

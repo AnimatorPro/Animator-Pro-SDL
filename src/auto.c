@@ -38,6 +38,7 @@
 #include "marqi.h"
 #include "pentools.h"
 #include "render.h"
+#include "undo_redo/undo_redo.h"
 #include "zoom.h"
 
 static Errcode dall(Autoarg* aa);
@@ -91,7 +92,7 @@ static Errcode setpic1(UBYTE* color)
 
 static void clear_one_frame(void)
 {
-	save_undo();
+	undo_begin(UNDO_FRAME);
 	setpic1(&vs.inks[0]);
 	zoom_it();
 	dirties();
@@ -754,6 +755,23 @@ void auto_setup(Autoarg* aa)
 	}
 }
 
+/* A render that uses the cel leaves it advanced (inc_thecel) or moved: the
+ * undo step taken between these also puts the cel back to how auto_setup
+ * found it. */
+void auto_cel_undo_enter(Autoarg* aa)
+{
+	if ((aa->flags & AUTO_USESCEL) && thecel) {
+		undo_cel_before_enter(&aa->cpos, aa->cframe);
+	}
+}
+
+void auto_cel_undo_leave(Autoarg* aa)
+{
+	if ((aa->flags & AUTO_USESCEL) && thecel) {
+		undo_cel_before_leave();
+	}
+}
+
 /* restore stuff undone before executing auto drawer */
 Errcode auto_restores(Autoarg* aa, Errcode err)
 {
@@ -797,7 +815,7 @@ Errcode auto_restores(Autoarg* aa, Errcode err)
 
 /* Come here once user's confirmed they want to do something to many
    frames (or directly if not in time select mode). */
-Errcode noask_do_auto(Autoarg* aa, int frame_mode)
+static Errcode noask_do_auto_inner(Autoarg* aa, int frame_mode)
 {
 	Errcode err;
 	USHORT occolor;
@@ -825,8 +843,18 @@ Errcode noask_do_auto(Autoarg* aa, int frame_mode)
 			if (aa->flags & AUTO_READONLY) {
 				err = auto_apply(aa, 1, 1);
 			} else {
-				save_undo();
+				bool pushed;
+
+				auto_cel_undo_enter(aa);
+				pushed = undo_begin(UNDO_FRAME) == Success;
+				auto_cel_undo_leave(aa);
 				err = auto_apply(aa, 1, 1);
+				if (err < Success && pushed) {
+					/* Aborted or failed part way: put the frame back and
+					 * drop the step, leaving history as it was. */
+					zoom_unundo();
+					undo_pop();
+				}
 				if (!cmaps_same(vb.pencel->cmap, undof->cmap)) {
 					see_cmap();
 				}
@@ -853,6 +881,21 @@ error:
 done:
 	flx_draw_olays();
 	return softerr(err, "auto_apply");
+}
+
+Errcode noask_do_auto(Autoarg* aa, int frame_mode)
+{
+	Errcode err;
+	bool commit = (aa->flags & AUTO_EDITOR_RENDER) && !(aa->flags & AUTO_READONLY);
+
+	if (commit) {
+		undo_commit_enter();
+	}
+	err = noask_do_auto_inner(aa, frame_mode);
+	if (commit) {
+		undo_commit_leave();
+	}
+	return err;
 }
 
 /* Do something over time on the current time mode with no menu. */
@@ -913,11 +956,16 @@ static Errcode dall(Autoarg* aa)
 	bool do_compress;
 	Abortbuf abuf;
 	bool abort_atom_nested;
+	int oframe_ix;
+	Flx_overlay** olays;
+	int nolays;
 
 	pstart_abort_atom(&abuf);
 	abort_atom_nested = true;
 	auto_setup(aa);
 	scrub_cur_frame();
+	undo_adopt_begin(); /* the mask before any frame marks it */
+	oframe_ix = vs.frame_ix;
 	set_abort_verify(auto_abort_verify, aa);
 
 	cbufsz = pj_fli_cbuf_size(vb.pencel->width, vb.pencel->height, vb.pencel->cmap->num_colors);
@@ -1146,8 +1194,35 @@ static Errcode dall(Autoarg* aa)
 	}
 	pj_free(new_flx);
 	xffclose(&new_tflx);
+	/* The old flic becomes the undo snapshot.  Closing the temp flic frees its
+	 * overlays and resets the frame, so hold on to them for the snapshot.  A
+	 * sprite merge consumes its overlays: they are pending stamps of the
+	 * Sprite tool, gone by the time Undo can run, so its snapshot is the old
+	 * flic with none (Undo leaves no stamps showing). */
+	olays = flix.overlays;
+	nolays = flix.overlays_in_table;
+	flix.overlays = NULL;
+	flix.overlays_in_table = 0;
 	close_temp_flx();
-	pj_delete(tflxname);
+	if (aa->doing_overlays) {
+		Flxfile consumed;
+
+		clear_struct(&consumed);
+		consumed.overlays = olays;
+		consumed.overlays_in_table = nolays;
+		free_flx_overlays(&consumed);
+	} else {
+		flix.overlays = olays;
+		flix.overlays_in_table = nolays;
+	}
+	vs.frame_ix = oframe_ix;
+	auto_cel_undo_enter(aa);
+	if (undo_push_flic_adopt(tflxname) < Success) {
+		pj_delete(tflxname);
+	}
+	auto_cel_undo_leave(aa);
+	free_flx_overlays(&flix);
+	vs.frame_ix = 0;
 	pj_rename(auto_tflx_name, tflxname);
 	otempflx();
 	vs.bframe_ix = 0; /* back frame buffer no good now */
@@ -1164,6 +1239,7 @@ nomem_error:
 	err = Err_no_memory;
 error:
 errout:
+	undo_adopt_cancel();
 
 	if (abort_atom_nested) {
 		end_abort_atom();

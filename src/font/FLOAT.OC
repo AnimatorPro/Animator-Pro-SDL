@@ -1486,24 +1486,6 @@ void type1_show(Type1_char_defs *tcd)
 	do_autodraw(type1_show1, tcd);
 }
 
-test_type1()
-{
-	static char filename[80] = "F:\\PAA\\FONT\\PS1\\COB.PFB";
-	Type1_char_defs *tcd;
-
-	if (pj_get_filename("Select PostScript Type 1 Font"
-	,	".PFB", "View", filename, filename, FALSE, NULL, NULL) != NULL)
-	{
-		if (load_type1_font(filename, &tcd) >= Success)
-			{
-			init_drs();
-			type1_show(tcd);
-			print_drs();
-			tcd_freez(&tcd);
-			}
-	}
-}
-
 /************** Stuff for calculating bounding box. ***************/
 static void init_type1_bounding_box(Type1_bounding_box *b)
 {

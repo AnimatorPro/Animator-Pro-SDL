@@ -20,6 +20,7 @@
 #include "rastlib.h"
 #include "rastrans.h"
 #include "render.h"
+#include "undo_redo/undo_redo.h"
 #include "zoom.h"
 
 static void changetocel(UBYTE* oldline, UBYTE* newline, Rcel* cel, SHORT y, Pixel tcolor);
@@ -99,6 +100,9 @@ void free_the_cel(void)
 
 void noask_delete_the_cel(void)
 {
+	if (thecel != NULL) {
+		undo_push(UNDO_CEL);
+	}
 	free_the_cel();
 	pj_delete(cel_name);
 	pj_delete(cel_fli_name);
@@ -669,6 +673,7 @@ Errcode clip_cel(void)
 		}
 
 		if (err >= Success) {
+			undo_push(UNDO_CEL);
 			err = multi_fli_clip(cel_name, cel_fli_name, &thecel, &bounds, true);
 			if (oframe_ix == vs.frame_ix) {
 				goto error;
@@ -688,6 +693,7 @@ single_frame:
 	}
 
 	if (bounds.height) {
+		undo_push(UNDO_CEL);
 		free_the_cel();
 		err = clip_from_fli(cel_name, cel_fli_name, &thecel, &bounds);
 		if (err < 0) {
@@ -719,6 +725,29 @@ Errcode cel_from_rect(Rectangle* rect, bool render_only)
 	return (cel_cant_clip(err));
 }
 
+Errcode cel_replace_undoable(Errcode (*replace)(void* data), void* data)
+{
+	Flicel* old = thecel;
+	bool pushed = undo_push(UNDO_CEL) == Success;
+	Errcode err = replace(data);
+
+	if (err < Success && pushed && thecel == old) {
+		undo_pop(); /* cancelled or failed with the old cel kept */
+	}
+	return err;
+}
+
+static Errcode cel_get_rect_replace(void* data)
+{
+	return cel_from_rect((Rectangle*)data, false);
+}
+
+/* Grab a cel from 'rect', recording the previous cel for undo first. */
+Errcode cel_get_rect(Rectangle* rect)
+{
+	return cel_replace_undoable(cel_get_rect_replace, rect);
+}
+
 /* Have user define a box and then grab a cel from that box.  Aka
    "get cel" */
 Errcode cut_out_cel(void)
@@ -728,7 +757,7 @@ Errcode cut_out_cel(void)
 
 	err = cut_out_rect(&rect);
 	if (err >= Success) {
-		err = cel_from_rect(&rect, false);
+		err = cel_get_rect(&rect);
 	}
 
 	return err;
@@ -761,6 +790,7 @@ void qget_changes(void)
 	find_clip(vb.pencel, &bounds, (Pixel)0);
 	report_temp_restore_rcel(&opic, vb.pencel);
 
+	undo_push(UNDO_CEL); /* before free_the_cel drops the old cel */
 	free_the_cel();
 	if (!bounds.height) {
 		goto done;
@@ -829,12 +859,12 @@ static Errcode lasso_line(SHORT y, SHORT xmin, SHORT xmax, void* data)
 	return (Success);
 }
 
-/* Have user define a polygon shape then grab a cel from within shape */
-Errcode lasso_cel(void)
+/* Grab a cel from within 'shape' (which is consumed), recording the previous
+ * cel for undo first.  'undosave' is the saved screen to put back on failure,
+ * and is consumed too; it may be NULL. */
+Errcode lasso_cel_from_poly(Poly* shape, Rcel* undosave)
 {
 	Errcode err;
-	Poly shape;
-	Rcel* undosave;
 	Cliprect bounds;
 	Rectangle celsize;
 	Rcel* rc = NULL;
@@ -843,25 +873,12 @@ Errcode lasso_cel(void)
 	bool oclear;
 	LONG lbufsize;
 
-	flx_clear_olays(); /* undraw cels cursors etc */
 	clear_struct(&ldat);
-	undosave = clone_rcel(undof);
-	save_undo();
-	wait_wndo_input(ANY_CLICK);
-	if (!tti_input()) {
-		pj_rcel_free(undosave);
-		err = Err_abort;
-		goto out;
-	}
+	undo_push(UNDO_CEL);
 	free_the_cel();
 	push_cel(); /* disable push/pop here */
 
-	clear_struct(&shape);
-	if ((err = get_rub_shape(&shape, swhite, sblack)) < 0) {
-		goto error;
-	}
-
-	poly_bounds(&shape, &bounds);
+	poly_bounds(shape, &bounds);
 
 	lbufsize = bounds.MaxX - bounds.x;
 
@@ -907,7 +924,7 @@ Errcode lasso_cel(void)
 	ldat.dst = rc;
 	ldat.xoff = -celsize.x;
 	ldat.yoff = -celsize.y;
-	if ((err = fill_poly_inside(&shape, lasso_line, &ldat)) < 0) {
+	if ((err = fill_poly_inside(shape, lasso_line, &ldat)) < 0) {
 		goto error;
 	}
 
@@ -923,7 +940,7 @@ Errcode lasso_cel(void)
 
 error:
 	pj_gentle_free(ldat.lbuf);
-	free_polypoints(&shape);
+	free_polypoints(shape);
 	pj_rcel_free(rc);
 	zoom_unundo();
 	if (err < Success && undosave) {
@@ -937,6 +954,38 @@ error:
 		push_cel();
 		pop_cel();
 	}
+	return (err);
+}
+
+/* Have user define a polygon shape then grab a cel from within shape */
+Errcode lasso_cel(void)
+{
+	Errcode err;
+	Poly shape;
+	Rcel* undosave;
+
+	flx_clear_olays(); /* undraw cels cursors etc */
+	undosave = clone_rcel(undof);
+	save_undo();
+	wait_wndo_input(ANY_CLICK);
+	if (!tti_input()) {
+		pj_rcel_free(undosave);
+		err = Err_abort;
+		goto out;
+	}
+
+	clear_struct(&shape);
+	if ((err = get_rub_shape(&shape, swhite, sblack)) < 0) {
+		free_polypoints(&shape);
+		zoom_unundo();
+		if (undosave) {
+			pj_rcel_copy(undosave, undof);
+		}
+		pj_rcel_free(undosave);
+		err = cel_cant_clip(err);
+		goto out;
+	}
+	err = lasso_cel_from_poly(&shape, undosave);
 out:
 	flx_draw_olays();
 	return (err);

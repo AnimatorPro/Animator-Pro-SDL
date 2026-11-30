@@ -17,6 +17,11 @@
 #include "pocolib.h"
 
 #include <string.h>
+#ifdef _MSC_VER
+#define strcasecmp _stricmp
+#else
+#include <strings.h>
+#endif
 
 /* Must follow every header that still declares the old global. */
 #include "ani_builtin_err.h"

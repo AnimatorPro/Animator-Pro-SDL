@@ -17,6 +17,7 @@
 #include "commonst.h"
 #include "softmenu.h"
 #include "xfile.h"
+#include "undo_redo/undo_redo.h"
 
 #include <poco/poco.h>
 
@@ -324,7 +325,9 @@ static Errcode execute_poco(PocoVm* vm, PocoProgram* program, AniPocoDiagnosticS
 	ocurs = set_pen_cursor(&plain_ptool_cursor);
 	options.cancel_callback = check_adapter_abort;
 	options.trace_file = resolved_poco_err_name();
+	undo_run_enter();
 	status = poco_vm_run(vm, program, &options, NULL);
+	undo_run_leave();
 	cleanup_toptext();
 	cleanup_poco_tween();
 	free_render_cashes();
@@ -341,9 +344,13 @@ static Errcode execute_stripped_poco(PocoVm* vm, PocoProgram* program,
 
 	options.cancel_callback = check_adapter_abort;
 	options.trace_file = resolved_poco_err_name();
+	undo_run_enter();
 	status = poco_vm_run(vm, program, &options, NULL);
+	undo_run_leave();
 	return animator_status(status, diagnostic);
 }
+
+static Errcode begin_poco_undo(void);
 
 /* Run a poco program that doesn't need much in the way of the
  * poco run time environment (that won't do many ink calls etc. */
@@ -356,11 +363,37 @@ Errcode run_poco_stripped_environment(char* source_name)
 
 	err = compile_animator_program(source_name, &vm, &program, &diagnostic);
 	if (err >= Success) {
-		err = execute_stripped_poco(vm, program, &diagnostic);
+		/* Like any run: one step for whatever the program does. */
+		err = begin_poco_undo();
+		if (err >= Success) {
+			err = execute_stripped_poco(vm, program, &diagnostic);
+		}
 	}
 	poco_program_destroy(program);
 	poco_vm_destroy(vm);
 	return err;
+}
+
+/* One undo step for a whole script run (and any programs it chains to): a
+ * snapshot of the whole flic plus the swap screen, mask and whole cel, so
+ * one Undo undoes whatever the script did and one Redo does it again.  If
+ * the snapshot can't be made the error is shown and the run must not start. */
+static Errcode begin_poco_undo(void)
+{
+	return undo_refuse_failed_push(
+		undo_begin_aux(UNDO_TIME_SEGMENT, UNDO_AUX_ALT | UNDO_AUX_MASK | UNDO_AUX_CEL));
+}
+
+void poco_undo_after_barrier(void)
+{
+	if (!undo_run_take_barrier()) {
+		return;
+	}
+	/* The barrier cleared the history, the run's entry with it.  What the
+	 * script does from here on is a new step, as it would be by hand. */
+	undo_run_leave();
+	begin_poco_undo();
+	undo_run_enter();
 }
 
 /*****************************************************************************
@@ -374,6 +407,7 @@ Errcode qrun_poco(char* sourcename, bool edit_err)
 	PocoVm* vm;
 	PocoProgram* program;
 	AniPocoDiagnosticState diagnostic;
+	bool undo_taken = false;
 
 CHAIN_ANOTHER_PROGRAM:                  // loop point for chaining programs
 	po_chainto_program_path[0] = '\0';  // start with no chainto program
@@ -381,7 +415,14 @@ CHAIN_ANOTHER_PROGRAM:                  // loop point for chaining programs
 	phase = "poco_compile";
 	err = compile_animator_program(sourcename, &vm, &program, &diagnostic);
 	if (err >= Success) {
-		save_undo();
+		if (!undo_taken) {
+			if (begin_poco_undo() < Success) {
+				poco_program_destroy(program);
+				poco_vm_destroy(vm);
+				return Err_reported;
+			}
+			undo_taken = true;
+		}
 		phase = "poco_run";
 		err = execute_poco(vm, program, &diagnostic);
 	}
@@ -436,6 +477,7 @@ Errcode do_cl_poco(char* name)
 {
 	Errcode err = Success;
 	char chainbuf[PATH_SIZE];
+	bool undo_taken = false;
 
 	(void)name;
 
@@ -444,6 +486,12 @@ CHAIN_ANOTHER_PROGRAM:
 	po_chainto_program_path[0] = '\0';
 
 	if (cl_program != NULL && cl_vm != NULL) {
+		if (!undo_taken) {
+			if (begin_poco_undo() < Success) {
+				return Err_reported;
+			}
+			undo_taken = true;
+		}
 		err = execute_poco(cl_vm, cl_program, &cl_diagnostic);
 		if (err < Success) {
 			po_chainto_program_path[0] = '\0';  // blast chain prog on error
@@ -585,7 +633,9 @@ static Errcode qls_poco(char* pbuf, char* prompt, char* button, int qls_mode, in
 	Errcode err = Success;
 	char poco_path[PATH_SIZE];
 
-	if (vset_get_filename(prompt, ".POC;.H", button, path_type, poco_path, 1) != NULL) {
+	Pj_dialog_mode mode = (qls_mode == QLS_SAVE) ? PJ_DIALOG_SAVE : PJ_DIALOG_OPEN;
+
+	if (vset_file_dialog(mode, prompt, ".POC;.H", button, path_type, poco_path, 1) != NULL) {
 		switch (qls_mode) {
 			case QLS_LOAD: {
 				if (!pj_exists(poco_path)) {
@@ -604,12 +654,8 @@ static Errcode qls_poco(char* pbuf, char* prompt, char* button, int qls_mode, in
 				qrun_pocofile(poco_path, false);
 				break;
 			case QLS_SAVE: {
-				if (overwrite_old(poco_path)) {
-					if ((err = pj_copyfile(poco_source_name, poco_path)) >= Success) {
-						poco_text_changed = false;
-					}
-				} else {
-					err = Err_extant;
+				if ((err = pj_copyfile(poco_source_name, poco_path)) >= Success) {
+					poco_text_changed = false;
 				}
 			} break;
 		}

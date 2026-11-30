@@ -25,7 +25,6 @@ extern void top_textf(char* fmt, ...);
 extern void soft_top_textf(char* key, ...);
 extern Errcode cant_create(Errcode err, char* name);
 extern void truncated(char* filename);
-extern bool overwrite_old(char* name);
 extern bool really_delete(char* name);
 
 /* multimen.c */

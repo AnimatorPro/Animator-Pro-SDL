@@ -500,8 +500,8 @@ static Errcode ask_load_mask_cel(void)
 	sprintf(suffi, ".FL?;.CEL;%.4s", get_pictype_suffi());
 
 	for (;;) {
-		if (vset_get_filename(stack_string("load_fli_mask", sbuf), suffi, load_str, JOIN_MASK_PATH,
-							  path, 0) == NULL) {
+		if (vset_file_dialog(PJ_DIALOG_OPEN, stack_string("load_fli_mask", sbuf), suffi, load_str,
+							 JOIN_MASK_PATH, path, 0) == NULL) {
 			err = Err_abort;
 			break;
 		}
@@ -547,7 +547,7 @@ static Errcode load_fli_b(void)
 	for (;;) {
 		snftextf(header, sizeof(header), "!%s", hdtext, pj_get_path_name(ccb.tflxpath->path));
 
-		if (vset_get_filename(header, suffi, load_str, JOIN_PATH, path, 0) == NULL) {
+		if (vset_file_dialog(PJ_DIALOG_OPEN, header, suffi, load_str, JOIN_PATH, path, 0) == NULL) {
 			err = Err_abort;
 			break;
 		}

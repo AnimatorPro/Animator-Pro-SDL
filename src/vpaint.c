@@ -3,6 +3,7 @@
    interpreter switch and main keyboard interpreter switch.  Implementations
    of many of routines called by above.  The first layer under main(). */
 
+#include "undo_redo/undo_redo.h"
 #include <stdio.h>
 #include <string.h>
 #include <SDL3/SDL.h>
@@ -34,6 +35,7 @@
 #include "menus.h"
 #include "palmenu.h"
 #include "pentools.h"
+#include "undo_redo/undo_redo.h"
 #include "picdrive.h"
 #include "picfile.h"
 #include "progids.h"
@@ -44,6 +46,8 @@
 #include "timemenu.h"
 #include "title.h"
 #include "tween.h"
+#include "undo_sites.h"
+#include "vpsubs.h"
 #include "zoom.h"
 
 #define UNSAVE_BUFSIZ 80
@@ -79,6 +83,24 @@ static void qreset_seq(void)
 	}
 }
 
+/* New flic at the current size; undoable as one time-segment step. */
+Errcode new_flic_same_size(void)
+{
+	Errcode err;
+
+	unzoom();
+	flx_clear_olays();
+	save_undo();
+	err = undo_refuse_failed_push(undo_push(UNDO_TIME_SEGMENT));
+	if (err >= Success) {
+		init_seq();
+		err = empty_newflx();
+	}
+	flx_draw_olays();
+	rezoom();
+	return err;
+}
+
 static void qnew_flx(void)
 {
 	char buf[UNSAVE_BUFSIZ];
@@ -87,13 +109,7 @@ static void qnew_flx(void)
 	switch (soft_multi_box(keys, "!%d%d%s", "new_flic", vb.pencel->width, vb.pencel->height,
 						   unsaved_string(buf))) {
 		case 1:
-			unzoom();
-			flx_clear_olays();
-			save_undo();
-			init_seq();
-			empty_newflx();
-			flx_draw_olays();
-			rezoom();
+			new_flic_same_size();
 			break;
 		case 2:
 			return_to_main(KILL_NEW_SIZE);
@@ -109,10 +125,11 @@ void qload_mask(void)
 	char* title;
 	char buf[50];
 
-	title = vset_get_filename(stack_string("load_msk", buf), ".MSK", load_str, MASK_PATH, NULL, 0);
+	title = vset_file_dialog(PJ_DIALOG_OPEN, stack_string("load_msk", buf), ".MSK", load_str,
+							 MASK_PATH, NULL, 0);
 	if (title != NULL) {
 		unzoom();
-		cant_load(load_the_mask(title), title);
+		cant_load(load_mask_undoable(title), title);
 		rezoom();
 	}
 }
@@ -126,12 +143,11 @@ void qsave_mask(void)
 		return;
 	}
 
-	title = vset_get_filename(stack_string("save_msk", buf), ".MSK", save_str, MASK_PATH, NULL, 1);
+	title = vset_file_dialog(PJ_DIALOG_SAVE, stack_string("save_msk", buf), ".MSK", save_str,
+							 MASK_PATH, NULL, 1);
 	if (title != NULL) {
 		unzoom();
-		if (overwrite_old(title)) {
-			save_the_mask(title);
-		}
+		save_the_mask(title);
 		rezoom();
 	}
 }
@@ -157,6 +173,18 @@ Errcode load_the_pic(char* title)
 	return load_any_picture(title, vb.pencel);
 }
 
+/* Load a picture into the frame as one undo step; none if the load fails. */
+Errcode load_pic_undoable(char* path, Errcode (*loader)(char* path))
+{
+	bool pushed = undo_begin(UNDO_FRAME) == Success;
+	Errcode err = loader(path);
+
+	if (err < Success && pushed) {
+		undo_pop();
+	}
+	return err;
+}
+
 void qload_pic(void)
 {
 	static char last_path[PATH_MAX] = "";
@@ -165,8 +193,7 @@ void qload_pic(void)
 
 	if (file_path != NULL) {
 		unzoom();
-		save_undo();
-		load_the_pic(file_path);
+		load_pic_undoable(file_path, load_the_pic);
 		see_cmap();
 		dirties();
 		rezoom();
@@ -386,13 +413,13 @@ static void toggle_two_color(void)
 
 // !TODO: remappable keys
 static Keyequiv home_keys[] = {
-#define UNDO_KE &home_keys[0]
 	{"help", home_help, KE_NOHIDE, FKEY1},
 	{"undo", menu_doundo, KE_NOHIDE, '\b'},
 	{"togm", toggle_menu, KE_NOHIDE, ' '},
 	{"togb", tog_pen, KE_NOHIDE, 'b'},
 	{"clrp", clear_pic, KE_NOHIDE, 'x'},
-	{"redo", menu_doredo, KE_HIDE, 'r'},
+	{"repeat", menu_doredo, KE_HIDE, 'r'},
+	{"redo", menu_doredo_undo, KE_HIDE, 'R'}, /* Shift+R */
 	{"flp5", flip5, KE_HIDE, '5'},
 	{"flpr", flip_range, KE_HIDE, '\r'},
 	{"celcut", cut_out_cel1, KE_HIDE, 'g'},
@@ -428,14 +455,78 @@ Errcode load_home_keys(void)
 	return load_key_equivs("home_keys", home_keys, Array_els(home_keys));
 }
 
+static Keyequiv* home_key_entry(SHORT key)
+{
+	Keyequiv* kf;
+
+	for (kf = home_keys; kf < home_keys + Array_els(home_keys); ++kf) {
+		if (kf->key == key) {
+			return kf;
+		}
+	}
+	return NULL;
+}
+
+/* The action the Home key table binds to key (exact match), or NULL. */
+void (*home_key_action(SHORT key))(void)
+{
+	Keyequiv* kf = home_key_entry(key);
+
+	return kf ? kf->doit : NULL;
+}
+
+/* The Home entry for a typed key. Letters match either case, so Caps Lock
+ * and Shift don't stop them working. An uppercase entry in the table is
+ * Shift+letter: it is chosen by the Shift modifier, not by the character's
+ * case, so Caps Lock alone still gets the lowercase entry. */
+static Keyequiv* home_key_lookup(SHORT key, bool shift)
+{
+	Keyequiv* kf;
+
+	if (key >= 'A' && key <= 'Z') {
+		key += 'a' - 'A';
+	}
+	if (shift && key >= 'a' && key <= 'z') {
+		if ((kf = home_key_entry(key - 'a' + 'A')) != NULL) {
+			return kf;
+		}
+	}
+	return home_key_entry(key);
+}
+
+void (*home_key_pressed(SHORT key, bool shift))(void)
+{
+	Keyequiv* kf = home_key_lookup(key, shift);
+
+	return kf ? kf->doit : NULL;
+}
+
+/* The Home table's Undo entry, found by name so reordering the table
+ * can't point it at another key. */
+static Keyequiv* home_undo_entry(void)
+{
+	Keyequiv* kf;
+
+	for (kf = home_keys; kf < home_keys + Array_els(home_keys); ++kf) {
+		if (strcmp(kf->name, "undo") == 0) {
+			return kf;
+		}
+	}
+	return NULL;
+}
+
 bool hit_undo_key(void)
 {
-	return hit_keyequiv(UNDO_KE, icb.inkey);
+	Keyequiv* ke = home_undo_entry();
+
+	return ke != NULL && hit_keyequiv(ke, icb.inkey);
 }
 
 /* returns 0 if input unused 1 if used */
 bool home_dokeys(void)
 {
+	Keyequiv* kf;
+
 	if (!JSTHIT(KEYHIT)) {
 		return check_toggle_menu();
 	}
@@ -444,7 +535,18 @@ bool home_dokeys(void)
 		return true;
 	}
 
-	return do_keyequiv(icb.inkey, home_keys, Array_els(home_keys));
+	kf = home_key_lookup(icb.inkey, ISDOWN(KBSHIFT) != 0);
+	if (kf == NULL) {
+		return false;
+	}
+	if (kf->flags & KE_HIDE) {
+		hide_mp();
+	}
+	kf->doit();
+	if (kf->flags & KE_HIDE) {
+		show_mp();
+	}
+	return true;
 }
 
 static void pixel_menu(void)
@@ -631,7 +733,7 @@ void main_selit(Menuhdr* mh, SHORT hitid)
 				clear_pic();
 				break;
 			case PIC_RES_PUL: /* restore */
-				restore();
+				restore_undoable();
 				break;
 			case PIC_APP_PUL: /* apply ink */
 				auto_set();

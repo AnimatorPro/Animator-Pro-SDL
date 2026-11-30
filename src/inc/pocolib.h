@@ -36,6 +36,9 @@
 /* Typed legacy callback entry declared by Poco's compatibility header. */
 extern char* po_fuf_name(void* fuf);
 extern void* po_fuf_code(void* fuf);
+/* The Poco pointer, bounds included, passed as argument `index` of the host
+ * call now running (see poco/src/pocoface.h). */
+extern bool po_ffi_running_pointer_argument(unsigned int index, Popot* out_pointer);
 extern const int po_version_number;
 extern Rnode* po_in_rlist(Dlheader* sfi, void* f);
 /* The .poe loader lives in Poco core (poco/src/pocoload.c); Animator reaches

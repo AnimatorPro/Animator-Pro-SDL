@@ -165,7 +165,7 @@ static Errcode pop_alt_id(LONG check_id)
 
 bool mask_is_present(void)
 {
-	return (mask_rast != NULL || (pushed_mask < 0 && pj_exists(mask_name)));
+	return (mask_rast != NULL || (pushed_mask > 0 && pj_exists(mask_name)));
 }
 
 static SHORT pop_mask(void)

@@ -2,6 +2,8 @@
    way or another.  Some connections to palet2.c and cpack.c */
 
 #include "auto.h"
+#include "undo_redo/undo_redo.h"
+#include "undo_sites.h"
 #include "errcodes.h"
 #include "flx.h"
 #include "jimk.h"
@@ -1093,6 +1095,18 @@ static Errcode auto_ccopy1(void* cd, int ix, int intween, int scale, Autoarg* aa
 	return ccopy1(cd);
 }
 
+/* Set one palette color from the right-click copy as one undo step. */
+void palette_copy_color(const Rgb3* rgb, Pixel where)
+{
+	Copy1dat cd;
+
+	cd.where = where;
+	cd.rgb = *rgb;
+	undo_begin(UNDO_FRAME);
+	ccopy1(&cd);
+	dirties();
+}
+
 void right_click_pp(Button* m)
 {
 	int s;
@@ -1107,9 +1121,7 @@ void right_click_pp(Button* m)
 		if (vs.multi) {
 			pmhmpauto(auto_ccopy1, &cd);
 		} else {
-			save_undo();
-			ccopy1(&cd);
-			dirties();
+			palette_copy_color(&cd.rgb, cd.where);
 		}
 	}
 	draw_buttontop(&pal_pal_sel);

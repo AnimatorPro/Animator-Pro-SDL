@@ -784,24 +784,20 @@ error:
 
 void qsave_vsettings(void)
 {
-	//! TODO: file chooser
 	char sbuf[50];
-	char* title =
-		vset_get_filename(stack_string("save_set", sbuf), ".SET", save_str, SETTINGS_PATH, NULL, 1);
+	char* title = vset_file_dialog(PJ_DIALOG_SAVE, stack_string("save_set", sbuf), ".SET", save_str,
+								   SETTINGS_PATH, NULL, 1);
 
 	if (title != NULL) {
-		if (overwrite_old(title)) {
-			softerr(save_settings_file(title, false), "!%s", "cant_save", title);
-		}
+		softerr(save_settings_file(title, false), "!%s", "cant_save", title);
 	}
 }
 
 void qload_vsettings(void)
 {
-	//! TODO: file chooser
 	char sbuf[50];
-	char* title = vset_get_filename(stack_string("load_set", sbuf), ".SET;.FLC", load_str,
-									SETTINGS_PATH, NULL, 1);
+	char* title = vset_file_dialog(PJ_DIALOG_OPEN, stack_string("load_set", sbuf), ".SET;.FLC",
+								   load_str, SETTINGS_PATH, NULL, 1);
 
 	if (title != NULL) {
 		load_vsettings(title);

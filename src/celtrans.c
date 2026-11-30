@@ -1,6 +1,7 @@
 /* celtrans.c - code for rotate,stretch and moving the cel, Eventually will
    call raster twisting routine in gfx/rastrans.c */
 
+#include <string.h>
 #include "jimk.h"
 #include "auto.h"
 #include "celmenu.h"
@@ -11,10 +12,61 @@
 #include "marqi.h"
 #include "pentools.h"
 #include "rastrans.h"
+#include "undo_redo/undo_redo.h"
 
 bool isin_fcel(Flicel* fcel, SHORT x, SHORT y)
 {
 	return (isin_bpoly(&fcel->xf, fcel->rc, x, y));
+}
+
+/* Record the position the cel had before an operation that has completed, if
+ * the operation actually moved it. */
+void cel_position_done(const Fcelpos* before)
+{
+	Fcelpos now;
+
+	get_fcelpos(thecel, &now);
+	if (memcmp(&now, before, sizeof(now)) != 0) {
+		undo_push_cel_position(before);
+	}
+}
+
+/* End of a main-screen Stretch or Turn: put the frame back as it was before
+ * the rubber-banding, record ONE undo step covering both the frame and the
+ * cel position, then render the cel into the frame. */
+static Errcode cel_render_thecel(void)
+{
+	return draw_flicel(thecel, DRAW_RENDER, NEW_CFIT);
+}
+
+/* As cel_render_done, with the render step given.  If the render fails the
+ * frame and the cel position go back as they were and no step is kept. */
+Errcode cel_render_done_with(const Fcelpos* before, Errcode (*render)(void))
+{
+	Errcode err;
+	bool pushed;
+
+	zoom_unundo();
+	/* The render always stamps the cel into the frame, so always one step,
+	 * even when the cel ended up where it started. */
+	pushed = undo_begin_frame_celpos(before) == Success;
+	err = render();
+	if (err < Success) {
+		zoom_unundo();
+		put_fcelpos(thecel, (Fcelpos*)before);
+		refresh_flicel_pos(thecel);
+		if (pushed) {
+			undo_pop();
+		}
+		return err;
+	}
+	dirties();
+	return err;
+}
+
+void cel_render_done(const Fcelpos* before)
+{
+	cel_render_done_with(before, cel_render_thecel);
 }
 
 void vstretch_cel(int toolmode)
@@ -24,6 +76,7 @@ void vstretch_cel(int toolmode)
 	Short_xy stretch1;
 	Short_xy cent1;
 	Short_xy ocent;
+	Fcelpos pos0;
 	SHORT x0, y0, w0, h0;
 	SHORT swidth, sheight;
 	SHORT neww, newh;
@@ -37,6 +90,7 @@ void vstretch_cel(int toolmode)
 	}
 
 	rc = thecel->rc;
+	get_fcelpos(thecel, &pos0);
 
 	if (!toolmode) {
 		cent1 = thecel->cd.cent;
@@ -58,9 +112,7 @@ void vstretch_cel(int toolmode)
 			if (err != Err_abort) {
 				goto error;
 			}
-			zoom_unundo();
-			draw_flicel(thecel, DRAW_RENDER, NEW_CFIT);
-			dirties();
+			cel_render_done(&pos0);
 			goto cleanup;
 		}
 
@@ -190,6 +242,7 @@ void vrotate_cel(int toolmode)
 	Short_xy cent;
 	Short_xy cent1;
 	Short_xyz theta1;
+	Fcelpos pos0;
 	bool do_move;
 	SHORT ltheta;
 	SHORT otheta;
@@ -204,6 +257,7 @@ void vrotate_cel(int toolmode)
 	if (thecel == NULL) {
 		return;
 	}
+	get_fcelpos(thecel, &pos0);
 
 	if (!toolmode) {
 		save_undo();
@@ -229,9 +283,7 @@ void vrotate_cel(int toolmode)
 				if (err != Err_abort) {
 					goto error;
 				}
-				zoom_unundo();
-				draw_flicel(thecel, DRAW_RENDER, NEW_CFIT);
-				dirties();
+				cel_render_done(&pos0);
 				goto cleanup;
 			}
 			do_move = isin_fcel(thecel, icb.mx, icb.my);
@@ -362,11 +414,77 @@ Errcode inc_thecel(void)
 	}
 }
 
+/* End of a main-screen Move (no paste): record the new position, restore the
+ * frame. */
+void cel_move_done(const Fcelpos* before)
+{
+	if (before != NULL) {
+		cel_position_done(before);
+	}
+	zoom_unundo();
+}
+
+/* Render the cel into the frame as one undo step; the step is dropped again
+ * if the render fails. */
+Errcode cel_paste_render_with(Errcode (*render)(void))
+{
+	bool pushed = undo_begin(UNDO_FRAME) == Success;
+	Errcode err = render();
+
+	if (err < Success && pushed) {
+		zoom_unundo(); /* a render that failed part way */
+		undo_pop();
+	}
+	return err;
+}
+
+Errcode cel_paste_render(void)
+{
+	return cel_paste_render_with(cel_render_thecel);
+}
+
+/* The render that ends a main-screen Paste, the cel having been dragged from
+ * 'before'.  frame_mode is a DOAUTO_* time mode to render over; -1 renders
+ * the current frame, or asks for the time mode (multimenu) when vs.multi is
+ * on.  One undo step, whose Undo also puts the cel back at 'before' and on
+ * the frame it showed. */
+Errcode cel_paste_commit(const Fcelpos* before, int frame_mode)
+{
+	Errcode err;
+	Paste1dat pdat;
+	USHORT flags = AUTO_USESCEL | AUTO_UNZOOM | AUTO_PUSHINKS;
+
+	pdat.ocent = before->cent;
+	undo_cel_before_enter(before, thecel->cd.cur_frame);
+	if (frame_mode >= 0) {
+		Autoarg aa;
+
+		clear_struct(&aa);
+		aa.avec = paste1;
+		aa.avecdat = &pdat;
+		aa.flags = flags;
+		err = noask_do_auto(&aa, frame_mode);
+	} else if (vs.multi) {
+		err = go_autodraw(paste1, &pdat, flags);
+	} else {
+		err = cel_paste_render();
+		if (err >= Success) {
+			err = inc_thecel();
+		}
+		if (err >= Success) {
+			dirties();
+		}
+	}
+	undo_cel_before_leave();
+	return err;
+}
+
 Errcode mp_thecel(int paste, int toolmode)
 /* Move or paste a flicel. */
 {
 	Errcode err;
 	Paste1dat pdat;
+	Fcelpos pos0;
 	SHORT ox, oy;
 
 	if (thecel == NULL) {
@@ -374,6 +492,7 @@ Errcode mp_thecel(int paste, int toolmode)
 	}
 
 	pdat.ocent = thecel->cd.cent;
+	get_fcelpos(thecel, &pos0);
 
 	if (toolmode) {
 		if (toolmode == 2) {
@@ -420,7 +539,7 @@ Errcode mp_thecel(int paste, int toolmode)
 do_paste:
 
 	if (!toolmode) {
-		zoom_unundo();
+		cel_move_done(paste ? NULL : &pos0);
 	}
 
 	if (paste) {
@@ -429,13 +548,18 @@ do_paste:
 			unsee_flicel(thecel);
 		}
 
-		if (vs.multi) {
+		if (!toolmode) {
+			if ((err = cel_paste_commit(&pos0, -1)) < Success) {
+				goto error;
+			}
+		} else if (vs.multi) {
 			if ((err = go_autodraw(paste1, &pdat, (AUTO_USESCEL | AUTO_UNZOOM | AUTO_PUSHINKS))) <
 				0) {
 				goto error;
 			}
 		} else {
-			if ((err = draw_flicel(thecel, DRAW_RENDER, NEW_CFIT)) < Success) {
+			err = draw_flicel(thecel, DRAW_RENDER, NEW_CFIT);
+			if (err < Success) {
 				goto error;
 			}
 			if ((err = inc_thecel()) < Success) {

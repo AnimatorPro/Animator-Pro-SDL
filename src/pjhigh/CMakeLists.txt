@@ -20,7 +20,6 @@ set(PJHIGH_SRC_FILES
 	errcusem.c
 	errline.c
 	errtext.c
-	filemenu.c
 	flipdr.c
 	fontreq.c
 	gifname.c

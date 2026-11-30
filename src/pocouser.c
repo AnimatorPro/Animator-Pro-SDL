@@ -10,10 +10,13 @@
 #include "jimk.h"
 #include "poly.h"
 #include "pocolib.h"
+#include "filepath.h"
+#include "pj_sdl/pj_sdl.h"
 #include "reqlib.h"
 #include "softmenu.h"
 #include "commonst.h"
 #include "textedit.h"
+#include "util.h"
 #include "marqi.h"
 #include "wildlist.h"
 #include "scroller.h"
@@ -610,6 +613,16 @@ static Errcode po_ChoiceBox(char** pchoices, int ccount, char* fmt, ...)
 	return rv;
 }
 
+/* Scripts don't say open vs save, so infer it from the button label: a save
+ * dialog when it equals save_str or begins with "save" (case-insensitive). */
+static Pj_dialog_mode qfile_dialog_mode(const char* button)
+{
+	if (txtcmp(button, save_str) == 0 || txtncmp(button, "save", 4) == 0) {
+		return PJ_DIALOG_SAVE;
+	}
+	return PJ_DIALOG_OPEN;
+}
+
 /*****************************************************************************
  * bool Qfile(char *suffix, char *button,
  *	  char *inpath, char *outpath, bool force_suffix, char *header)
@@ -620,6 +633,11 @@ static bool po_FileMenu(char* suffix, char* button, char* inpath, char* outpath,
 	bool rv = true;
 	bool mouse_was_on;
 	char titbuf[40];
+	char patterns[PATH_SIZE];
+	char filter_name[PATH_SIZE];
+	char first_suffix[PATH_SIZE];
+	Pj_dialog_mode mode;
+	char* picked;
 
 	if (prompt == NULL || 0 == strlen(prompt)) {
 		prompt = stack_string("poco_qfile", titbuf);
@@ -639,10 +657,25 @@ static bool po_FileMenu(char* suffix, char* button, char* inpath, char* outpath,
 		return false;
 	}
 
+	if (pj_dialog_suffi_to_patterns(suffix, patterns, sizeof(patterns)) < Success) {
+		strcpy(patterns, "*");
+	}
+	if (pj_dialog_filter_name(suffix, filter_name, sizeof(filter_name)) < Success) {
+		strcpy(filter_name, "All files");
+	}
+	mode = qfile_dialog_mode(button);
+
 	mouse_was_on = show_mouse();
-	if (NULL ==
-		pj_get_filename(prompt, suffix, button, inpath, outpath, force_suffix, NULL, NULL)) {
+	picked = pj_dialog_file(mode, prompt, button, filter_name, patterns, inpath);
+	if (picked == NULL || strlen(picked) >= PATH_SIZE) {
 		rv = false;
+	} else {
+		strcpy(outpath, picked);
+		if (mode == PJ_DIALOG_SAVE && force_suffix && *pj_get_path_suffix(outpath) == '\0'
+			&& pj_dialog_first_suffix(suffix, first_suffix, sizeof(first_suffix)) >= Success
+			&& strlen(outpath) + strlen(first_suffix) < PATH_SIZE) {
+			strcat(outpath, first_suffix);
+		}
 	}
 	if (!mouse_was_on) {
 		hide_mouse();

@@ -7,6 +7,8 @@
 
 #include <stdtypes.h>
 
+#include "pj_dialog.h"
+
 
 /*--------------------------------------------------------------*/
 struct SDL_Surface;
@@ -37,7 +39,12 @@ const char* pj_sdl_preferences_path();
 
 bool pj_is_directory(const char* path);
 
-void pj_dialog_set_last_path(const char* path);
+/* Show a native file dialog and block until it closes. NULL or empty title,
+ * accept_label, patterns or default_location are left to the platform.
+ * patterns is an SDL filter pattern ("fli;flc"); see pj_dialog_suffi_to_patterns.
+ * Returns a static path buffer, or NULL on cancel or error. */
+char* pj_dialog_file(Pj_dialog_mode mode, const char* title, const char* accept_label,
+					 const char* filter_name, const char* patterns, const char* default_location);
 char* pj_dialog_file_open(const char* type_name, const char* extensions, const char* default_path);
 char* pj_dialog_file_save(const char* type_name, const char* extensions, const char* default_path);
 

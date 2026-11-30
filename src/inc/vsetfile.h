@@ -21,6 +21,8 @@
 #include "cmap.h"
 #endif
 
+#include "pj_dialog.h"
+
 struct vsettings;
 
 enum vset_chunks {
@@ -116,8 +118,8 @@ typedef struct vsetfile {
 extern void reres_settings(void);
 
 /* vsetfnam.c */
-extern char* vset_get_filename(char* prompt, char* suffi, char* button, int path_type,
-							   char* outpath, bool force_suffix);
+extern char* vset_file_dialog(Pj_dialog_mode mode, char* prompt, char* suffi, char* button,
+							  int path_type, char* outpath, bool force_suffix);
 
 /* vsetting.c */
 extern void rethink_settings(void);

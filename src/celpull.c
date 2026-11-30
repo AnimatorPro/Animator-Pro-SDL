@@ -1,4 +1,5 @@
 #include <math.h>
+#include <string.h>
 #include "jimk.h"
 #include "browse.h"
 #include "celmenu.h"
@@ -8,9 +9,11 @@
 #include "flicel.h"
 #include "flx.h"
 #include "floatgfx.h"
+#include "filepath.h"
 #include "marqi.h"
 #include "menus.h"
 #include "pentools.h"
+#include "pj_sdl.h"
 #include "rastcurs.h"
 #include "softmenu.h"
 
@@ -171,6 +174,10 @@ static void cm_save_cursor(void)
 	char* title;
 	Short_xy hot;
 	char buf[50];
+	char path[PATH_SIZE];
+	char patterns[16];
+	char filter_name[32];
+	char suffix[8];
 
 	odcoor = vs.dcoor;
 
@@ -193,16 +200,28 @@ static void cm_save_cursor(void)
 	hot.y = icb.my - thecel->rc->y;
 	cleanup_toptext();
 
-	if ((title = pj_get_filename(stack_string("save_cursor", buf), ".CUR", save_str, "", NULL, 1,
-								 NULL, NULL)) == NULL) {
+	/* The native save dialog confirms overwrite itself. */
+	if (pj_dialog_suffi_to_patterns(".CUR", patterns, sizeof(patterns)) < Success
+		|| pj_dialog_filter_name(".CUR", filter_name, sizeof(filter_name)) < Success
+		|| pj_dialog_first_suffix(".CUR", suffix, sizeof(suffix)) < Success) {
 		goto done;
 	}
-
-	if (!overwrite_old(title)) {
+	if ((title = pj_dialog_file(PJ_DIALOG_SAVE, stack_string("save_cursor", buf), save_str,
+								filter_name, patterns, NULL)) == NULL) {
 		goto done;
 	}
+	if (strlen(title) >= sizeof(path)) {
+		goto done;
+	}
+	strcpy(path, title);
+	if (*pj_get_path_suffix(path) == '\0') {
+		if (strlen(path) + strlen(suffix) >= sizeof(path)) {
+			goto done;
+		}
+		strcat(path, suffix);
+	}
 
-	save_cursor(title, thecel->rc, &hot);
+	save_cursor(path, thecel->rc, &hot);
 
 done:
 	cleanup_toptext();

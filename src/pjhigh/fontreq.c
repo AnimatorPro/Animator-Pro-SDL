@@ -8,6 +8,7 @@
 #include "linklist.h"
 #include "memory.h"
 #include "menus.h"
+#include "pj_sdl.h"
 #include "rastext.h"
 #include "reqlib.h"
 #include "scroller.h"
@@ -332,15 +333,21 @@ static void get_any_font(Button* m)
 	char sbuf[50];
 	char selb[17];
 	char lpath[PATH_SIZE]; /* buffer for path returned from file requestor */
+	char patterns[16];
+	char filter_name[32];
 	char* fpath;
 	(void)m;
 
 	hide_mp();
 	free_wild_list(&font_scroller.names);
-	if ((fpath = pj_get_filename(stack_string("sel_any_font", sbuf), ".FNT;.PFB",
-								 stack_string("sel_str", selb), qfcb->fpath, lpath, false,
-								 qfcb->ptop_name, qfcb->wildcard)) != NULL) {
-		maybe_load_qcb_font(fpath);
+	if (pj_dialog_suffi_to_patterns(".FNT;.PFB", patterns, sizeof(patterns)) >= Success
+		&& pj_dialog_filter_name(".FNT;.PFB", filter_name, sizeof(filter_name)) >= Success
+		&& (fpath = pj_dialog_file(PJ_DIALOG_OPEN, stack_string("sel_any_font", sbuf),
+								   stack_string("sel_str", selb), filter_name, patterns,
+								   qfcb->fpath)) != NULL
+		&& strlen(fpath) < sizeof(lpath)) {
+		strcpy(lpath, fpath);
+		maybe_load_qcb_font(lpath);
 	}
 	init_font_scroller();
 	show_mp();

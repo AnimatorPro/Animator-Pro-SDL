@@ -110,6 +110,24 @@ void cleanup_lfiles(void)
 /* XFILE routines.                                              */
 /*--------------------------------------------------------------*/
 
+const char* pj_fault_open_read;
+
+/* Is this the read-only open pj_fault_open_read fails? */
+static bool xfopen_fault(const char* real_path, enum XReadWriteMode mode)
+{
+	char fault[PATH_MAX * 2];
+
+	if (pj_fault_open_read == NULL || (mode != XREADONLY && mode != XREADONLY_TEXT)) {
+		return false;
+	}
+	if (is_tdrive(pj_fault_open_read)) {
+		snprintf(fault, sizeof(fault), "%s%s%s", vconfg.temp_path, SEP, pj_fault_open_read + 2);
+	} else {
+		snprintf(fault, sizeof(fault), "%s", pj_fault_open_read);
+	}
+	return strcmp(fault, real_path) == 0;
+}
+
 XFILE* xfopen(const char* path, enum XReadWriteMode mode)
 {
 	XFILE* xf;
@@ -158,6 +176,10 @@ XFILE* xfopen(const char* path, enum XReadWriteMode mode)
 		strcpy(real_path, path);
 	}
 
+	if (xfopen_fault(real_path, mode)) {
+		pj_free(xf);
+		return NULL;
+	}
 	xf->rf = real_fopen(real_path, str);
 	if (!xf->rf) {
 		pj_free(xf);

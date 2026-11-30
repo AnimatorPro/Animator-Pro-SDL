@@ -35,6 +35,8 @@ void menu_to_quickcent(Menuhdr* mh);
 void save_undo(void);
 void zoom_unundo(void);
 void swap_undo(void);
+void stack_undo(void);
+void menu_doredo_undo(void);
 void menu_doundo(void);
 bool check_undo_key(void);
 void menu_doredo(void);

@@ -8,12 +8,23 @@
 #include "flx.h"
 #include "memory.h"
 #include "timemenu.h"
+#include "undo_redo/undo_redo.h"
 #include "zoom.h"
 
 static void delete_first_frames(int frames);
 static Errcode delete_middle_frames(int start, int frames);
 static Errcode make_frames(int frames);
 Errcode set_flx_length(int frames);
+
+/* insert x frames after the current one, leaving the current frame in undof */
+Errcode insert_after_current(int x)
+{
+	scrub_frame_save_undo();
+	if (undo_refuse_failed_push(undo_push(UNDO_TIME_SEGMENT)) < Success) {
+		return Err_reported;
+	}
+	return insert_frames(x, vs.frame_ix);
+}
 
 void qinsert_frames(void)
 {
@@ -22,14 +33,13 @@ void qinsert_frames(void)
 	x = 1;
 	if (soft_qreq_number(&x, 1, 100, "insert_after")) {
 		if (x > 0) {
-			scrub_cur_frame();
-			insert_frames(x, vs.frame_ix);
+			insert_after_current(x);
 		}
 	}
 }
 
-/* delete X frames from current position forward */
-Errcode delete_some(int x)
+/* delete X frames from current position forward, without an undo entry */
+static Errcode delete_some_raw(int x)
 {
 	Errcode err;
 	if (vs.frame_ix == 0 && x == flix.hdr.frame_count) {
@@ -71,12 +81,21 @@ Errcode delete_some(int x)
 	return err;
 }
 
+/* delete X frames from current position forward */
+Errcode delete_some(int x)
+{
+	if (undo_refuse_failed_push(undo_push(UNDO_TIME_SEGMENT)) < Success) {
+		return Err_reported;
+	}
+	return delete_some_raw(x);
+}
+
 static void delete_range(int start, int count)
 {
 	flx_clear_olays();
 	{
 		flx_seek_frame(start);
-		delete_some(count);
+		delete_some_raw(count);
 		flx_draw_olays();
 	}
 }
@@ -97,12 +116,18 @@ void qdelete_frames(void)
 
 	switch (soft_qchoice(NULL, "!%d%d", "frame_del_mu", sstart + 1, send + 1)) {
 		case 0: /* segment */
+			if (undo_refuse_failed_push(undo_push(UNDO_TIME_SEGMENT)) < Success) {
+				break;
+			}
 			clip_tseg();
 			delete_range(sstart, send - sstart + 1);
 			vs.stop_seg = vs.start_seg = sstart;
 			clip_tseg();
 			break;
 		case 1: /* all but segment */
+			if (undo_refuse_failed_push(undo_push(UNDO_TIME_SEGMENT)) < Success) {
+				break;
+			}
 			if (++send < flix.hdr.frame_count) {
 				delete_range(send, flix.hdr.frame_count - send);
 			}
@@ -237,9 +262,14 @@ Errcode set_flx_length(int frames)
 	Errcode err;
 
 	flx_clear_olays();
-	err = scrub_cur_frame();
+	err = scrub_frame_save_undo();
 	if (err >= Success) {
-		err = make_frames(frames);
+		if (frames != flix.hdr.frame_count) {
+			err = undo_refuse_failed_push(undo_push(UNDO_TIME_SEGMENT));
+		}
+		if (err >= Success) {
+			err = make_frames(frames);
+		}
 	}
 	flx_draw_olays();
 	return err;

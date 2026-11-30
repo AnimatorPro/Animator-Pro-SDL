@@ -878,9 +878,13 @@ static void flic_play_until(void* theflic, void* eventfunc, void* userdata)
 		return;
 	}
 
-	/* Wrap userdata in a Popot for the callback */
-	Popot_make_null(&userdata_ppt);
-	userdata_ppt.pt = userdata;
+	/* The FFI hands over userdata as a plain pointer; the callback needs the
+	 * bounds the script passed with it, so take the original Poco pointer.
+	 * It is argument 2 of FlicPlayUntil. */
+	if (!po_ffi_running_pointer_argument(2, &userdata_ppt) || userdata_ppt.pt != userdata) {
+		Popot_make_null(&userdata_ppt);
+		userdata_ppt.pt = userdata;
+	}
 	builtin_err = do_play_until(theflic, fuf, userdata_ppt);
 }
 

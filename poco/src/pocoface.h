@@ -45,6 +45,12 @@ void pev_free_data(void* p);
 void* po_fuf_code(void* fuf);
 char* po_fuf_name(void* fuf);
 
+/* Inside a host function called from Poco: the Poco pointer (with its bounds)
+ * that the script passed as argument `index`.  Returns false, with a null
+ * Popot, when no host call is running or the index is out of range; a
+ * non-pointer argument reads as a null Popot. */
+bool po_ffi_running_pointer_argument(unsigned int index, Popot* out_pointer);
+
 /* Boundary constant: poco's value for Err_in_err_file.
  * Use this at the poco/host boundary instead of Err_in_err_file,
  * whose numeric value differs between the two errcodes.h files. */

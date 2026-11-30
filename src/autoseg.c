@@ -7,6 +7,7 @@
 #include "flx.h"
 #include "memory.h"
 #include "pentools.h"
+#include "undo_redo/undo_redo.h"
 
 Errcode dseg(Autoarg* aa)
 
@@ -31,11 +32,23 @@ Errcode dseg(Autoarg* aa)
 	int ringit;
 	long cbufsz;
 	Abortbuf abuf;
+	bool pushed = false;
+	bool committed = false;
 
 	find_seg_range(); /* set segment start-stop globals */
 	pstart_abort_atom(&abuf);
 	auto_setup(aa);
 	scrub_cur_frame();
+	/* Snapshot before any frame is written; dropped again if the index swap
+	 * below is never reached. */
+	auto_cel_undo_enter(aa);
+	err = undo_push_keep_redo(UNDO_TIME_SEGMENT);
+	auto_cel_undo_leave(aa);
+	if (undo_refuse_failed_push(err) < Success) {
+		return auto_restores(aa, errend_abort_atom(Err_reported));
+	}
+	pushed = (err == Success);
+	err = Success;
 	set_abort_verify(auto_abort_verify, aa);
 	cbufsz = pj_fli_cbuf_size(vb.pencel->width, vb.pencel->height, vb.pencel->cmap->num_colors);
 
@@ -103,6 +116,8 @@ Errcode dseg(Autoarg* aa)
 				pj_rcel_copy(vb.pencel, xf);
 			}
 			pj_copy_structure(lflx, flix.idx + tr_r1, (tr_frames + 1) * sizeof(Flx));
+			committed = true;
+			undo_discard_redo();
 GETOUT:
 
 			flush_tflx();
@@ -121,6 +136,9 @@ GETOUT:
 			pj_free(lflx);
 		}
 		pj_rcel_free(xf);
+	}
+	if (pushed && !committed) {
+		undo_pop();
 	}
 	err = auto_restores(aa, errend_abort_atom(err));
 	if (err >= Success) {

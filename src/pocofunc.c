@@ -11,6 +11,8 @@
 #include "poly.h"
 #include "redo.h"
 #include "render.h"
+#include "undo_redo/undo_redo.h"
+#include "qpoco.h"
 
 /* Must follow every header that still declares the old global. */
 #include "ani_builtin_err.h"
@@ -18,9 +20,16 @@
 extern char po_chainto_program_path[];  // in qpoco.c
 Errcode resize_default_temps(SHORT width, SHORT height);
 void kill_seq(void);
+static void po_new_flic(void);
 void zoom_unundo(void);
 void swap_undo(void);
 void restore(void);
+
+static void po_new_flic(void)
+{
+	undo_push(UNDO_TIME_SEGMENT);
+	kill_seq();
+}
 
 /*****************************************************************************
  * int GetChangeCount(void)
@@ -83,6 +92,7 @@ static Errcode in_poco_reset(int width, int height)
 	err = resize_default_temps(width, height);  // Reset!
 	vset_get_path(POCO_PATH, pbuf);             // Restore poco name
 	make_render_cashes();
+	poco_undo_after_barrier();
 	return err;
 }
 
@@ -119,12 +129,12 @@ static bool po_is_batch(void)
 /*****************************************************************************
  * void PocoChainTo(char *program_path)
  ****************************************************************************/
-static void po_chainto(Popot ppath)
+static void po_chainto(char* path)
 {
-	if (ppath.pt == NULL) {
+	if (path == NULL) {
 		po_chainto_program_path[0] = '\0';
 	} else {
-		get_full_path(ppath.pt, po_chainto_program_path);
+		get_full_path(path, po_chainto_program_path);
 	}
 }
 
@@ -137,7 +147,7 @@ static void po_chainto(Popot ppath)
  *	find COMMAND.COM or didn't have enough DOS-area memory to load it into. In
  *	this case, we return the status to the caller without stopping the show.
  ****************************************************************************/
-static Errcode po_system(Popot cmdline)
+static Errcode po_system(char* cmdline)
 {
 	return Err_unimpl;
 }
@@ -168,7 +178,7 @@ static Errcode po_system(Popot cmdline)
 PolibMisc po_libmisc = {
 	po_exit,
 	"void    exit(ErrCode err);",
-	kill_seq,
+	po_new_flic,
 	"void    NewFlic(void);",
 	po_reset,
 	"ErrCode Reset(void);",

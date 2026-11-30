@@ -5,6 +5,7 @@
 #include "jimk.h"
 #include "textedit.h"
 #include "menus.h"
+#include "undo_redo/undo_redo.h"
 #include "wordwrap.h"
 
 
@@ -107,7 +108,9 @@ void full_screen_edit(Text_file* gf)
 		} else {
 			gf->font = get_poco_font();
 		}
+		undo_modal_enter();
 		edit_text_file(gf);
+		undo_modal_leave();
 	}
 	close_wndo((Wndo*)gf->raster);
 	zoom_unundo();

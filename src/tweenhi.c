@@ -245,16 +245,27 @@ OUT:
 	return (err);
 }
 
+/* The Autoarg Render hands to do_auto: tween1 over the whole tween. */
+void tween_render_autoarg(Autoarg* aa, Tween1_data* twda, Tween_state* ts)
+{
+	twda->is_spline = vs.tween_spline;
+	twda->ts = ts;
+	clear_struct(aa);
+	aa->avec = tween1;
+	aa->avecdat = twda;
+	aa->flags = AUTO_EDITOR_RENDER;
+}
+
 void render_a_tween(Tween_state* ts)
 {
 	Tween1_data twda;
+	Autoarg aa;
 	SHORT omulti;
 
-	twda.is_spline = vs.tween_spline;
-	twda.ts = ts;
+	tween_render_autoarg(&aa, &twda, ts);
 	omulti = vs.multi;
 	vs.multi = true;
-	do_autodraw(tween1, &twda);
+	do_auto(&aa);
 	vs.multi = omulti;
 }
 

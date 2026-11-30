@@ -48,6 +48,9 @@ typedef struct autoarg {
 #define AUTO_PREVIEW_ONLY                       \
 	0x0200 /* multi menu is only to do preview, \
 			  render is only to return Success */
+#define AUTO_EDITOR_RENDER                                  \
+	0x0400 /* render started from a modal editor (tween, optics): \
+			  its undo commit is not suspended */
 
 /* some external variables that find_seg_range() sets up for us to
  * tell us how many frames are in the time segment etc.
@@ -77,6 +80,8 @@ extern void quantize(void);
 extern void auto_expand(void);
 extern void auto_setup(Autoarg* aa);
 extern Errcode auto_restores(Autoarg* aa, Errcode err);
+extern void auto_cel_undo_enter(Autoarg* aa);
+extern void auto_cel_undo_leave(Autoarg* aa);
 extern Errcode noask_do_auto(Autoarg* aa, int frame_mode);
 extern Errcode noask_do_auto_time_mode(Autoarg* aa);
 extern void clip_tseg(void);

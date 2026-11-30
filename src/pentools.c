@@ -16,6 +16,8 @@
 #include "render.h"
 #include "util.h"
 #include "zoom.h"
+#include "undo_redo/undo_redo.h"
+#include "undo_sites.h"
 
 
 static void save_thik_line_undo(SHORT y1, SHORT y2, SHORT brushsize);
@@ -126,6 +128,12 @@ done:
 	set_curptool(optool);
 }
 
+Errcode box_apply(Rectangle* rect)
+{
+	undo_begin(UNDO_FRAME);
+	return save_redo_box(rect);
+}
+
 Errcode box_tool(Pentool* pt, Wndo* w)
 {
 	Errcode err;
@@ -139,8 +147,7 @@ Errcode box_tool(Pentool* pt, Wndo* w)
 	if ((err = get_rub_rect(&rect)) < 0) {
 		goto error;
 	}
-	save_undo();
-	err = save_redo_box(&rect);
+	err = box_apply(&rect);
 
 error:
 	return err;
@@ -426,6 +433,12 @@ static UBYTE* ychanged;
 
 Errcode start_line_undo(void)
 {
+	/* A live stroke is one Draw entry; a replayed one (Repeat) is part of the
+	 * entry its caller already made. */
+	if (!redo_replaying()) {
+		Errcode err = undo_push(UNDO_DRAW);
+		(void)err; /* a failed snapshot only costs this step its undo */
+	}
 	pj_cmap_copy(vb.pencel->cmap, undof->cmap);
 	if ((ychanged = pj_zalloc(vb.pencel->height)) == NULL) {
 		return (Err_no_memory);
@@ -595,6 +608,12 @@ Errcode spray_tool(Pentool* pt, Wndo* w)
 	return err;
 }
 
+Errcode circle_apply(Circle_p* circp)
+{
+	undo_begin(UNDO_FRAME);
+	return save_redo_circle(circp);
+}
+
 Errcode circle_tool(Pentool* pt, Wndo* w)
 {
 	Errcode err;
@@ -608,11 +627,16 @@ Errcode circle_tool(Pentool* pt, Wndo* w)
 	if ((err = get_rub_circle(&circp.center, &circp.diam, vs.ccolor)) < 0) {
 		goto error;
 	}
-	save_undo();
-	save_redo_circle(&circp);
+	circle_apply(&circp);
 
 error:
 	return err;
+}
+
+Errcode line_apply(Short_xy* xys)
+{
+	undo_begin(UNDO_FRAME);
+	return save_redo_line(xys);
 }
 
 Errcode line_tool(Pentool* pt, Wndo* w)
@@ -628,8 +652,7 @@ Errcode line_tool(Pentool* pt, Wndo* w)
 	if ((err = get_rub_line(xys)) < 0) {
 		goto error;
 	}
-	save_undo();
-	save_redo_line(xys);
+	line_apply(xys);
 
 error:
 	return err;
@@ -637,6 +660,22 @@ error:
 
 /* The move tool.  User clips a cel of area after saving it,
    plops cel down in new position, and clears the old position */
+Errcode move_or_copy_commit(Rcel* clipcel, Move_p* mop, bool clear_move_out, MoverFunc mover)
+{
+	bool pushed = undo_begin(UNDO_FRAME) == Success;
+	Errcode err = mover(clipcel, false, vs.render_one_color);
+
+	if (err >= Success) {
+		mop->new.x = clipcel->x;
+		mop->new.y = clipcel->y;
+		mop->clear_move_out = clear_move_out;
+		save_redo_move(mop);
+	} else if (pushed) {
+		undo_pop(); /* aborted: nothing changed */
+	}
+	return err;
+}
+
 static Errcode move_or_copy_tool(bool clear_move_out)
 {
 	Errcode err;
@@ -659,14 +698,7 @@ static Errcode move_or_copy_tool(bool clear_move_out)
 		goto error;
 	}
 
-	save_undo();
-
-	if (move_rcel(clipcel, false, vs.render_one_color) >= 0) {
-		mop.new.x = clipcel->x;
-		mop.new.y = clipcel->y;
-		mop.clear_move_out = clear_move_out;
-		save_redo_move(&mop);
-	}
+	move_or_copy_commit(clipcel, &mop, clear_move_out, move_rcel);
 
 error:
 	show_mp();

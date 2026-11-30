@@ -8,6 +8,7 @@
 #include "imath.h"
 #include "memory.h"
 #include "rastrans.h"
+#include "undo_redo/undo_redo.h"
 #include "util.h"
 
 Compocb ccb;
@@ -1224,6 +1225,8 @@ Errcode render_composite(bool do_preview)
 {
 	Errcode err;
 	SHORT flx_ix, exit_flx_ix;
+	bool undo_pushed = false;
+	bool rebuilt = true; /* the flic is as it was, or the join completed */
 	Initpframe init_pframe = NULL;
 	Getmask get_mask = NULL;
 	Closepframe close_pframe = NULL;
@@ -1243,6 +1246,18 @@ Errcode render_composite(bool do_preview)
 	set_abort_verify(comp_abort_verify, NULL);
 
 	exit_flx_ix = flx_ix = vs.frame_ix;
+
+	/* The backup below is a plain flic, not a temp flic, so the snapshot for
+	 * undo is a copy of the temp flic itself.  Dropped again unless the join
+	 * completes.  A preview changes nothing and takes no snapshot. */
+	if (!do_preview) {
+		err = undo_push_keep_redo(UNDO_TIME_SEGMENT);
+		if (undo_refuse_failed_push(err) < Success) {
+			err = Err_reported;
+			goto save_error;
+		}
+		undo_pushed = (err == Success);
+	}
 
 	if ((err = sv_fli(ram_tflx_name)) < Success) {
 		goto save_error;
@@ -1395,12 +1410,18 @@ call_wipe:
 	exit_flx_ix = flx_ix;
 	free_fcel(&ccb.fcelb); /* done with this now */
 	dirties();
+	if (undo_pushed) {
+		undo_discard_redo();
+	}
 
 error:
 
 	free_fcel(&ccb.fcela); /* cel a was only temporary */
 
-	if ((err >= Success) || (make_tempflx(ram_tflx_name, 0) < Success)) {
+	if (err < Success && make_tempflx(ram_tflx_name, 0) < Success) {
+		rebuilt = false; /* the flic is now one empty frame */
+	}
+	if (err >= Success || !rebuilt) {
 		clear_flipath(ccb.tflxpath);
 	}
 
@@ -1428,6 +1449,14 @@ error:
 save_error:
 	err = softerr(err, "join_flis");
 	set_abort_verify(NULL, NULL);
+	if (err < Success && undo_pushed) {
+		if (rebuilt) {
+			undo_pop();
+		} else {
+			/* the snapshot is the only copy of the animation left */
+			undo_discard_redo();
+		}
+	}
 	pj_delete(ram_tflx_name);
 	zoom_unundo();
 	return (err);

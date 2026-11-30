@@ -1,6 +1,7 @@
 /* generated with makepull */
 #include <string.h>
 #include "tween.h"
+#include "undo_redo/undo_redo.h"
 
 #include "auto.h"
 #include "broadcas.h"
@@ -484,8 +485,32 @@ static void render_tween(void)
 	twe_enable_refresh();
 }
 
+/* The trails are drawn onto the frame: make the one undo entry for them.
+ * Returns true if an entry was really pushed. */
+bool tween_trails_commit(void)
+{
+	Errcode err;
+
+	undo_commit_enter();
+	err = undo_begin(UNDO_FRAME);
+	undo_commit_leave();
+	return err == Success;
+}
+
+/* The user threw the trails away: put the frame back and drop the entry
+ * made for them, if one was made. */
+void tween_trails_discard(bool pushed)
+{
+	zoom_unundo();
+	if (pushed) {
+		undo_pop();
+	}
+}
+
 static void render_trails(void)
 {
+	bool pushed;
+
 	static char* keys[] = {"ask", "kp", "vu", "esc", NULL};
 	short steps = 16;
 
@@ -497,7 +522,7 @@ static void render_trails(void)
 		steps = 2;
 	}
 	tween_undraw();
-	save_undo();
+	pushed = tween_trails_commit();
 	softerr(tween_trail_frame(&twcb->cur, steps), NULL);
 
 	for (;;) {
@@ -506,7 +531,7 @@ static void render_trails(void)
 				wait_click();
 				break;
 			default:
-				zoom_unundo();
+				tween_trails_discard(pushed);
 			case 1:
 				goto done;
 		}
@@ -1124,6 +1149,7 @@ void tween_menu(bool renderable /* grey out render button? */)
 	oundo = vl.undoit;
 	vl.redoit = NULL;
 	vl.undoit = NULL;
+	undo_session_begin(); /* the whole Tween visit is one undo step */
 
 	hide_mp();
 	clear_struct(&rtcb);
@@ -1164,4 +1190,5 @@ OUT:
 	show_mp();
 	vl.redoit = oredo; /* restore old undo and redo functions */
 	vl.undoit = oundo;
+	undo_session_end();
 }

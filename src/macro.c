@@ -576,11 +576,9 @@ void qsave_macro(void)
 	if (!pj_exists(macro_name)) {
 		soft_continu_box("no_macro");
 	} else {
-		if ((title = vset_get_filename(stack_string("save_mac", buf), ".REC", save_str, MACRO_PATH,
-									   NULL, 1)) != NULL) {
-			if (overwrite_old(title)) {
-				pj_copyfile(macro_name, title); /* < 0 is bad */
-			}
+		if ((title = vset_file_dialog(PJ_DIALOG_SAVE, stack_string("save_mac", buf), ".REC",
+									  save_str, MACRO_PATH, NULL, 1)) != NULL) {
+			pj_copyfile(macro_name, title); /* < 0 is bad */
 		}
 	}
 }
@@ -593,7 +591,8 @@ void qload_macro(void)
 	XFILE* xf;
 	char buf[50];
 
-	title = vset_get_filename(stack_string("load_mac", buf), ".REC", load_str, MACRO_PATH, NULL, 1);
+	title = vset_file_dialog(PJ_DIALOG_OPEN, stack_string("load_mac", buf), ".REC", load_str,
+							 MACRO_PATH, NULL, 1);
 	if (title == NULL) {
 		return;
 	}

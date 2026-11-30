@@ -7,6 +7,9 @@
 #ifndef POLY_H
 #include "poly.h"
 #endif
+#ifndef AUTO_H
+#include "auto.h"
+#endif
 
 struct button;
 struct menuhdr;
@@ -66,6 +69,8 @@ extern struct menuhdr twe_menu;
 extern bool got_tween(void);
 extern void twe_go_tool(struct button* b);
 extern void tween_menu(bool renderable);
+extern bool tween_trails_commit(void);
+extern void tween_trails_discard(bool pushed);
 
 /* tweendat.c */
 extern Errcode load_tween_panel_strings(void** ss);
@@ -78,6 +83,7 @@ extern Errcode save_tween(char* name, Tween_state* ts);
 extern Errcode load_tween(char* name, Tween_state* ts);
 extern Errcode test_load_tween(char* name);
 extern void render_a_tween(Tween_state* ts);
+extern void tween_render_autoarg(Autoarg* aa, Tween1_data* twda, Tween_state* ts);
 extern Errcode tween_trail_frame(Tween_state* ts, int steps);
 
 /* tweenlo.c */

@@ -3,7 +3,6 @@
    have to recompress any images.  (That's done in writefli.c). */
 
 // #!TOOD: Unportable
-#include <libgen.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -58,10 +57,15 @@ Errcode scrub_frame_save_undo(void)
 {
 	Errcode ret;
 
-	if ((ret = scrub_cur_frame() - 1) != vs.frame_ix) {
+	/* scrub_cur_frame() returns 0 for "nothing to write" and frame + 1 for
+	 * the frame left in undo: neither is an error. */
+	if ((ret = scrub_cur_frame()) < Success) {
+		return ret;
+	}
+	if (ret - 1 != vs.frame_ix) {
 		save_undo();
 	}
-	return (ret);
+	return Success;
 }
 
 
@@ -746,9 +750,9 @@ static void ask_qsave_seg(char* title_key, char* save_word, SHORT start_frame, S
 		}
 	}
 
-	char* last_name = basename(last_path);
+	const char* default_path = last_path[0] ? last_path : NULL;
 
-	char* file_path = pj_dialog_file_save("Flic Files", "fli;flc", last_name);
+	char* file_path = pj_dialog_file_save("Flic Files", "fli;flc", default_path);
 
 	if (file_path) {
 		Errcode err = save_flx_segment(file_path, start_frame, end_frame);

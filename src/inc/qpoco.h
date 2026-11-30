@@ -14,6 +14,9 @@ Errcode qrun_poco(char* sourcename, bool edit_err);
 Errcode compile_cl_poco(char* name);
 Errcode do_cl_poco(char* name);
 Errcode qrun_pocofile(char* poco_path, bool editable);
+/* Call after a library function that may be a history barrier (load, reset,
+ * resize): if it was, start a fresh undo entry for the rest of the run. */
+void poco_undo_after_barrier(void);
 void go_pgmn(void);
 Errcode quse_poco();
 

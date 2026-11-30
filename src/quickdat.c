@@ -16,6 +16,8 @@
 #include "menus.h"
 #include "palmenu.h"
 #include "pentools.h"
+#include "undo_redo/undo_redo.h"
+#include "vpsubs.h"
 #include "rastcurs.h"
 #include "softmenu.h"
 #include "zoom.h"
@@ -27,15 +29,39 @@ static Sgroup1_data qmu_sh1dat = {
 Button qmu_clus_sel = MB_INIT1(NONEXT, NOCHILD, 78, 9, 128, 44, /* w,h,x,y */
 							   NOTEXT, see_crb, feel_crb, ppalette, NULL, 0, NOKEY, 0);
 
+bool undo_button_enabled(void)
+{
+	return vl.undoit != NULL && (vl.undoit != stack_undo || undo_available());
+}
+
+bool redo_button_enabled(void)
+{
+	return vl.undoit == stack_undo && redo_available();
+}
+
+bool repeat_button_enabled(void)
+{
+	return vl.redoit != NULL;
+}
+
 void see_undo(Button* b)
 {
-	set_button_disable(b, (vl.undoit == NULL));
+	set_button_disable(b, !undo_button_enabled());
 	ccorner_text(b);
 }
 
+/* True Redo: enabled when something has been undone and the global undo
+ * stack is the active undo handler. */
 void see_redo(Button* b)
 {
-	set_button_disable(b, (vl.redoit == NULL));
+	set_button_disable(b, !redo_button_enabled());
+	ccorner_text(b);
+}
+
+/* Repeat: enabled when there is something to repeat. */
+void see_repeat(Button* b)
+{
+	set_button_disable(b, !repeat_button_enabled());
 	ccorner_text(b);
 }
 
@@ -218,10 +244,10 @@ static Button qmu_zpan_sel = MB_INIT1(&qmu_inkopts_sel,                  /* next
 									  &zpan_cycle_group, 39, 9, 114, 14, /* w,h,x,y */
 									  NODATA, hang_children, NOFEEL, NOOPT, NULL, 0, NOKEY, 0);
 
-static Button qmu_files_sel = MB_INIT1(&qmu_zpan_sel, NOCHILD, 53, 9, 238, 3, NODATA, ccorner_text,
-									   mb_go_files, mb_go_files, NOGROUP, 0, NOKEY, 0);
+static Button qmu_repeat_sel = MB_INIT1(&qmu_zpan_sel, NOCHILD, 53, 9, 238, 3, NODATA, see_repeat,
+										menu_doredo, menu_doredo, NOGROUP, 0, NOKEY, 0);
 static Button qmu_std1_sel =
-	MB_INIT1(&qmu_files_sel,                                                /* next */
+	MB_INIT1(&qmu_repeat_sel,                                                /* next */
 			 &std_head1_sel, 0, 0, 129, 3,                                  /* w,h,x,y */
 			 NOTEXT, hang_children, NOFEEL, NOOPT, &qmu_sh1dat, 0, NOKEY, 0 /* flags */
 	);
@@ -229,7 +255,7 @@ static Button qmu_redo_sel = MB_INIT1(&qmu_std1_sel, /* next */
 									  NOCHILD,       /* children */
 									  33, 9, 94, 3,  /* w,h,x,y */
 									  NODATA,        /* datme */
-									  see_redo, menu_doredo, NOOPT, NOGROUP, 0, 'r', 0 /* flags */
+									  see_redo, menu_doredo_undo, NOOPT, NOGROUP, 0, NOKEY, 0 /* flags */
 );
 static Button qmu_undo_sel = MB_INIT1(&qmu_redo_sel, /* next */
 									  NOCHILD,       /* children */
@@ -258,9 +284,24 @@ static Redraw_node quick_rn = {{NULL, NULL}, /* node */
 							   NULL,
 							   NEW_CCOLOR};
 
+static bool qmu_showing;
+
+/* Redraw the Undo/Redo/Repeat buttons after the undo state changes. */
+void undo_redo_redraw_buttons(void)
+{
+	if (qmu_showing && quick_menu.mw != NULL) {
+		draw_button(&qmu_undo_sel);
+		draw_button(&qmu_redo_sel);
+		draw_button(&qmu_repeat_sel);
+	}
+	palet2_redraw_undo_button();
+	options_redraw_undo_buttons();
+}
+
 static void qmu_on_showhide(Menuhdr* mh, bool showing)
 {
 	(void)mh;
+	qmu_showing = showing;
 
 	if (showing) {
 		add_color_redraw(&quick_rn);
@@ -286,7 +327,7 @@ Menuhdr quick_menu = MENU_INIT0(320, 55, 0, 165, QUICK_MUID, /* id */
 
 static Smu_button_list home_smblist[] = {
 	{"title", {&qmu_title_sel}}, {"clusid", {&qmu_clusid_sel}}, {"grid", {&qmu_grid_sel}},
-	{"mask", {&qmu_mask_sel}},   {"files", {&qmu_files_sel}},   {"redo", {&qmu_redo_sel}},
+	{"mask", {&qmu_mask_sel}},   {"repeat", {&qmu_repeat_sel}},   {"redo", {&qmu_redo_sel}},
 	{"undo", {&qmu_undo_sel}},
 };
 

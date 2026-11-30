@@ -77,16 +77,6 @@ void truncated(char* filename)
 	soft_continu_box("!%s", "truncated", filename);
 }
 
-/* Make sure use knows they're overwriting an old file and give 'em a
-   chance to abort it. */
-bool overwrite_old(char* name)
-{
-	if (!pj_exists(name)) {
-		return 1;
-	}
-	return soft_yes_no_box("!%s", "over_old", name);
-}
-
 bool really_delete(char* name)
 {
 	return soft_yes_no_box("!%s", "really_del", name);
