@@ -53,3 +53,24 @@ foreach(outcome IN ITEMS missing_entry bad_version empty)
         TIMEOUT 10
     )
 endforeach()
+
+# Host services: a C host drives a module whose initialize asks for a service,
+# with and without PocoModuleHooks.get_service.
+add_module_api_fixture(poco_service_module service.c)
+configure_file(service.poc "${POCO_MODULE_API_DIR}/service.poc" COPYONLY)
+
+add_executable(poco_module_service_host service_host.c)
+target_compile_definitions(poco_module_service_host PRIVATE
+    POCO_MODULE_SERVICE_FIXTURE_DIR="${POCO_MODULE_API_DIR}"
+)
+target_link_libraries(poco_module_service_host PRIVATE Poco::poco)
+add_dependencies(poco_module_service_host poco_service_module)
+
+foreach(service_case IN ITEMS
+        module_get_service_returns_null_without_a_host_hook
+        module_get_service_forwards_name_and_abi_to_the_host_hook
+        module_get_service_passes_hook_user_data)
+    add_test(NAME ${service_case}
+        COMMAND $<TARGET_FILE:poco_module_service_host> ${service_case})
+    set_tests_properties(${service_case} PROPERTIES TIMEOUT 10)
+endforeach()

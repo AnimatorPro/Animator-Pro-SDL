@@ -1,0 +1,6 @@
+#pragma poco library "poco_service_module.poe"
+
+main()
+{
+	return ServiceAnswer();
+}

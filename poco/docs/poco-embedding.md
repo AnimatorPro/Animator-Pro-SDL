@@ -448,6 +448,42 @@ report a diagnostic or request a host-defined, versioned service through
 direct function tables.  `poco_add_module()` links only `Poco::poco` plus the
 dependencies named by the caller and creates a `.poe` shared module.
 
+### Host services
+
+A module's `initialize` may call `host->get_service(host, name, abi_version)`
+to ask the embedding host for a service: a host-defined table of functions or
+data, named by a string and versioned by an integer the host chooses.  The
+host answers through the optional `PocoModuleHooks.get_service` it passes in
+`PocoVmOptions.module_hooks`:
+
+```c
+static const void* my_get_service(const PocoModuleHost* host, const char* name,
+                                  uint32_t abi_version)
+{
+    MyHost* self = host->user_data; /* PocoModuleHooks.user_data */
+    if (strcmp(name, "my.service") == 0 && abi_version == MY_SERVICE_ABI) {
+        return &self->service_table;
+    }
+    return NULL;
+}
+
+PocoModuleHooks hooks = {0};
+hooks.user_data = &my_host;
+hooks.get_service = my_get_service;
+```
+
+Poco forwards the name and requested version untouched; matching the version
+is the host's job, and an unknown name or a version the host does not serve
+should return `NULL`.  The `PocoModuleHost` the hook receives carries the
+hooks' `user_data`, and the module may keep it until its `cleanup` runs.
+`get_service` is independent of `on_load`/`on_unload`; with no `get_service`
+(or no hooks at all) every request returns `NULL`.
+
+Animator answers from a small registry in `src/ani_poco/ani_poco_services.h`:
+`ani_poco_register_service(name, abi, table)` publishes a table and
+`ani_poco_unregister_service(name)` withdraws it.  A request for an
+unregistered name, or for a different ABI version, returns `NULL`.
+
 The public helper does not prescribe an RPATH or installation layout.  An
 external host must install a generic module where its scripts look for it and
 ensure the platform loader can locate `libpoco`.  That is intentional: only
