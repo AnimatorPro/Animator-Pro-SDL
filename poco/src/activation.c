@@ -387,7 +387,7 @@ Errcode poco_activation_reset_state(PocoActivation* activation)
 	}
 	activation->check_abort = NULL;
 	activation->check_abort_data = NULL;
-	activation->trace_file = NULL;
+	activation->trace_file = activation->host_trace_file;
 	activation->instruction_trace = NULL;
 	activation->err_line = NULL;
 	activation->enable_debug_trace = true;
@@ -438,6 +438,7 @@ void poco_activation_destroy(PocoActivation* activation)
 	} else {
 		free_libraries(activation->builtin_libraries);
 	}
+	free(activation->host_trace_file);
 	free(activation->data);
 	free(activation->stack);
 	free(activation->vm);
@@ -530,6 +531,29 @@ PocoStatus poco_activation_set_cancel_callback(PocoActivation* activation,
 	}
 	activation->cancel_callback = callback;
 	activation->cancel_user_data = callback != NULL ? user_data : NULL;
+	return POCO_STATUS_OK;
+}
+
+PocoStatus poco_activation_set_trace_file(PocoActivation* activation, const char* path)
+{
+	char* copy = NULL;
+
+	if (activation == NULL) {
+		return POCO_STATUS_NULL_REFERENCE;
+	}
+	if (path != NULL) {
+		copy = malloc(strlen(path) + 1);
+		if (copy == NULL) {
+			return POCO_STATUS_OUT_OF_MEMORY;
+		}
+		strcpy(copy, path);
+	}
+	/* A run in progress may be pointing at the old copy. */
+	if (activation->trace_file == activation->host_trace_file) {
+		activation->trace_file = copy;
+	}
+	free(activation->host_trace_file);
+	activation->host_trace_file = copy;
 	return POCO_STATUS_OK;
 }
 
@@ -1001,7 +1025,9 @@ PocoStatus poco_activation_run(PocoActivation* activation, const PocoRunOptions*
 		activation->check_abort = po_activation_cancel_requested;
 		activation->check_abort_data = activation;
 	}
-	activation->trace_file = options != NULL ? options->trace_file : NULL;
+	activation->trace_file = options != NULL && options->trace_file != NULL
+								 ? options->trace_file
+								 : activation->host_trace_file;
 	activation->instruction_trace = options != NULL ? options->instruction_trace : NULL;
 	po_clear_fault(activation);
 	activation->err_line = &error_line;

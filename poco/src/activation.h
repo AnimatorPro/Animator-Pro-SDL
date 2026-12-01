@@ -176,6 +176,10 @@ struct PocoActivation {
 	 * initialised; reset and destroy clean them up.
 	 */
 	PocoLibraryScope library_scope;
+	/* Host configuration too: the trace file set by
+	 * poco_activation_set_trace_file (owned), NULL for stdout. */
+	char* host_trace_file;
+	/* Where the current run's trace goes: the run's options, else the host's. */
 	const char* trace_file;
 	/* Borrowed destination for the DEVELOPMENT instruction trace; NULL = off. */
 	FILE* instruction_trace;

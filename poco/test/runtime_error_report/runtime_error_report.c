@@ -87,6 +87,79 @@ static void call_and_expect(PocoProgram* program, const char* what, const char* 
 	poco_activation_release(activation);
 }
 
+/* Does the trace file hold 'text'?  The file is removed after reading. */
+static int trace_holds(const char* text)
+{
+	char buf[2048];
+	size_t size = 0;
+	FILE* f = fopen(POCO_RUNTIME_ERROR_TRACE_FILE, "r");
+
+	if (f != NULL) {
+		size = fread(buf, 1, sizeof(buf) - 1, f);
+		fclose(f);
+	}
+	buf[size] = '\0';
+	remove(POCO_RUNTIME_ERROR_TRACE_FILE);
+	return strstr(buf, text) != NULL;
+}
+
+/* The calls that take no run options - a by-name call, run_main, and either
+ * after a reset - write their trace to the activation's trace file. */
+static void check_activation_trace_file(PocoProgram* program, const char* label)
+{
+	static const char expected[] = "Attempt to divide by zero near line 13 of doors.poc";
+	PocoActivation* activation = NULL;
+	PocoCall* call = NULL;
+	PocoCallbackValue result;
+	int pass;
+
+	remove(POCO_RUNTIME_ERROR_TRACE_FILE);
+	if (poco_activation_acquire(program, &activation) != POCO_STATUS_OK ||
+		poco_activation_set_trace_file(activation, POCO_RUNTIME_ERROR_TRACE_FILE) !=
+			POCO_STATUS_OK) {
+		fprintf(stderr, "runtime_error_report: %s: trace file setup failed\n", label);
+		++failures;
+		poco_activation_release(activation);
+		return;
+	}
+	for (pass = 0; pass < 2; ++pass) {
+		/* The second pass runs after a reset: the setting survives it. */
+		if (pass == 1 && poco_activation_reset(activation) != POCO_STATUS_OK) {
+			fprintf(stderr, "runtime_error_report: %s: reset failed\n", label);
+			++failures;
+			break;
+		}
+		if (poco_activation_init(activation) != POCO_STATUS_OK ||
+			poco_call_begin(activation, "door_tick", &call) != POCO_STATUS_OK ||
+			poco_call_push_int(call, 7) != POCO_STATUS_OK ||
+			poco_call_invoke(call, &result) == POCO_STATUS_OK || !trace_holds(expected)) {
+			fprintf(stderr, "runtime_error_report: %s: pass %d: no by-name trace in the file\n",
+					label, pass);
+			++failures;
+		}
+		poco_call_end(call);
+		call = NULL;
+		if (poco_activation_reset(activation) != POCO_STATUS_OK ||
+			poco_activation_init(activation) != POCO_STATUS_OK ||
+			poco_activation_run_main(activation, 0, NULL, NULL) == POCO_STATUS_OK ||
+			!trace_holds(expected)) {
+			fprintf(stderr, "runtime_error_report: %s: pass %d: no run_main trace in the file\n",
+					label, pass);
+			++failures;
+		}
+	}
+	/* Cleared again, a failure leaves the file alone. */
+	if (poco_activation_set_trace_file(activation, NULL) != POCO_STATUS_OK ||
+		poco_activation_reset(activation) != POCO_STATUS_OK ||
+		poco_activation_init(activation) != POCO_STATUS_OK ||
+		poco_activation_run_main(activation, 0, NULL, NULL) == POCO_STATUS_OK ||
+		trace_holds(expected)) {
+		fprintf(stderr, "runtime_error_report: %s: a cleared trace file was written\n", label);
+		++failures;
+	}
+	poco_activation_release(activation);
+}
+
 static void check_program(PocoVm* vm, PocoProgram* program, const char* label)
 {
 	PocoRunOptions run_options = {0};
@@ -113,6 +186,7 @@ static void check_program(PocoVm* vm, PocoProgram* program, const char* label)
 	call_and_expect(program, what, "library_tick", "root.poc", 16,
 					"Poco native binding exceeded a pointer span "
 					"(in library_tick, detected by strlen())");
+	check_activation_trace_file(program, label);
 }
 
 int main(void)
