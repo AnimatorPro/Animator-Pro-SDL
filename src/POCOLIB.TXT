@@ -439,7 +439,8 @@ ErrCode ModeUndoStep(void);
  *          item's key is its first letter (after that space).
  *      NameString <name>_panel { title "..." b1 "..." ... b8 "..." }
  *          the panel's title and its buttons on row 2; a missing bN is not
- *          shown, a label starting with '*' is a toggle.
+ *          shown, a label starting with '*' is a toggle.  The title bar
+ *          holds about nine characters; a longer title ends in "...".
  *      NameString <name>_text { key "text" ... }
  *          strings for ModeString.
  *  A missing .mu, or one without the Pull, is reported and no session

@@ -24,7 +24,7 @@ Pull modedemo
 // '*' is a toggle; a button with no label is not shown.
 NameString modedemo_panel
 {
-title "Demo"
+title "Mode Demo"
 b1 "*Toggle"
 b2 "Push"
 }

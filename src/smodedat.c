@@ -36,8 +36,10 @@
 
 static void smode_go_tool(Button* b);
 static void script_button_feel(Button* b);
+static void see_title(Button* b);
 
 static char panel_title[TITLE_SIZE];
+static char title_shown[TITLE_SIZE + 4]; /* as last drawn: fitted to the bar */
 static char panel_status[STATUS_SIZE];
 
 /* The script's buttons, by id - 1. */
@@ -168,7 +170,7 @@ static Button smode_std1_sel = MB_INIT1(
 static Button smode_tool_sel = MB_INIT1(
 	&smode_std1_sel,
 	NOCHILD,
-	64, 9, 63, 3, /* w,h,x,y */
+	41, 9, 86, 3, /* w,h,x,y: Tween's, narrowed for a longer title */
 	NODATA,		/* Read in from menu file */
 	dcorner_text,
 	smode_go_tool,
@@ -181,9 +183,9 @@ static Button smode_tool_sel = MB_INIT1(
 static Button smode_title_sel = MB_INIT1(
 	&smode_tool_sel,
 	NOCHILD,
-	54, 9, 5, 3, 	/* w,h,x,y */
+	78, 9, 5, 3, 	/* w,h,x,y */
 	panel_title,
-	see_titlebar,
+	see_title,
 	feel_titlebar,
 	mb_menu_to_bottom,
 	&tbg_moveclose,0,
@@ -250,6 +252,45 @@ static void smode_go_tool(Button* b)
 	qtools();
 	mini_draw_overlays(&flxtime_data);
 	show_mp();
+}
+
+/* The widest title text that stays clear of the close box: see_titlebar
+ * centres the text in the bar shifted right by half its height, and the
+ * box, two pixels in, is up to one and a half heights wide. */
+static int title_room(const Button* b)
+{
+	int closer = b->height + b->height / 2;
+
+	return b->width + b->height - 5 - 2 * closer;
+}
+
+/* title, or as much of it as fits followed by "...", into out. */
+static void fit_title(Vfont* f, int room, const char* title, char* out, size_t size)
+{
+	size_t len;
+
+	snprintf(out, size, "%s", title);
+	if (f == NULL || fstring_width(f, out) <= room) {
+		return;
+	}
+	for (len = strlen(title); len > 0; --len) {
+		snprintf(out, size, "%.*s...", (int)len, title);
+		if (fstring_width(f, out) <= room) {
+			return;
+		}
+	}
+	snprintf(out, size, "...");
+}
+
+/* The title bar, with a title too long for it cut short visibly. */
+static void see_title(Button* b)
+{
+	char* full = b->datme;
+
+	fit_title(b->root->font, title_room(b), panel_title, title_shown, sizeof(title_shown));
+	b->datme = title_shown;
+	see_titlebar(b);
+	b->datme = full;
 }
 
 static void redraw(Button* b)
@@ -364,6 +405,7 @@ void smode_panel_free(void)
 	smu_free_scatters(&panel_strings);
 	smu_free_scatters(&stock_strings);
 	panel_title[0] = '\0';
+	title_shown[0] = '\0';
 	panel_status[0] = '\0';
 	layout_row3();
 }
@@ -442,4 +484,9 @@ const char* smode_panel_status(void)
 const char* smode_panel_title(void)
 {
 	return panel_title;
+}
+
+const char* smode_panel_title_shown(void)
+{
+	return title_shown;
 }

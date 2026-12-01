@@ -140,6 +140,39 @@ static Errcode run_body(PocoActivation* activation, void* data)
 	return Success;
 }
 
+/* When not NULL, the panel title run_modedemo gives the copied .mu. */
+static const char* title_override;
+
+/* Replace the title line of the copied modedemo.mu. */
+static int override_title(const char* title)
+{
+	char path[1024];
+	char text[8192];
+	char out[8192];
+	const char* line;
+	const char* end;
+	size_t n;
+	FILE* f;
+
+	fixture_path(path, sizeof(path), "modedemo.mu");
+	if ((f = fopen(path, "rb")) == NULL) {
+		return -1;
+	}
+	n = fread(text, 1, sizeof(text) - 1, f);
+	fclose(f);
+	text[n] = '\0';
+	if ((line = strstr(text, "\ntitle \"")) == NULL || (end = strchr(line + 1, '\n')) == NULL) {
+		return -1;
+	}
+	snprintf(out, sizeof(out), "%.*s\ntitle \"%s\"%s", (int)(line - text), text, title, end);
+	if ((f = fopen(path, "wb")) == NULL) {
+		return -1;
+	}
+	fputs(out, f);
+	fclose(f);
+	return 0;
+}
+
 /* Run modedemo as the Poco menu runs a script; each session it opens is
  * handed to body. */
 static Errcode run_modedemo(Session_body body)
@@ -147,6 +180,9 @@ static Errcode run_modedemo(Session_body body)
 	char path[1024];
 
 	if (copy_resource("modedemo.poc") < 0 || copy_resource("modedemo.mu") < 0) {
+		return Err_create;
+	}
+	if (title_override != NULL && override_title(title_override) < 0) {
 		return Err_create;
 	}
 	sessions = 0;
@@ -718,6 +754,58 @@ MU_TEST(escape_while_idle_closes_the_session_with_err_abort)
 	mu_check(!seen.active[0]);
 }
 
+/*----------------------------------------------------------------------------
+ * The panel's title
+ *--------------------------------------------------------------------------*/
+
+static char title_seen[64];
+
+static void probe_title(void)
+{
+	snprintf(title_seen, sizeof(title_seen), "%s", smode_panel_title_shown());
+}
+
+static void body_title(PocoActivation* activation, int session)
+{
+	(void)session;
+	seen.begin = smode_begin(activation);
+	key_probe = probe_title;
+	seen.loop = smode_menu_loop();
+	seen.end = smode_end();
+}
+
+static void run_for_title(const char* title)
+{
+	title_seen[0] = '\0';
+	title_override = title;
+	install_driver(&key_lib, "dq");
+	key_gate = session_idle;
+	run_modedemo(body_title);
+	remove_driver();
+	title_override = NULL;
+}
+
+MU_TEST(panel_title_shows_mode_demo_in_full_and_cuts_a_long_one_with_an_ellipsis)
+{
+	static const char longer[] = "A Much Longer Mode Title";
+	size_t n;
+
+	mu_check(begin(false)); /* the menu loop needs the input screen */
+	reset_seen();
+	run_for_title(NULL); /* modedemo.mu's own: "Mode Demo" */
+	mu_check(seen.begin == Success);
+	mu_check(strcmp(smode_panel_title(), "") == 0); /* freed with the session */
+	mu_check(strcmp(title_seen, "Mode Demo") == 0);
+
+	reset_seen();
+	run_for_title(longer);
+	mu_check(seen.begin == Success);
+	n = strlen(title_seen);
+	mu_check(n > 3 && n < sizeof(longer) - 1);
+	mu_check(strcmp(title_seen + n - 3, "...") == 0);
+	mu_check(strncmp(title_seen, longer, n - 3) == 0);
+}
+
 MU_TEST_SUITE(smode_fullloop_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -728,6 +816,7 @@ MU_TEST_SUITE(smode_fullloop_suite)
 	MU_RUN_TEST(modedemo_guarded_item_is_refused_and_the_session_continues);
 	MU_RUN_TEST(modedemo_marker_is_ui_class_on_the_physical_screen);
 	MU_RUN_TEST(escape_while_idle_closes_the_session_with_err_abort);
+	MU_RUN_TEST(panel_title_shows_mode_demo_in_full_and_cuts_a_long_one_with_an_ellipsis);
 }
 
 int main(void)

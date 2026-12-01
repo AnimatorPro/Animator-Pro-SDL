@@ -214,6 +214,9 @@ void smode_panel_press(int id);
 void smode_panel_set_status(const char* text);
 const char* smode_panel_status(void);
 const char* smode_panel_title(void);
+/* The title as the panel last drew it: in full, or cut short with "..."
+ * where the title bar is too narrow for it. */
+const char* smode_panel_title_shown(void);
 
 /* Called at the top of a builtin a session can't allow: those that change
  * the flic's size, frame count or file, run another program, or open an
