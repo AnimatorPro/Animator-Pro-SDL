@@ -171,16 +171,40 @@ static void draw_picture(void)
 	pj_class_pop();
 }
 
+/* True when the presented picture table holds the picture's palette. */
+static bool presented_is_picture_palette(void)
+{
+	const uint32_t* table = pj_present_table();
+	const Rgb3* ctab = vb.pencel->cmap->ctab;
+	int i;
+
+	for (i = 0; i < COLORS; i++) {
+		if (((table[i] >> 16) & 0xFF) != ctab[i].r || ((table[i] >> 8) & 0xFF) != ctab[i].g ||
+			(table[i] & 0xFF) != ctab[i].b) {
+			return false;
+		}
+	}
+	return true;
+}
+
 static int begin(void)
 {
 	if (undo_fixture_init(1) < 0) {
 		return 0;
 	}
+	/* The fixture reloads the picture's palette into the cmap without
+	 * presenting it, so an earlier test's palette would still be the one
+	 * presented. */
+	if (vb.screen->wndo.cmap != vb.pencel->cmap) {
+		pj_cmap_copy(vb.pencel->cmap, vb.screen->wndo.cmap);
+	}
+	see_cmap();
 	pj_set_rast(&vb.screen->wndo, 0);
 	if (PENWNDO != &vb.screen->wndo) {
 		pj_set_rast(PENWNDO, 0);
 	}
-	return pj_class_current() == PJ_CLASS_PIC && class_plane() != NULL;
+	return pj_class_current() == PJ_CLASS_PIC && class_plane() != NULL &&
+		   presented_is_picture_palette();
 }
 
 /*--------------------------------------------------------------*/
@@ -2166,18 +2190,11 @@ static void tcurs_end(void)
 }
 
 /* The colour a cursor pixel of index ix presents: the menu colour, or for
- * 250 the presented picture colour of the current colour. */
+ * 250 the picture's colour of the current colour. */
 static Rgb3 tcurs_rgb(UBYTE ix)
 {
-	Rgb3 c;
-
 	if (ix == CURS_CCOLOR) {
-		uint32_t p = pj_present_table()[(Pixel)vs.ccolor];
-
-		c.r = (UBYTE)(p >> 16);
-		c.g = (UBYTE)(p >> 8);
-		c.b = (UBYTE)p;
-		return c;
+		return vb.pencel->cmap->ctab[(Pixel)vs.ccolor];
 	}
 	return vb.screen->mc_ideals[ix - CURS_MC0];
 }
