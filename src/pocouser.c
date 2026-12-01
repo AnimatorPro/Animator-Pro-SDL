@@ -113,41 +113,49 @@ void po_set_abort_handler(void* abort_handler, void* abort_data)
 }
 
 /*****************************************************************************
- * handle abort checking and invokation of (optional) abort handler routine.
- *	see comments under po_set_abort_handler, above.
+ * the user asked to abort: confirm it, and run the (optional) abort handler
+ * routine.  returns true if the run should abort.  see comments under
+ * po_set_abort_handler, above.
  ****************************************************************************/
-bool po_check_abort(void* nobody)
+bool po_confirm_abort(void)
 {
 	bool mouse_was_on;
 	Errcode err;
 	Pt_num retval;
 	PocoCallbackValue callback_args[1];
 
-	if (abort_control.abortable) {
-		if (poll_abort() < Success) {
-			mouse_was_on = show_mouse();
-			if (soft_yes_no_box("poco_abort")) {
-				if (NULL == abort_control.abort_handler) {
-					return true;
-				} else {
-					abort_control.abortable = false; /* prevent bad recursion */
-					callback_args[0].kind = POCO_CALLBACK_VALUE_POPOT;
-					callback_args[0].value.popot_value = abort_control.abort_data;
-					err = poco_invoke_callback(abort_control.abort_handler, &retval, callback_args,
-											   1);
-					if (err < Success) {
-						return builtin_err = err;
-					}
-					if (retval.i != false) {
-						return true;
-					}
-					abort_control.abortable = true;
-				}
+	mouse_was_on = show_mouse();
+	if (soft_yes_no_box("poco_abort")) {
+		if (NULL == abort_control.abort_handler) {
+			return true;
+		} else {
+			abort_control.abortable = false; /* prevent bad recursion */
+			callback_args[0].kind = POCO_CALLBACK_VALUE_POPOT;
+			callback_args[0].value.popot_value = abort_control.abort_data;
+			err = poco_invoke_callback(abort_control.abort_handler, &retval, callback_args, 1);
+			if (err < Success) {
+				return builtin_err = err;
 			}
-			if (!mouse_was_on) {
-				hide_mouse();
+			if (retval.i != false) {
+				return true;
 			}
+			abort_control.abortable = true;
 		}
+	}
+	if (!mouse_was_on) {
+		hide_mouse();
+	}
+	return false;
+}
+
+/*****************************************************************************
+ * handle abort checking: any key or a right click asks to abort.
+ ****************************************************************************/
+bool po_check_abort(void* nobody)
+{
+	(void)nobody;
+	if (abort_control.abortable && poll_abort() < Success) {
+		return po_confirm_abort();
 	}
 	return false;
 }

@@ -40,7 +40,12 @@
 #include "ani_builtin_err.h"
 
 extern void po_init_abort_control(int abortable, void* handler);
-extern bool po_check_abort(void* data);
+extern bool po_get_abortable(void);
+extern bool po_confirm_abort(void);
+
+/* A callback runs this long before the first poll for the abort key, and
+ * polls no more often than this after it: poll_abort's interval. */
+#define SMODE_ABORT_POLL_MS 450
 
 /* Which callbacks the script defines, resolved once at begin. */
 enum {
@@ -97,6 +102,7 @@ typedef struct smode_session {
 	bool in_tool;     /* the host is running a pen tool in a view */
 	bool closing;     /* the loop is to end; smode_end closes */
 	bool failed;      /* a callback failed: no mode_exit */
+	long abort_poll_at; /* pj_clock_1000 at which the callback next polls for abort */
 	Errcode result;   /* what smode_end returns */
 	unsigned dirty;   /* SMODE_DIRTY_* accumulated since the last drain */
 	unsigned have;    /* 1 << SMODE_CB_* for each callback the script defines */
@@ -250,13 +256,33 @@ void smode_set_in_tool(bool in_tool)
  * Callbacks
  *--------------------------------------------------------------------------*/
 
+bool smode_poll_abort_key(bool (*confirm)(void))
+{
+	if (!po_get_abortable() || !poll_take_key(ESCKEY)) {
+		return false;
+	}
+	return confirm != NULL ? confirm() : po_confirm_abort();
+}
+
+/* Asked by the interpreter, during a callback, whether to cancel it.  A
+ * callback that has run SMODE_ABORT_POLL_MS polls for Escape at that
+ * interval.  Unlike po_check_abort (main's check, which any key or a right
+ * click answers), nothing else the poll reads cancels or is lost: the mode
+ * gets it once the callback returns. */
 static int session_cancel(void* data)
 {
+	long now;
+
 	(void)data;
 	if (session_abort_check != NULL) {
 		return session_abort_check(session_abort_data);
 	}
-	return po_check_abort(NULL) ? 1 : 0;
+	now = pj_clock_1000();
+	if (now - session.abort_poll_at < 0) {
+		return 0;
+	}
+	session.abort_poll_at = now + SMODE_ABORT_POLL_MS;
+	return smode_poll_abort_key(NULL) ? 1 : 0;
 }
 
 static bool shape_is(const PocoTypeShape* shape, uint32_t base)
@@ -378,6 +404,7 @@ static Errcode call_script(int which, const int* args, int argc, int* result)
 	make_render_cashes();
 	undo_run_enter();
 	session.in_callback = true;
+	session.abort_poll_at = pj_clock_1000() + SMODE_ABORT_POLL_MS;
 
 	status = poco_call_begin(act, callbacks[which].name, &call);
 	for (i = 0; i < argc && status == POCO_STATUS_OK; ++i) {

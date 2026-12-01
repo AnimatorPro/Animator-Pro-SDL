@@ -350,6 +350,7 @@ void cleanup_idriver(void);
 Errcode reset_input(void);
 
 void reuse_input(void);
+bool poll_take_key(SHORT key);
 
 bool is_pressure(void);
 

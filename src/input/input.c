@@ -308,6 +308,29 @@ void reuse_input(void)
 	icb.reuse = 1;
 }
 
+/* One poll, the cursor left alone, for a single key: if the key read is
+ * 'key' (compared as check_toggle_abort does, low byte) it is taken and
+ * true returned.  Anything else the poll read, another key, a button or a
+ * move, is left for the next poll (reuse_input), so a caller that only
+ * looks for one key loses nobody else's input.  Input already held for
+ * reuse is not polled over. */
+bool poll_take_key(SHORT key)
+{
+	bool hit;
+
+	if (icb.reuse) {
+		return false;
+	}
+	icb.waithit = KEYHIT;
+	hit = _poll_input(0);
+	icb.waithit = 0;
+	if (hit && (UBYTE)icb.inkey == (UBYTE)key) {
+		return true;
+	}
+	reuse_input();
+	return false;
+}
+
 /***** _poll_input() recursion mechanism *******************************
  * if we are a level down we "push" the icb into the push pointer set
  * to the save area of the previous levels stack. and set the new push

@@ -86,9 +86,17 @@ typedef Errcode (*Smode_reporter)(int poco_status, void* data);
 void smode_set_reporter(Smode_reporter reporter, void* data);
 
 /* What the session asks, during a callback, whether the user wants it
- * cancelled (the abort key).  NULL restores the default, po_check_abort. */
+ * cancelled (the abort key).  NULL restores the default, which polls with
+ * smode_poll_abort_key once the callback has run a while. */
 typedef int (*Smode_abort_check)(void* data);
 void smode_set_abort_check(Smode_abort_check check, void* data);
+
+/* One poll for the abort key, Escape.  Escape is taken and confirm (NULL:
+ * the Poco abort box and handler, po_confirm_abort) decides whether to
+ * cancel.  Any other key, button or move the poll reads stays for the next
+ * poll.  Nothing is polled while the script has turned aborting off
+ * (SetAbort). */
+bool smode_poll_abort_key(bool (*confirm)(void));
 
 /* Dirty bits: what changed since the script last refreshed.  Host events set
  * them; after each event they are handed to mode_refresh once. */

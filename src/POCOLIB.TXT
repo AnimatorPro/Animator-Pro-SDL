@@ -467,7 +467,9 @@ ErrCode ModeUndoStep(void);
  *                                          _PIXELS, _INK, _LAYOUT,
  *                                          _OVERLAY in mode.h)
  *  One callback runs at a time.  Requesters (Qmenu, Qfile, ...) work inside
- *  one.  The abort key cancels the callback and the mode goes on; Escape
+ *  one.  Escape in a callback that has run for half a second asks whether
+ *  to cancel it; a cancelled callback ends and the mode goes on.  Other
+ *  keys and clicks made during a callback wait for the mode.  Escape
  *  while idle leaves the mode.  Any other error in a callback is reported
  *  and ends the mode.
  *

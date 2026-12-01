@@ -78,7 +78,7 @@ static LONG saved_p[2], saved_q[2];
 static bool driver_installed;
 
 /* Steps, then (once they have run out) Escape while the session is idle,
- * so the loop always ends. */
+ * so the loop always ends; and Escape after a while inside a callback. */
 static Errcode step_input(Idriver* idr)
 {
 	idr->buttons = 0;
@@ -100,6 +100,16 @@ static Errcode step_input(Idriver* idr)
 	++tail_polls;
 	if (smode_active() && !smode_closing() && !smode_in_callback() && (tail_polls & 1) != 0) {
 		idr->key_code = ESCKEY;
+	}
+	/* Something inside a callback (a requester) is waiting for input the
+	 * test never gives: answer it with Escape and right clicks rather than
+	 * hang. */
+	if (smode_in_callback() && tail_polls > 2000) {
+		if ((tail_polls & 3) == 1) {
+			idr->key_code = ESCKEY;
+		} else if ((tail_polls & 3) == 2) {
+			idr->buttons = MBRIGHT;
+		}
 	}
 	return Success;
 }
@@ -282,6 +292,8 @@ static int write_file(const char* path, const char* text)
 	"int clicks, cview, cx, cy, cbuttons, cmods, mods_seen;\n"                         \
 	"int start_layout, start_scale, layout_to, zs, zx, zy, gs, gx, gy, paint_on;\n"    \
 	"int vr_x, vr_y, vr_w, vr_h, at_x, at_y, at, refreshes, last_dirty, layout_seen;\n" \
+	"int lastkey, spun, spin_done;\n"                                                  \
+	"long t0;\n"                                                                       \
 	"void mode_enter(void)\n{\n"                                                       \
 	"\tModeSetLayout(start_layout);\n"                                                 \
 	"\tModeSetTextureZoom(start_scale, 0, 0);\n"                                       \
@@ -304,9 +316,16 @@ static int write_file(const char* path, const char* text)
 	"\t\tSetColorMap(5, 1, 2, 3);\n"                                                  \
 	"\t}\n"                                                                            \
 	"\tif (id == 7) ModeInvalidate(6);\n"                                              \
+	"\tif (id == 8) {\n"                                                              \
+	"\t\tt0 = Clock1000();\n"                                                         \
+	"\t\twhile (Clock1000() - t0 < 700)\n"                                            \
+	"\t\t\tspun = spun + 1;\n"                                                        \
+	"\t\tspin_done = 1;\n"                                                            \
+	"\t}\n"                                                                           \
 	"}\n"                                                                              \
 	"Boolean mode_key(int key, int mods)\n{\n"                                         \
 	"\tint c = key & 0xff;\n"                                                          \
+	"\tlastkey = c;\n"                                                                 \
 	"\tif (c == 'n') {\n\t\tModeSetLayout(0);\n\t\treturn 1;\n\t}\n"                   \
 	"\tif (c == 't') {\n\t\tModeSetLayout(1);\n\t\treturn 1;\n\t}\n"                   \
 	"\treturn 0;\n"                                                                    \
@@ -2395,6 +2414,107 @@ MU_TEST(modedemo_f_key_returns_to_scale_1_centred)
 	mu_check(demo.ok[4]);
 }
 
+
+/*----------------------------------------------------------------------------
+ * The abort key during a callback
+ *--------------------------------------------------------------------------*/
+
+extern bool po_set_abortable(bool abort);
+
+static struct {
+	int confirms;
+	bool answer;
+	bool ok[8];
+	bool in_cb_at_next_step; /* the step after the key was read inside the callback */
+	int lastkey, spin_done;
+} ab;
+
+static bool fake_confirm(void)
+{
+	ab.confirms++;
+	return ab.answer;
+}
+
+static void probe_in_callback(void)
+{
+	ab.in_cb_at_next_step = smode_in_callback();
+}
+
+/* What the user types or clicks while a callback runs is the mode's, not
+ * an abort: only Escape asks to cancel. */
+static void body_slow_callback(PocoActivation* activation)
+{
+	int x, y;
+
+	(void)activation;
+	if (begin_texture_session(2) < Success || texview() == NULL) {
+		return;
+	}
+	texel_point(5, 3, 1, &x, &y);
+	add_step(x, y, 0, 'x', SDL_KMOD_NONE, NULL);
+	add_step(x, y, 0, 0, SDL_KMOD_NONE, probe_in_callback);
+	install_driver(x, y);
+	smode_dispatch_menu(8); /* runs 700 ms: the abort poll reads the 'x' */
+	ab.spin_done = global_int("spin_done");
+	ab.ok[0] = smode_active() && !smode_closing();
+	smode_menu_loop();
+	remove_driver();
+	ab.lastkey = global_int("lastkey");
+}
+
+MU_TEST(a_key_during_a_slow_callback_reaches_the_mode_not_the_abort_box)
+{
+	mu_check(begin());
+	memset(&ab, 0, sizeof(ab));
+	ab.in_cb_at_next_step = true;
+	run_view_script(body_slow_callback);
+	mu_assert_int_eq(Success, body_begin);
+	mu_assert_int_eq(1, ab.spin_done); /* the callback was not cancelled */
+	mu_check(ab.ok[0]);
+	mu_check(!ab.in_cb_at_next_step); /* no abort box polled inside it */
+	mu_assert_int_eq('x', ab.lastkey); /* mode_key got the key */
+}
+
+MU_TEST(abort_poll_takes_only_escape_and_leaves_other_input)
+{
+	bool was;
+
+	mu_check(begin());
+	memset(&ab, 0, sizeof(ab));
+	was = po_set_abortable(true);
+	add_step(40, 40, 0, 'x', SDL_KMOD_NONE, NULL);
+	add_step(41, 40, MBPEN, 0, SDL_KMOD_NONE, NULL);
+	add_step(42, 40, MBRIGHT, 0, SDL_KMOD_NONE, NULL);
+	add_step(42, 40, 0, ESCKEY, SDL_KMOD_NONE, NULL);
+	add_step(42, 40, 0, 0, SDL_KMOD_NONE, NULL);
+	add_step(42, 40, 0, ESCKEY, SDL_KMOD_NONE, NULL);
+	install_driver(40, 40);
+
+	/* a key: not taken, the next poll reads it */
+	ab.answer = true;
+	mu_check(!smode_poll_abort_key(fake_confirm));
+	mu_check(check_input(KEYHIT) && icb.inkey == 'x');
+	/* a pen-down and a right click: the same */
+	mu_check(!smode_poll_abort_key(fake_confirm));
+	mu_check(check_input(MBPEN) && JSTHIT(MBPEN));
+	mu_check(!smode_poll_abort_key(fake_confirm));
+	mu_check(check_input(MBRIGHT) && JSTHIT(MBRIGHT));
+	mu_assert_int_eq(0, ab.confirms);
+	/* Escape: taken and confirmed; the next poll does not see it */
+	mu_check(smode_poll_abort_key(fake_confirm));
+	mu_assert_int_eq(1, ab.confirms);
+	mu_check(!check_input(KEYHIT));
+	/* the user says no: no cancel */
+	ab.answer = false;
+	mu_check(!smode_poll_abort_key(fake_confirm));
+	mu_assert_int_eq(2, ab.confirms);
+	/* SetAbort(FALSE): no poll at all */
+	po_set_abortable(false);
+	mu_check(!smode_poll_abort_key(fake_confirm));
+	mu_assert_int_eq(2, ab.confirms);
+	po_set_abortable(was);
+}
+
 MU_TEST_SUITE(smode_view_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -2423,6 +2543,8 @@ MU_TEST_SUITE(smode_view_suite)
 	MU_RUN_TEST(modedemo_mask_and_grid_apply_in_the_view);
 	MU_RUN_TEST(modedemo_pan_and_zoom_callbacks_change_what_the_view_shows);
 	MU_RUN_TEST(modedemo_f_key_returns_to_scale_1_centred);
+	MU_RUN_TEST(a_key_during_a_slow_callback_reaches_the_mode_not_the_abort_box);
+	MU_RUN_TEST(abort_poll_takes_only_escape_and_leaves_other_input);
 }
 
 int main(void)
