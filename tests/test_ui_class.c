@@ -23,6 +23,9 @@
  * a cursor that draws itself) are drawn in a UI scope, so they present the
  * configured menu colours whatever the palette; erasing them puts the
  * picture's pixels back in PIC class.
+ *
+ * The standard cursor is a sprite that the presentation step draws last,
+ * through the UI table; it is never in the screen's planes.
  */
 
 #define INPUT_INTERNALS
@@ -301,6 +304,7 @@ static Menuhdr thumb_test_menu = MENU_INIT0(80, 60, 10, 10, 0, PANELMENU, NULL, 
 											seebg_white, NULL, NULL, 0, 0, NULL, NULL, NULL);
 
 static void remove_driver(void);
+static void tcurs_end(void);
 
 /* Runs after every test, also one that failed part way, so that a failure
  * leaves no window open and no scope pushed for the tests after it. */
@@ -311,6 +315,7 @@ static void teardown(void)
 	int i;
 
 	remove_driver();
+	tcurs_end();
 	for (i = 0; i < PJ_CLASS_STACK_MAX; i++) {
 		pj_class_pop();
 	}
@@ -1995,6 +2000,499 @@ MU_TEST(slat_mask_preview_is_ui_class)
 	mu_check(ui_menu_in(0, 0, 10, 4) == 0);
 }
 
+/*--------------------------------------------------------------*/
+/* The standard cursor sprite.                                  */
+/*--------------------------------------------------------------*/
+
+/* A test cursor: index 0 transparent, 250 the current colour, 251-255 the
+ * five menu colours.  Hot spot at (3,2). */
+enum { TC_W = 7, TC_H = 5, TC_HOTX = 3, TC_HOTY = 2 };
+
+#define T0 0
+#define TC CURS_CCOLOR
+#define T1 (CURS_MC0 + MC_BLACK)
+#define T2 (CURS_MC0 + MC_GREY)
+#define T3 (CURS_MC0 + MC_WHITE)
+#define T4 (CURS_MC0 + MC_BRIGHT)
+#define T5 (CURS_MC0 + MC_RED)
+static UBYTE tcurs_pixels[TC_W * TC_H] = {
+	T3, T3, T0, T4, T0, T3, T3, /* */
+	T3, TC, TC, T4, TC, TC, T3, /* */
+	T0, T4, T4, T5, T4, T4, T0, /* */
+	T3, TC, TC, T4, TC, TC, T3, /* */
+	T3, T3, T2, T1, T2, T3, T3, /* */
+};
+#undef T0
+#undef TC
+#undef T1
+#undef T2
+#undef T3
+#undef T4
+#undef T5
+
+static Cursorcel tcurs_cel;
+static Rastcursor tcurs = {{show_rastcursor, hide_rastcursor, move_rastcursor}, &tcurs_cel, NULL};
+static bool tcurs_saved;
+static Cursorhdr* tcurs_old_curs;
+static BYTE tcurs_old_up;
+static Mouset tcurs_old_mset;
+
+/* Ideals that are distinct and none of them black, so on a black picture
+ * every menu-colour pixel of the cursor shows only if the cursor does. */
+static const Rgb3 tcurs_ideals[NUM_MUCOLORS] = {
+	{30, 30, 30}, {90, 90, 90}, {180, 180, 180}, {250, 250, 120}, {220, 40, 40},
+};
+
+static void tcurs_begin(void)
+{
+	memset(&tcurs_cel, 0, sizeof(tcurs_cel));
+	tcurs_cel.width = TC_W;
+	tcurs_cel.height = TC_H;
+	tcurs_cel.pdepth = 8;
+	tcurs_cel.aspect_dx = tcurs_cel.aspect_dy = 1;
+	pj_build_bytemap((Rasthdr*)&tcurs_cel, (Raster*)&tcurs_cel, tcurs_pixels);
+	tcurs_cel.x = TC_HOTX;
+	tcurs_cel.y = TC_HOTY;
+	tcurs_old_curs = icb.curs;
+	tcurs_old_up = icb.mcurs_up;
+	tcurs_old_mset = icb.mset;
+	tcurs_saved = true;
+	/* Take down whatever cursor is up, so only the test's shows. */
+	if (icb.mcurs_up > 0 && icb.mset.on) {
+		UNDRAWCURSOR();
+	}
+	icb.mcurs_up = 0;
+	if (!ideals_saved) {
+		save_ideals();
+	}
+	set_new_mucolors((Rgb3*)tcurs_ideals, vb.screen);
+}
+
+/* Undoes tcurs_begin: no cursor of the test left up or set. */
+static void tcurs_end(void)
+{
+	if (!tcurs_saved) {
+		return;
+	}
+	if (icb.mcurs_up > 0 && icb.mset.on) {
+		UNDRAWCURSOR();
+	}
+	hide_rastcursor(&tcurs.hdr);
+	icb.curs = tcurs_old_curs;
+	icb.mcurs_up = tcurs_old_up;
+	icb.mset = tcurs_old_mset;
+	if (icb.mcurs_up > 0 && icb.mset.on) {
+		DRAWCURSOR();
+	}
+	tcurs_saved = false;
+}
+
+/* The colour a cursor pixel of index ix presents: the menu colour, or for
+ * 250 the presented picture colour of the current colour. */
+static Rgb3 tcurs_rgb(UBYTE ix)
+{
+	Rgb3 c;
+
+	if (ix == CURS_CCOLOR) {
+		uint32_t p = pj_present_table()[(Pixel)vs.ccolor];
+
+		c.r = (UBYTE)(p >> 16);
+		c.g = (UBYTE)(p >> 8);
+		c.b = (UBYTE)p;
+		return c;
+	}
+	return vb.screen->mc_ideals[ix - CURS_MC0];
+}
+
+enum { TC_ALL, TC_CCOLOR, TC_MENU };
+
+static bool tc_wanted(UBYTE ix, int which)
+{
+	if (ix == 0) {
+		return false;
+	}
+	if (which == TC_CCOLOR) {
+		return ix == CURS_CCOLOR;
+	}
+	if (which == TC_MENU) {
+		return ix != CURS_CCOLOR;
+	}
+	return true;
+}
+
+/* Counts the cursor's opaque pixels of kind which (TC_ALL, TC_CCOLOR for
+ * the 250 ones, TC_MENU for 251-255), with the hot spot at screen (cx,cy),
+ * that the frame presents in the cursor's colour (good) and those it does
+ * not (bad). */
+static void tcurs_count(const GoldenFrame* f, int cx, int cy, int which, long* good, long* bad)
+{
+	int x, y;
+
+	*good = *bad = 0;
+	for (y = 0; y < TC_H; y++) {
+		for (x = 0; x < TC_W; x++) {
+			UBYTE ix = tcurs_pixels[y * TC_W + x];
+			int sx = cx - TC_HOTX + x, sy = cy - TC_HOTY + y;
+			const unsigned char* p;
+			Rgb3 c;
+
+			if (!tc_wanted(ix, which)) {
+				continue;
+			}
+			if (sx < 0 || sy < 0 || sx >= f->width || sy >= f->height) {
+				continue;
+			}
+			p = frame_px(f, sx, sy);
+			c = tcurs_rgb(ix);
+			if (p[0] == c.r && p[1] == c.g && p[2] == c.b) {
+				(*good)++;
+			} else {
+				(*bad)++;
+			}
+		}
+	}
+}
+
+static long tc_pixels(int which)
+{
+	long n = 0;
+	int i;
+
+	for (i = 0; i < TC_W * TC_H; i++) {
+		n += tc_wanted(tcurs_pixels[i], which);
+	}
+	return n;
+}
+
+static long opaque_pixels(void)
+{
+	return tc_pixels(TC_ALL);
+}
+
+static long menu_pixels(void)
+{
+	return tc_pixels(TC_MENU);
+}
+
+/* Pixels of the frame, outside the cursor's opaque pixels at (cx,cy), that
+ * differ from frame g. */
+static long frame_diff_off_cursor(const GoldenFrame* f, const GoldenFrame* g, int cx, int cy)
+{
+	long n = 0;
+	int x, y;
+
+	for (y = 0; y < f->height; y++) {
+		for (x = 0; x < f->width; x++) {
+			int tx = x - (cx - TC_HOTX), ty = y - (cy - TC_HOTY);
+
+			if (tx >= 0 && ty >= 0 && tx < TC_W && ty < TC_H && tcurs_pixels[ty * TC_W + tx] != 0) {
+				continue;
+			}
+			if (memcmp(frame_px(f, x, y), frame_px(g, x, y), 3) != 0) {
+				n++;
+			}
+		}
+	}
+	return n;
+}
+
+/* The cursor's menu-colour pixels at (cx,cy) that the presented frame
+ * shows; 0 when it is not shown (the ideals are not the picture's). */
+static long tcurs_shown_at(int cx, int cy)
+{
+	GoldenFrame f;
+	long good = 0, bad = 0;
+
+	memset(&f, 0, sizeof(f));
+	if (golden_capture_screen(&f) != 0) {
+		return -1;
+	}
+	tcurs_count(&f, cx, cy, TC_MENU, &good, &bad);
+	golden_frame_free(&f);
+	return good;
+}
+
+MU_TEST(cursor_sprite_presents_over_menu_and_picture)
+{
+	GoldenFrame before, f;
+	Rectangle r;
+	long good, bad;
+	int cx, cy, pass;
+
+	mu_check(begin());
+	tcurs_begin();
+	with_swatch = 1;
+	draw_picture();
+	mu_check(open_menu(vb.screen, &menu_a, NULL, NULL) >= 0);
+	r = rect_of(&menu_a);
+	memset(&before, 0, sizeof(before));
+	mu_check(golden_capture_screen(&before) == 0);
+	/* Straddling the menu's top left corner, then over the picture only. */
+	for (pass = 0; pass < 2; pass++) {
+		cx = pass == 0 ? r.x + 1 : r.x + r.width + 30;
+		cy = pass == 0 ? r.y + 1 : r.y + r.height + 20;
+		icb.cx = (SHORT)cx;
+		icb.cy = (SHORT)cy;
+		show_rastcursor(&tcurs.hdr);
+		memset(&f, 0, sizeof(f));
+		mu_check(golden_capture_screen(&f) == 0);
+		tcurs_count(&f, cx, cy, TC_ALL, &good, &bad);
+		mu_check(good == opaque_pixels());
+		mu_check(bad == 0);
+		/* Index 0 is transparent: everything else is the frame as it was. */
+		mu_check(frame_diff_off_cursor(&f, &before, cx, cy) == 0);
+		golden_frame_free(&f);
+		hide_rastcursor(&tcurs.hdr);
+		mu_check(golden_capture_screen(&f) == 0);
+		mu_check(memcmp(f.rgb, before.rgb, (size_t)f.width * f.height * 3) == 0);
+		golden_frame_free(&f);
+	}
+	golden_frame_free(&before);
+	close_menu(&menu_a);
+	tcurs_end();
+}
+
+MU_TEST(cursor_sprite_visible_under_all_black_palette)
+{
+	GoldenFrame f;
+	Rectangle box;
+	long good, bad;
+	int cx, cy;
+
+	mu_check(begin());
+	tcurs_begin();
+	black_palette();
+	pj_set_rast(PENWNDO, 0);
+	cx = PENWNDO->x + 40;
+	cy = PENWNDO->y + 30;
+	icb.cx = (SHORT)cx;
+	icb.cy = (SHORT)cy;
+	mu_check(tcurs_shown_at(cx, cy) == 0);
+	show_rastcursor(&tcurs.hdr);
+	memset(&f, 0, sizeof(f));
+	mu_check(golden_capture_screen(&f) == 0);
+	tcurs_count(&f, cx, cy, TC_ALL, &good, &bad);
+	mu_check(good == opaque_pixels());
+	mu_check(bad == 0);
+	/* Black palette, black picture: the light colours come from the UI table. */
+	box.x = cx - TC_HOTX;
+	box.y = cy - TC_HOTY;
+	box.width = TC_W;
+	box.height = TC_H;
+	mu_check(count_rgb(&f, &box, &tcurs_ideals[MC_WHITE]) > 0);
+	golden_frame_free(&f);
+	hide_rastcursor(&tcurs.hdr);
+	mu_check(tcurs_shown_at(cx, cy) == 0);
+	tcurs_end();
+}
+
+static Snap probe_snap;
+static long probe_plane_diff; /* index or class pixels changed at any probe */
+static long probe_shown;      /* probes that found the whole cursor presented */
+
+static void probe_cursor(void)
+{
+	probe_runs++;
+	probe_plane_diff += snap_diff(&probe_snap, NULL);
+	if (tcurs_shown_at(icb.cx, icb.cy) == menu_pixels()) {
+		probe_shown++;
+	}
+}
+
+MU_TEST(cursor_writes_nothing_to_the_index_plane)
+{
+	static const Input_step steps[] = {
+		{10, 10, 0, probe_cursor}, {50, 30, 0, probe_cursor},  {52, 31, 0, probe_cursor},
+		{0, 0, 0, probe_cursor},   {100, 60, 0, probe_cursor}, {100, 60, 0, probe_cursor},
+	};
+	int i;
+
+	mu_check(begin());
+	tcurs_begin();
+	stripe_pencel();
+	snap_take(&probe_snap);
+	reset_probe();
+	probe_plane_diff = probe_shown = 0;
+	set_cursor(&tcurs.hdr);
+	show_mouse();
+	install_driver(20, 20, steps, (int)(sizeof(steps) / sizeof(steps[0])));
+	display_cursor();
+	mu_check(snap_diff(&probe_snap, NULL) == 0);
+	for (i = 0; i < (int)(sizeof(steps) / sizeof(steps[0])); i++) {
+		check_input(ANY_INPUT);
+	}
+	undisplay_cursor();
+	remove_driver();
+	mu_check(probe_runs == (int)(sizeof(steps) / sizeof(steps[0])));
+	mu_check(probe_shown == probe_runs);
+	mu_check(probe_plane_diff == 0);
+	mu_check(snap_diff(&probe_snap, NULL) == 0);
+	snap_free(&probe_snap);
+	tcurs_end();
+}
+
+MU_TEST(cursor_current_colour_pixels_follow_ccolor)
+{
+	Rgb3 c33 = {10, 20, 30}, c90 = {40, 150, 60};
+	GoldenFrame f;
+	SHORT occolor = vs.ccolor;
+	long good, bad;
+	int cx, cy;
+
+	mu_check(begin());
+	tcurs_begin();
+	memset(pal, 0, sizeof(pal));
+	pal[33] = c33;
+	pal[90] = c90;
+	use_palette(pal);
+	pj_set_rast(PENWNDO, 0);
+	cx = PENWNDO->x + 40;
+	cy = PENWNDO->y + 30;
+	icb.cx = (SHORT)cx;
+	icb.cy = (SHORT)cy;
+	vs.ccolor = 33;
+	show_rastcursor(&tcurs.hdr);
+	memset(&f, 0, sizeof(f));
+	mu_check(golden_capture_screen(&f) == 0);
+	tcurs_count(&f, cx, cy, TC_CCOLOR, &good, &bad);
+	mu_check(good == 8 && bad == 0);
+	mu_check(frame_px(&f, cx - 1, cy - 1)[1] == c33.g);
+	golden_frame_free(&f);
+	/* No redraw: the next present picks up the new current colour. */
+	vs.ccolor = 90;
+	mu_check(golden_capture_screen(&f) == 0);
+	tcurs_count(&f, cx, cy, TC_CCOLOR, &good, &bad);
+	mu_check(good == 8 && bad == 0);
+	mu_check(frame_px(&f, cx - 1, cy - 1)[1] == c90.g);
+	golden_frame_free(&f);
+	hide_rastcursor(&tcurs.hdr);
+	vs.ccolor = occolor;
+	tcurs_end();
+}
+
+MU_TEST(hide_and_show_counts_nest_as_before)
+{
+	int cx, cy;
+	BYTE up;
+
+	mu_check(begin());
+	tcurs_begin();
+	black_palette();
+	pj_set_rast(PENWNDO, 0);
+	cx = PENWNDO->x + 40;
+	cy = PENWNDO->y + 30;
+	icb.cx = (SHORT)cx;
+	icb.cy = (SHORT)cy;
+	/* Start with the cursor set, on, and not displayed. */
+	set_cursor(&tcurs.hdr);
+	show_mouse();
+	up = icb.mcurs_up;
+	mu_check(up == 0);
+	mu_check(tcurs_shown_at(cx, cy) == 0);
+
+	display_cursor();
+	mu_check(tcurs_shown_at(cx, cy) == menu_pixels());
+	display_cursor();
+	mu_check(icb.mcurs_up == 2);
+	undisplay_cursor();
+	mu_check(icb.mcurs_up == 1);
+	mu_check(tcurs_shown_at(cx, cy) == menu_pixels());
+
+	/* hide_mouse takes it off without touching the count. */
+	mu_check(hide_mouse());
+	mu_check(icb.mcurs_up == 1);
+	mu_check(tcurs_shown_at(cx, cy) == 0);
+	display_cursor();
+	undisplay_cursor();
+	mu_check(tcurs_shown_at(cx, cy) == 0);
+	mu_check(!show_mouse());
+	mu_check(tcurs_shown_at(cx, cy) == menu_pixels());
+
+	undisplay_cursor();
+	mu_check(icb.mcurs_up == 0);
+	mu_check(tcurs_shown_at(cx, cy) == 0);
+	/* One more undisplay goes negative and needs one more display. */
+	undisplay_cursor();
+	display_cursor();
+	mu_check(tcurs_shown_at(cx, cy) == 0);
+	display_cursor();
+	mu_check(tcurs_shown_at(cx, cy) == menu_pixels());
+	undisplay_cursor();
+	mu_check(tcurs_shown_at(cx, cy) == 0);
+	tcurs_end();
+}
+
+MU_TEST(physical_screen_read_never_contains_the_cursor)
+{
+	Raster* vis;
+	Rastcursor* dflt = get_default_cursor();
+	GoldenFrame shown, hidden;
+	Rectangle box;
+	UBYTE row[TC_W], dot;
+	Snap before;
+	int cx, cy, x, y;
+	long wrong = 0;
+
+	mu_check(begin());
+	vis = (Raster*)vb.screen->viscel;
+	tcurs_begin();
+	stripe_pencel();
+	snap_take(&before);
+	cx = PENWNDO->x + 40;
+	cy = PENWNDO->y + 30;
+	icb.cx = (SHORT)cx;
+	icb.cy = (SHORT)cy;
+	show_rastcursor(&tcurs.hdr);
+	mu_check(tcurs_shown_at(cx, cy) == menu_pixels());
+	/* Reads of the screen, of the root window and of the pencel under the
+	 * cursor give the picture. */
+	for (y = 0; y < TC_H; y++) {
+		int sy = cy - TC_HOTY + y, sx = cx - TC_HOTX;
+
+		pj_get_hseg(vis, row, sx, sy, TC_W);
+		for (x = 0; x < TC_W; x++) {
+			size_t o = (size_t)sy * vis->hw.bm.bpr + sx + x;
+
+			wrong += row[x] != before.idx[o];
+			dot = (UBYTE)pj_get_dot((Raster*)&vb.screen->wndo, sx + x, sy);
+			wrong += dot != before.idx[o];
+			dot = (UBYTE)pj_get_dot((Raster*)PENWNDO, sx + x - PENWNDO->x, sy - PENWNDO->y);
+			wrong += dot != before.idx[o];
+		}
+	}
+	mu_check(wrong == 0);
+	/* A move does not put it there either. */
+	icb.cx = (SHORT)(cx + 5);
+	move_rastcursor(&tcurs.hdr);
+	mu_check(tcurs_shown_at(cx + 5, cy) == menu_pixels());
+	mu_check(snap_diff(&before, NULL) == 0);
+	hide_rastcursor(&tcurs.hdr);
+	mu_check(snap_diff(&before, NULL) == 0);
+
+	/* The default crosshair is a sprite too. */
+	memset(&shown, 0, sizeof(shown));
+	memset(&hidden, 0, sizeof(hidden));
+	mu_check(golden_capture_screen(&hidden) == 0);
+	icb.cx = (SHORT)cx;
+	dflt->hdr.showit(&dflt->hdr);
+	mu_check(snap_diff(&before, NULL) == 0);
+	mu_check(golden_capture_screen(&shown) == 0);
+	box.x = cx - DFLT_CURS_WID / 2;
+	box.y = cy - DFLT_CURS_HT / 2;
+	box.width = DFLT_CURS_WID;
+	box.height = DFLT_CURS_HT;
+	mu_check(count_rgb(&shown, &box, &tcurs_ideals[MC_BRIGHT]) > 0);
+	dflt->hdr.hideit(&dflt->hdr);
+	mu_check(snap_diff(&before, NULL) == 0);
+	golden_frame_free(&shown);
+	mu_check(golden_capture_screen(&shown) == 0);
+	mu_check(memcmp(shown.rgb, hidden.rgb, (size_t)shown.width * shown.height * 3) == 0);
+	golden_frame_free(&shown);
+	golden_frame_free(&hidden);
+	snap_free(&before);
+	tcurs_end();
+}
+
 MU_TEST_SUITE(ui_class_suite)
 {
 	MU_SUITE_CONFIGURE(NULL, &teardown);
@@ -2033,6 +2531,12 @@ MU_TEST_SUITE(ui_class_suite)
 	MU_RUN_TEST(mask_display_does_not_modify_the_picture_cmap);
 	MU_RUN_TEST(brush_cursor_image_is_ui_class_and_its_dot_pic);
 	MU_RUN_TEST(slat_mask_preview_is_ui_class);
+	MU_RUN_TEST(cursor_sprite_presents_over_menu_and_picture);
+	MU_RUN_TEST(cursor_sprite_visible_under_all_black_palette);
+	MU_RUN_TEST(cursor_writes_nothing_to_the_index_plane);
+	MU_RUN_TEST(cursor_current_colour_pixels_follow_ccolor);
+	MU_RUN_TEST(hide_and_show_counts_nest_as_before);
+	MU_RUN_TEST(physical_screen_read_never_contains_the_cursor);
 }
 
 int main(void)

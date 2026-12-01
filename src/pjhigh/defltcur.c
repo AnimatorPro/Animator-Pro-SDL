@@ -1,3 +1,4 @@
+#include "present.h"
 #include "ptrmacro.h"
 #include "rastcurs.h"
 #include "wndo.h"
@@ -30,35 +31,21 @@ static UBYTE xhair_pixels[] = {
 
 
 static Cursorcel _default_cursor;
-static Pixel vsave[DFLT_CURS_HT];
-static Pixel hsave[DFLT_CURS_WID];
-static Short_xy spos;
 #define XHOT 9
 #define YHOT 9
 
+/* A sprite, like the other standard cursors (see rastcurs.c). */
 static void show_default_cursor(Cursorhdr* ch)
 {
-	SHORT cx, cy;
-	Rcel* screen;
 	(void)ch;
-
-	screen = icb.input_screen->viscel;
-	cx = (spos.x = icb.cx) - XHOT;
-	cy = (spos.y = icb.cy) - YHOT;
-	pj_get_hseg(screen, hsave, cx, spos.y, DFLT_CURS_WID);
-	pj_get_vseg(screen, vsave, spos.x, cy, DFLT_CURS_HT);
-	procblit(&_default_cursor, 0, 0, screen, cx, cy, DFLT_CURS_HT, DFLT_CURS_WID, tbli_xlatline,
-			 get_cursor_xlat());
+	pj_present_set_cursor_sprite(xhair_pixels, DFLT_CURS_WID, DFLT_CURS_HT, XHOT, YHOT, icb.cx,
+								 icb.cy, 1);
 }
 
 static void hide_default_cursor(Cursorhdr* ch)
 {
-	Rcel* screen;
 	(void)ch;
-
-	screen = icb.input_screen->viscel;
-	pj_put_hseg(screen, hsave, spos.x - XHOT, spos.y, DFLT_CURS_WID);
-	pj_put_vseg(screen, vsave, spos.x, spos.y - YHOT, DFLT_CURS_HT);
+	pj_present_set_cursor_sprite(NULL, 0, 0, 0, 0, 0, 0, 0);
 }
 
 Rastcursor* get_default_cursor(void)
