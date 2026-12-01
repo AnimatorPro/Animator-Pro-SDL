@@ -32,6 +32,7 @@
 #include "undo_redo/undo_redo.h"
 #include "vpsubs.h"
 #include "wndo.h"
+#include "zoom.h"
 #include "qpoco.h"
 
 #ifndef MODEDEMO_DIR
@@ -806,6 +807,72 @@ MU_TEST(panel_title_shows_mode_demo_in_full_and_cuts_a_long_one_with_an_ellipsis
 	mu_check(strncmp(title_seen, longer, n - 3) == 0);
 }
 
+/*----------------------------------------------------------------------------
+ * Zoom
+ *--------------------------------------------------------------------------*/
+
+typedef struct {
+	BYTE open;
+	SHORT scale;
+	SHORT zwinw, zwinh, zwincentx, zwincenty, zcentx, zcenty;
+	Rectangle zrect;
+} Zoom_state;
+
+static void zoom_state(Zoom_state* z)
+{
+	memset(z, 0, sizeof(*z));
+	z->open = vs.zoom_open;
+	z->scale = vs.zoomscale;
+	z->zwinw = vs.zwinw;
+	z->zwinh = vs.zwinh;
+	z->zwincentx = vs.zwincentx;
+	z->zwincenty = vs.zwincenty;
+	z->zcentx = vs.zcentx;
+	z->zcenty = vs.zcenty;
+	z->zrect = vl.zrect;
+}
+
+static Zoom_state zoom_in_session;
+
+static void body_zoom(PocoActivation* activation, int session)
+{
+	(void)session;
+	seen.begin = smode_begin(activation);
+	zoom_state(&zoom_in_session);
+	seen.end = smode_end();
+}
+
+/* The zoom window open (as startup opens a saved one, not by set_zoom's
+ * rubber band): a session closes it and puts it back as it was. */
+MU_TEST(session_closes_an_open_zoom_window_and_reopens_it_as_it_was)
+{
+	Zoom_state before;
+	Zoom_state after;
+
+	mu_check(begin(false)); /* opening the zoom window needs the screen */
+	reset_seen();
+	vs.zoomscale = 4;
+	vs.zcentx = vs.zcenty = 0x4000; /* scaled: the middle of the picture */
+	vl.zwinw = 96;
+	vl.zwinh = 64;
+	vl.zwincent.x = 80;
+	vl.zwincent.y = 60;
+	vs.zoom_open = 1;
+	init_zoom();
+	zoom_state(&before);
+	mu_check(before.open);
+	mu_check(before.zrect.width > 0 && before.zrect.height > 0);
+
+	run_modedemo(body_zoom);
+	zoom_state(&after);
+	mu_check(seen.begin == Success);
+	mu_check(seen.end == Success);
+	mu_check(!zoom_in_session.open);
+	mu_check(memcmp(&before, &after, sizeof(before)) == 0);
+
+	close_zwinmenu();
+}
+
 MU_TEST_SUITE(smode_fullloop_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -817,6 +884,7 @@ MU_TEST_SUITE(smode_fullloop_suite)
 	MU_RUN_TEST(modedemo_marker_is_ui_class_on_the_physical_screen);
 	MU_RUN_TEST(escape_while_idle_closes_the_session_with_err_abort);
 	MU_RUN_TEST(panel_title_shows_mode_demo_in_full_and_cuts_a_long_one_with_an_ellipsis);
+	MU_RUN_TEST(session_closes_an_open_zoom_window_and_reopens_it_as_it_was);
 }
 
 int main(void)
