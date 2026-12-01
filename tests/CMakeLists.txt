@@ -64,6 +64,16 @@ if (WITH_POCO)
 	add_test(NAME test_fnsplit COMMAND test_fnsplit)
 	set_tests_properties(test_fnsplit PROPERTIES TIMEOUT 30)
 
+	# --- files with UTF-8 names (fileio/u8file.c) ---
+	add_executable(test_u8file test_u8file.c)
+	target_include_directories(test_u8file PRIVATE
+		${MINUNIT_INCLUDE_DIR}
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_link_libraries(test_u8file PRIVATE trdfile)
+	add_test(NAME test_u8file COMMAND test_u8file)
+	set_tests_properties(test_u8file PROPERTIES TIMEOUT 30)
+
 	# --- native dialog filter tests ---
 	add_executable(test_dialog_filter
 		test_dialog_filter.c
