@@ -7,6 +7,7 @@
 #include "picfile.h"
 #include "rastcurs.h"
 #include "resource.h"
+#include "tagrast.h"
 #include "zoom.h"
 
 typedef struct curslist {
@@ -613,7 +614,12 @@ Errcode init_cursors(void)
 		++clist;
 	}
 
-	err = pj_open_bytemap((Rasthdr*)&umouse.r, &umouse.r);
+	/* The save-under keeps the classes of what it covers on a tagged screen. */
+	if (vb.screen != NULL && pj_tagrast_class_plane((Raster*)vb.screen->viscel) != NULL) {
+		err = pj_open_tagged_bytemap((Rasthdr*)&umouse.r, &umouse.r);
+	} else {
+		err = pj_open_bytemap((Rasthdr*)&umouse.r, &umouse.r);
+	}
 	if (err < 0) {
 		cleanup_cursors();
 		return err;

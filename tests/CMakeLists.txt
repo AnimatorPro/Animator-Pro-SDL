@@ -189,6 +189,32 @@ if (TARGET vpcore)
 	set_tests_properties(test_present PROPERTIES TIMEOUT 60)
 endif()
 
+###############################################################################
+# Tagged screen and window backing store, with class scopes: which class the
+# window library writes, and how classes move with windows.
+###############################################################################
+if (TARGET vpcore)
+	add_executable(test_ui_class
+		test_ui_class.c
+		golden_frame.c
+		undo_fixture.c
+	)
+	target_include_directories(test_ui_class PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/thirdparty/stb
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_compile_definitions(test_ui_class PRIVATE CLIB_MEMORY
+		GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tests/golden")
+	target_link_libraries(test_ui_class PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_ui_class PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_ui_class COMMAND test_ui_class
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_ui_class PROPERTIES TIMEOUT 60)
+endif()
+
 if (TARGET vpcore)
 	add_executable(test_undo_bugs
 		test_undo_bugs.c

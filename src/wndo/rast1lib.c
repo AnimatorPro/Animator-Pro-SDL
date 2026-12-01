@@ -4,19 +4,20 @@
 #include "memory.h"
 #define WNDO_INTERNALS
 #include "wndo.h"
+#include "tagrast.h"
 
 /**************************************************************/
 
 static void wr1_put_dot(Raster* wndo, Pixel c, Coor x, Coor y)
 {
 	Wndo* w = (Wndo*)wndo;
-	CPUT_DOT(w->rasts[w->onerast], c, x, y);
+	WNDO_CLASSED(w, CPUT_DOT(w->rasts[w->onerast], c, x, y));
 }
 
 static void _wr1_put_dot(Raster* wndo, Pixel c, Coor x, Coor y)
 {
 	Wndo* w = (Wndo*)wndo;
-	PUT_DOT(w->rasts[w->onerast], c, x, y);
+	WNDO_CLASSED(w, PUT_DOT(w->rasts[w->onerast], c, x, y));
 }
 
 /**** the offset calls are this way ****/
@@ -25,14 +26,14 @@ static void wr1os_put_dot(Raster* wndo, Pixel c, Coor x, Coor y)
 {
 	Wndo* w = (Wndo*)wndo;
 	Raster* r = w->rasts[w->onerast];
-	CPUT_DOT(r, c, x + w->behind.x - r->x, y + w->behind.y - r->y);
+	WNDO_CLASSED(w, CPUT_DOT(r, c, x + w->behind.x - r->x, y + w->behind.y - r->y));
 }
 
 static void _wr1os_put_dot(Raster* wndo, Pixel c, Coor x, Coor y)
 {
 	Wndo* w = (Wndo*)wndo;
 	Raster* r = w->rasts[w->onerast];
-	PUT_DOT(r, c, x + w->behind.x - r->x, y + w->behind.y - r->y);
+	WNDO_CLASSED(w, PUT_DOT(r, c, x + w->behind.x - r->x, y + w->behind.y - r->y));
 }
 
 static Pixel wr1_get_dot(Raster* wndo, Coor x, Coor y)
@@ -64,14 +65,14 @@ static Pixel _wr1os_get_dot(Raster* wndo, Coor x, Coor y)
 static void _wr1_put_hseg(Raster* wndo, Pixel* pbuf, Coor x, Coor y, Ucoor width)
 {
 	Wndo* w = (Wndo*)wndo;
-	PUT_HSEG(w->rasts[w->onerast], pbuf, x, y, width);
+	WNDO_CLASSED(w, PUT_HSEG(w->rasts[w->onerast], pbuf, x, y, width));
 }
 
 static void _wr1os_put_hseg(Raster* wndo, Pixel* pbuf, Coor x, Coor y, Ucoor width)
 {
 	Wndo* w = (Wndo*)wndo;
 	Raster* r = w->rasts[w->onerast];
-	PUT_HSEG(r, pbuf, x + w->behind.x - r->x, y + w->behind.y - r->y, width);
+	WNDO_CLASSED(w, PUT_HSEG(r, pbuf, x + w->behind.x - r->x, y + w->behind.y - r->y, width));
 }
 
 static void _wr1_get_hseg(Raster* wndo, Pixel* pbuf, Coor x, Coor y, Ucoor width)
@@ -90,14 +91,14 @@ static void _wr1os_get_hseg(Raster* wndo, Pixel* pbuf, Coor x, Coor y, Ucoor wid
 static void _wr1_put_vseg(Raster* wndo, Pixel* pbuf, Coor x, Coor y, Ucoor height)
 {
 	Wndo* w = (Wndo*)wndo;
-	PUT_VSEG(w->rasts[w->onerast], pbuf, x, y, height);
+	WNDO_CLASSED(w, PUT_VSEG(w->rasts[w->onerast], pbuf, x, y, height));
 }
 
 static void _wr1os_put_vseg(Raster* wndo, Pixel* pbuf, Coor x, Coor y, Ucoor height)
 {
 	Wndo* w = (Wndo*)wndo;
 	Raster* r = w->rasts[w->onerast];
-	PUT_VSEG(r, pbuf, x + w->behind.x - r->x, y + w->behind.y - r->y, height);
+	WNDO_CLASSED(w, PUT_VSEG(r, pbuf, x + w->behind.x - r->x, y + w->behind.y - r->y, height));
 }
 
 static void _wr1_get_vseg(Raster* wndo, Pixel* pbuf, Coor x, Coor y, Ucoor height)
@@ -117,14 +118,14 @@ static void _wr1os_set_hline(Raster* wndo, Pixel color, Coor x, Coor y, Ucoor wi
 {
 	Wndo* w = (Wndo*)wndo;
 	Raster* r = w->rasts[w->onerast];
-	SET_HLINE(r, color, x + w->behind.x - r->x, y + w->behind.y - r->y, width);
+	WNDO_CLASSED(w, SET_HLINE(r, color, x + w->behind.x - r->x, y + w->behind.y - r->y, width));
 }
 
 static void _wr1os_set_vline(Raster* wndo, Pixel color, Coor x, Coor y, Ucoor height)
 {
 	Wndo* w = (Wndo*)wndo;
 	Raster* r = w->rasts[w->onerast];
-	SET_VLINE(r, color, x + w->behind.x - r->x, y + w->behind.y - r->y, height);
+	WNDO_CLASSED(w, SET_VLINE(r, color, x + w->behind.x - r->x, y + w->behind.y - r->y, height));
 }
 
 static void _wr1os_put_rectpix(Raster* wndo, Pixel* pixbuf, Coor x, Coor y, Ucoor width,
@@ -132,6 +133,7 @@ static void _wr1os_put_rectpix(Raster* wndo, Pixel* pixbuf, Coor x, Coor y, Ucoo
 {
 	Wndo* w = (Wndo*)wndo;
 	Raster* r = w->rasts[w->onerast];
+	int prev = pj_class_default_enter(wndo_class(w));
 
 	x += w->behind.x - r->x;
 	y += w->behind.y - r->y;
@@ -140,6 +142,7 @@ static void _wr1os_put_rectpix(Raster* wndo, Pixel* pixbuf, Coor x, Coor y, Ucoo
 		PUT_HSEG(r, pixbuf, x, y++, width);
 		pixbuf = OPTR(pixbuf, width);
 	}
+	pj_class_default_leave(prev);
 }
 
 static void _wr1os_get_rectpix(Raster* wndo, Pixel* pixbuf, Coor x, Coor y, Ucoor width,
@@ -162,7 +165,8 @@ static void _wr1os_set_rect(Raster* wndo, Pixel color, Coor x, Coor y, Ucoor wid
 	Wndo* w = (Wndo*)wndo;
 	Raster* r = w->rasts[w->onerast];
 
-	SET_RECT(r, color, x + w->behind.x - r->x, y + w->behind.y - r->y, width, height);
+	WNDO_CLASSED(w,
+				 SET_RECT(r, color, x + w->behind.x - r->x, y + w->behind.y - r->y, width, height));
 }
 
 static void _wr1os_xor_rect(Raster* wndo, Pixel color, Coor x, Coor y, Ucoor width, Ucoor height)
@@ -170,7 +174,8 @@ static void _wr1os_xor_rect(Raster* wndo, Pixel color, Coor x, Coor y, Ucoor wid
 	Wndo* w = (Wndo*)wndo;
 	Raster* r = w->rasts[w->onerast];
 
-	XOR_RECT(r, color, x + w->behind.x - r->x, y + w->behind.y - r->y, width, height);
+	WNDO_CLASSED(w,
+				 XOR_RECT(r, color, x + w->behind.x - r->x, y + w->behind.y - r->y, width, height));
 }
 
 static void _wr1os_mask1blit(UBYTE* mbytes, unsigned int mbpr, Coor mx, Coor my, Raster* wndo,
@@ -179,8 +184,8 @@ static void _wr1os_mask1blit(UBYTE* mbytes, unsigned int mbpr, Coor mx, Coor my,
 	Wndo* w = (Wndo*)wndo;
 	Raster* r = w->rasts[w->onerast];
 
-	MASK1BLIT(mbytes, mbpr, mx, my, r, x + w->behind.x - r->x, y + w->behind.y - r->y, width,
-			  height, oncolor);
+	WNDO_CLASSED(w, MASK1BLIT(mbytes, mbpr, mx, my, r, x + w->behind.x - r->x,
+							  y + w->behind.y - r->y, width, height, oncolor));
 }
 
 static void _wr1os_mask2blit(UBYTE* mbytes, unsigned int mbpr, Coor mx, Coor my, Raster* wndo,
@@ -190,8 +195,8 @@ static void _wr1os_mask2blit(UBYTE* mbytes, unsigned int mbpr, Coor mx, Coor my,
 	Wndo* w = (Wndo*)wndo;
 	Raster* r = w->rasts[w->onerast];
 
-	MASK2BLIT(mbytes, mbpr, mx, my, r, x + w->behind.x - r->x, y + w->behind.y - r->y, width,
-			  height, oncolor, offcolor);
+	WNDO_CLASSED(w, MASK2BLIT(mbytes, mbpr, mx, my, r, x + w->behind.x - r->x,
+							  y + w->behind.y - r->y, width, height, oncolor, offcolor));
 }
 
 /* decompressors */
@@ -202,8 +207,8 @@ static void wr1os_unbrun_rect(Raster* wndo, void* ucbuf, LONG pixsize, Coor x, C
 	Wndo* w = (Wndo*)wndo;
 	Raster* r = w->rasts[w->onerast];
 
-	(r->lib->unbrun_rect)(r, ucbuf, pixsize, x + w->behind.x - r->x, y + w->behind.y - r->y, width,
-						  height);
+	WNDO_CLASSED(w, (r->lib->unbrun_rect)(r, ucbuf, pixsize, x + w->behind.x - r->x,
+										  y + w->behind.y - r->y, width, height));
 }
 
 static void wr1os_unlccomp_rect(Raster* wndo, void* ucbuf, LONG pixsize, Coor x, Coor y,
@@ -212,18 +217,20 @@ static void wr1os_unlccomp_rect(Raster* wndo, void* ucbuf, LONG pixsize, Coor x,
 	Wndo* w = (Wndo*)wndo;
 	Raster* r = w->rasts[w->onerast];
 
-	(r->lib->unlccomp_rect)(r, ucbuf, pixsize, x + w->behind.x - r->x, y + w->behind.y - r->y,
-							width, height);
+	WNDO_CLASSED(w, (r->lib->unlccomp_rect)(r, ucbuf, pixsize, x + w->behind.x - r->x,
+											y + w->behind.y - r->y, width, height));
 }
 
 static Errcode wr1os_unss2_rect(Raster* wndo, void* ucbuf, LONG pixsize, Coor x, Coor y,
 								Ucoor width, Ucoor height)
 {
 	Wndo* w = (Wndo*)wndo;
+	Errcode err;
 	Raster* r = w->rasts[w->onerast];
 
-	return (r->lib->unss2_rect)(r, ucbuf, pixsize, x + w->behind.x - r->x, y + w->behind.y - r->y,
-								width, height);
+	WNDO_CLASSED(w, err = (r->lib->unss2_rect)(r, ucbuf, pixsize, x + w->behind.x - r->x,
+											   y + w->behind.y - r->y, width, height));
+	return err;
 }
 
 /***** binary calls *******/
@@ -242,10 +249,13 @@ static Errcode wr1os_f_blitrect(Raster* source, Coor src_x, Coor src_y, Raster* 
 								Coor wy, Ucoor width, Ucoor height)
 {
 	Wndo* w = (Wndo*)wndo;
+	Errcode err;
 	Raster* r = w->rasts[w->onerast];
 
-	return (r->lib->blitrect[RL_FROM_BYTEMAP])(source, src_x, src_y, r, wx + w->behind.x - r->x,
-											   wy + w->behind.y - r->y, width, height);
+	WNDO_CLASSED(w, err = (r->lib->blitrect[RL_FROM_BYTEMAP])(
+						source, src_x, src_y, r, wx + w->behind.x - r->x, wy + w->behind.y - r->y,
+						width, height));
+	return err;
 }
 
 static void wr1os_swaprect(Raster* wndo, Coor wx, Coor wy, Raster* rastb, Coor rastb_x,
@@ -254,8 +264,8 @@ static void wr1os_swaprect(Raster* wndo, Coor wx, Coor wy, Raster* rastb, Coor r
 	Wndo* w = (Wndo*)wndo;
 	Raster* r = w->rasts[w->onerast];
 
-	pj__swaprect(r, wx + w->behind.x - r->x, wy + w->behind.y - r->y, rastb, rastb_x, rastb_y,
-				 width, height);
+	WNDO_CLASSED(w, pj__swaprect(r, wx + w->behind.x - r->x, wy + w->behind.y - r->y, rastb,
+								 rastb_x, rastb_y, width, height));
 }
 
 static void wr1os_f_swaprect(Raster* rasta, Coor rasta_x, Coor rasta_y, Raster* wndo, Coor wx,
@@ -264,8 +274,9 @@ static void wr1os_f_swaprect(Raster* rasta, Coor rasta_x, Coor rasta_y, Raster* 
 	Wndo* w = (Wndo*)wndo;
 	Raster* r = w->rasts[w->onerast];
 
-	(r->lib->swaprect[RL_FROM_BYTEMAP])(rasta, rasta_x, rasta_y, r, wx + w->behind.x - r->x,
-										wy + w->behind.y - r->y, width, height);
+	WNDO_CLASSED(
+		w, (r->lib->swaprect[RL_FROM_BYTEMAP])(rasta, rasta_x, rasta_y, r, wx + w->behind.x - r->x,
+											   wy + w->behind.y - r->y, width, height));
 }
 
 static Errcode wr1os_tblitrect(Raster* wndo, Coor wx, Coor wy, Raster* dest, Coor dest_x,
@@ -282,10 +293,13 @@ static Errcode wr1os_f_tblitrect(Raster* source, Coor src_x, Coor src_y, Raster*
 								 Coor wy, Ucoor width, Ucoor height, Pixel tcolor)
 {
 	Wndo* w = (Wndo*)wndo;
+	Errcode err;
 	Raster* r = w->rasts[w->onerast];
 
-	return (r->lib->tblitrect[RL_FROM_BYTEMAP])(source, src_x, src_y, r, wx + w->behind.x - r->x,
-												wy + w->behind.y - r->y, width, height, tcolor);
+	WNDO_CLASSED(w, err = (r->lib->tblitrect[RL_FROM_BYTEMAP])(
+						source, src_x, src_y, r, wx + w->behind.x - r->x, wy + w->behind.y - r->y,
+						width, height, tcolor));
+	return err;
 }
 
 static Errcode wr1os_zoomblit(Raster* wndo, Coor sx, Coor sy, Raster* dst, Coor dx, Coor dy,
@@ -305,10 +319,13 @@ static Errcode wr1os_f_zoomblit(Raster* src, Coor sx, Coor sy, Raster* wndo, Coo
  * called from the destination raster *****/
 {
 	Wndo* w = (Wndo*)wndo;
+	Errcode err;
 	Raster* r = w->rasts[w->onerast];
 
-	return (r->lib->zoomblit[RL_FROM_BYTEMAP])(src, sx, sy, r, dx + w->behind.x - r->x,
-											   dy + w->behind.y - r->y, dw, dh, zxs, zys);
+	WNDO_CLASSED(
+		w, err = (r->lib->zoomblit[RL_FROM_BYTEMAP])(src, sx, sy, r, dx + w->behind.x - r->x,
+													 dy + w->behind.y - r->y, dw, dh, zxs, zys));
+	return err;
 }
 
 Rastlib* get_wndo_r1oslib(void)

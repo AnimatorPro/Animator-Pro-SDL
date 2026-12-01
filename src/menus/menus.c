@@ -216,10 +216,7 @@ static Errcode open_menuwndo(Wscreen* screen, Menuhdr* mh, Wndo* over)
 		copy_rectfields(mh, &wi);   /* load size and position */
 		wi.screen = screen;
 		wi.extrabuf = sizeof(Menuwndo) - sizeof(Wndo); /* alloc a Menuwndo */
-		wi.flags |= (WNDO_NOCLEAR | WNDO_MUCOLORS);
-#ifdef UI_CLASS_SPIKE
-		wi.flags |= WNDO_UICLASS;
-#endif
+		wi.flags |= (WNDO_NOCLEAR | WNDO_MUCOLORS | WNDO_UICLASS);
 		wi.over = over;
 		if (mh->cursor == NULL) {
 			wi.cursor = screen->menu_cursor;

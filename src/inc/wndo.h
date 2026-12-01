@@ -136,8 +136,8 @@ STATIC_ASSERT(wndo, OFFSET(Wndo, cmap) == OFFSET(Rcel, cmap));
 
 #define WNDO_MUCOLORS 0x0001 /* this window wants to use the menucolors */
 #define WNDO_HIDDEN 0x0002   /* window is in "hidden state" */
+#define WNDO_UICLASS 0x0010  /* drawing in this window writes UI-class pixels */
 #ifdef UI_CLASS_SPIKE
-#define WNDO_UICLASS 0x0010 /* drawing in this window writes UI-class pixels */
 /* uiwndo.c: route a UI-class window's library through class scopes */
 void uiwndo_wrap_lib(Wndo* w);
 #endif
@@ -413,6 +413,19 @@ extern struct rastlib* get_wndo_r1oslib(void); /* one raster offset lib */
 
 void free_init_ydots(Wndo* w);
 void build_all_clips(Wscreen* ws, USHORT full_update);
+
+/* wndolib.c: the class drawing in w writes (tagrast.h): PJ_CLASS_UI for a
+ * WNDO_UICLASS window, PJ_CLASS_PIC otherwise. */
+int wndo_class(const Wndo* w);
+
+/* Run stmt, a drawing call into window w, in w's class unless a caller's
+ * class scope is open (pj_class_default_enter; include tagrast.h). */
+#define WNDO_CLASSED(w, stmt)                                         \
+	do {                                                              \
+		int wndo_prev_class_ = pj_class_default_enter(wndo_class(w)); \
+		stmt;                                                         \
+		pj_class_default_leave(wndo_prev_class_);                     \
+	} while (0)
 
 #endif /* WNDO_INTERNALS */
 

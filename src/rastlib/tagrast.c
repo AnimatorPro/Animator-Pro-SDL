@@ -52,16 +52,33 @@ void pj_class_pop(void)
 	}
 }
 
+int pj_class_default_enter(int cls)
+{
+	int prev = cur_class;
+
+	if (class_depth == 0) {
+		cur_class = cls;
+	}
+	return prev;
+}
+
+void pj_class_default_leave(int prev)
+{
+	cur_class = prev;
+}
+
 /*--------------------------------------------------------------*/
 /* Planes and shadows.                                          */
 /*--------------------------------------------------------------*/
 
 static Rastlib tag_lib;
 static int tag_lib_loaded;
+static Rastlib screen_lib;
+static int screen_lib_loaded;
 
 UBYTE* pj_tagrast_class_plane(Raster* r)
 {
-	if (r != NULL && r->lib == &tag_lib) {
+	if (r != NULL && (r->lib == &tag_lib || (screen_lib_loaded && r->lib == &screen_lib))) {
 		return r->hw.bm.bp[0] + r->hw.bm.psize;
 	}
 	return NULL;
@@ -491,6 +508,20 @@ Rastlib* pj_get_tagged_bytemap_lib(void)
 		tag_lib_loaded = 1;
 	}
 	return &tag_lib;
+}
+
+Rastlib* pj_get_tagged_screen_lib(const Rastlib* device)
+{
+	if (!screen_lib_loaded) {
+		screen_lib = *pj_get_tagged_bytemap_lib();
+		screen_lib.close_raster = device->close_raster;
+		screen_lib.set_colors = device->set_colors;
+		screen_lib.uncc64 = device->uncc64;
+		screen_lib.uncc256 = device->uncc256;
+		screen_lib.wait_vsync = device->wait_vsync;
+		screen_lib_loaded = 1;
+	}
+	return &screen_lib;
 }
 
 Errcode pj_open_tagged_bytemap(Rasthdr* spec, Bytemap* bm)

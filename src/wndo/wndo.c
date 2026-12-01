@@ -9,10 +9,8 @@
 #include "memory.h"
 #include "ptrmacro.h"
 #include "reqlib.h"
+#include "tagrast.h"
 #include "wndo.h"
-#ifdef UI_CLASS_SPIKE
-#include "uiclass.h"
-#endif
 
 typedef void (*Bhblit)(Raster* behind, Coor x, Coor y, Raster* rast, Coor rx, Coor ry, Ucoor width,
 					   Ucoor height);
@@ -649,13 +647,13 @@ Errcode open_wndo(Wndo** pw, WndoInit* wi)
 			goto error;
 		}
 	} else {
-#ifdef UI_CLASS_SPIKE
-		/* Backing store of windows on a tagged screen carries classes. */
-		if (pj_uiclass_plane((Raster*)ws->viscel) != NULL) {
+		/* Backing store of windows on a tagged screen carries classes, so
+		 * blit_behind saves and restores them with the indices. */
+		if (pj_tagrast_class_plane((Raster*)ws->viscel) != NULL) {
 			err = pj_open_tagged_bytemap((Rasthdr*)&w->behind, (Bytemap*)&w->behind);
-		} else
-#endif
+		} else {
 			err = pj_open_bytemap((Rasthdr*)&w->behind, (Bytemap*)&w->behind);
+		}
 		if (err < 0) {
 			goto error;
 		}
@@ -733,7 +731,8 @@ Errcode open_wndo(Wndo** pw, WndoInit* wi)
 			/* only blit in parts that are backups */
 			blit_behind(w, blit_saveonly);
 		} else {
-			pj_set_rast(&w->behind, 0);   /* clear backup raster */
+			/* clear backup raster, in the window's class */
+			WNDO_CLASSED(w, pj_set_rast(&w->behind, 0));
 			blit_behind(w, pj__swaprect); /* swap window raster onto screen */
 		}
 	}

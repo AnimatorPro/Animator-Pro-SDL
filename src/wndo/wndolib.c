@@ -3,6 +3,7 @@
 #include "memory.h"
 #define WNDO_INTERNALS
 #include "wndo.h"
+#include "tagrast.h"
 
 static void win_put_dot(Raster* wndo, Pixel color, Coor x, Coor y)
 {
@@ -602,6 +603,74 @@ static void win_wait_vsync(Raster* wndo)
 	}
 }
 
+int wndo_class(const Wndo* w)
+{
+	return (w->flags & WNDO_UICLASS) ? PJ_CLASS_UI : PJ_CLASS_PIC;
+}
+
+/* The entries that write pixels, each run in the window's class.  The
+ * rasters they reach are the screen and the backing stores, which tag what
+ * they are given; the generic entries pj_set_grc_calls installs (put_rectpix,
+ * set_rast, the decompressors, the two-raster calls) funnel into these. */
+
+#define W_ (Wndo*)wndo
+
+static void c_win_put_dot(Raster* wndo, Pixel color, Coor x, Coor y)
+{
+	WNDO_CLASSED(W_, win_put_dot(wndo, color, x, y));
+}
+
+static void c__win_put_dot(Raster* wndo, Pixel color, Coor x, Coor y)
+{
+	WNDO_CLASSED(W_, _win_put_dot(wndo, color, x, y));
+}
+
+static void c_win_put_hseg(Raster* wndo, Pixel* pixbuf, Coor x, Coor y, Ucoor width)
+{
+	WNDO_CLASSED(W_, _win_put_hseg(wndo, pixbuf, x, y, width));
+}
+
+static void c_win_put_vseg(Raster* wndo, Pixel* pixbuf, Coor x, Coor y, Ucoor height)
+{
+	WNDO_CLASSED(W_, _win_put_vseg(wndo, pixbuf, x, y, height));
+}
+
+static void c_win_set_hline(Raster* wndo, Pixel color, Coor x, Coor y, Ucoor width)
+{
+	WNDO_CLASSED(W_, _win_set_hline(wndo, color, x, y, width));
+}
+
+static void c_win_set_vline(Raster* wndo, Pixel color, Coor x, Coor y, Ucoor height)
+{
+	WNDO_CLASSED(W_, _win_set_vline(wndo, color, x, y, height));
+}
+
+static void c_win_set_rect(Raster* wndo, Pixel color, Coor x, Coor y, Ucoor width, Ucoor height)
+{
+	WNDO_CLASSED(W_, _win_set_rect(wndo, color, x, y, width, height));
+}
+
+static void c_win_xor_rect(Raster* wndo, Pixel color, Coor x, Coor y, Ucoor width, Ucoor height)
+{
+	WNDO_CLASSED(W_, _win_xor_rect(wndo, color, x, y, width, height));
+}
+
+static void c_win_mask1blit(UBYTE* mbytes, unsigned int mbpr, Coor mx, Coor my, Raster* wndo,
+							Coor x, Coor y, Ucoor width, Ucoor height, Pixel oncolor)
+{
+	WNDO_CLASSED(W_, _win_mask1blit(mbytes, mbpr, mx, my, wndo, x, y, width, height, oncolor));
+}
+
+static void c_win_mask2blit(UBYTE* mbytes, unsigned int mbpr, Coor mx, Coor my, Raster* wndo,
+							Coor x, Coor y, Ucoor width, Ucoor height, Pixel oncolor,
+							Pixel offcolor)
+{
+	WNDO_CLASSED(
+		W_, _win_mask2blit(mbytes, mbpr, mx, my, wndo, x, y, width, height, oncolor, offcolor));
+}
+
+#undef W_
+
 Rastlib* get_window_lib(void)
 {
 	static int loaded = 0;
@@ -609,24 +678,24 @@ Rastlib* get_window_lib(void)
 
 	if (!loaded) {
 		loaded = 1;
-		winlib.cput_dot = win_put_dot;
-		winlib.put_dot = _win_put_dot;
+		winlib.cput_dot = c_win_put_dot;
+		winlib.put_dot = c__win_put_dot;
 		winlib.cget_dot = win_get_dot;
 		winlib.get_dot = _win_get_dot;
-		winlib.put_hseg = _win_put_hseg;
+		winlib.put_hseg = c_win_put_hseg;
 		winlib.get_hseg = _win_get_hseg;
-		winlib.put_vseg = _win_put_vseg;
+		winlib.put_vseg = c_win_put_vseg;
 		winlib.get_vseg = _win_get_vseg;
-		winlib.set_hline = _win_set_hline;
-		winlib.set_vline = _win_set_vline;
-		winlib.set_rect = _win_set_rect;
+		winlib.set_hline = c_win_set_hline;
+		winlib.set_vline = c_win_set_vline;
+		winlib.set_rect = c_win_set_rect;
 
 		/* winlib.set_rast = NULL; let go through set rect since a wndo
 		 * is a rect */
 
-		winlib.xor_rect = _win_xor_rect;
-		winlib.mask1blit = _win_mask1blit;
-		winlib.mask2blit = _win_mask2blit;
+		winlib.xor_rect = c_win_xor_rect;
+		winlib.mask1blit = c_win_mask1blit;
+		winlib.mask2blit = c_win_mask2blit;
 		winlib.set_colors = win_set_colors;
 		winlib.uncc64 = win_uncc64;
 		winlib.uncc256 = win_uncc256;

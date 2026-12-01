@@ -43,6 +43,15 @@ void pj_class_push(int cls);
  * unmatched pop is ignored. */
 void pj_class_pop(void);
 
+/* The default class of one drawing call, such as a window's: makes cls
+ * current unless a caller's pj_class_push scope is open, in which case the
+ * caller's class stays.  Returns the class to hand back to
+ * pj_class_default_leave when the call ends.  Defaults nest without
+ * counting as scopes, so a window drawn from inside another window's call
+ * still gets its own class. */
+int pj_class_default_enter(int cls);
+void pj_class_default_leave(int prev);
+
 /* Open a tagged bytemap of spec's size: one allocation holding the index
  * plane and the class plane.  Indices start 0, classes PJ_CLASS_PIC.
  * Close with pj_close_raster(). */
@@ -50,6 +59,13 @@ Errcode pj_open_tagged_bytemap(Rasthdr* spec, Bytemap* bm);
 
 /* The library shared by all tagged bytemaps. */
 struct rastlib* pj_get_tagged_bytemap_lib(void);
+
+/* The library of a tagged screen: the tagged-bytemap entries, with
+ * close_raster, set_colors, uncc64, uncc256 and wait_vsync taken from the
+ * device library.  The screen raster keeps its device type and lays out
+ * its planes as a tagged bytemap does: indices at bp[0], rows bpr bytes
+ * apart, the class plane at bp[0] + psize. */
+struct rastlib* pj_get_tagged_screen_lib(const struct rastlib* device);
 
 /* The class plane of r (bpr and size as its index plane), or NULL when r
  * is not a tagged raster. */

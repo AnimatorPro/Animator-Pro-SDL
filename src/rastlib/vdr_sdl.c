@@ -32,8 +32,9 @@ static Errcode sdl_open_graphics(Vdevice* vd, LibRast* r, LONG w, LONG h, USHORT
 static Errcode sdl_close_graphics(Vdevice* vd);
 static Rastlib* get_sdl_lib(void);
 
-#ifdef UI_CLASS_SPIKE
+/* The screen's index plane and class plane, in one buffer the driver owns. */
 static void* s_planes = NULL;
+#ifdef UI_CLASS_SPIKE
 static void sdl_convert_classes(void* pixels, int pitch);
 #endif
 
@@ -192,14 +193,11 @@ static Errcode sdl_open_graphics(Vdevice* vd, Raster* r, LONG w, LONG h, USHORT 
 		return Err_no_renderer;
 	}
 
-#ifdef UI_CLASS_SPIKE
 	/* Index plane and class plane in one buffer, rows of exactly w bytes:
-	 * the class plane starts at pixels + w * h. */
+	 * the class plane starts at pixels + w * h.  calloc leaves every pixel
+	 * index 0 in PJ_CLASS_PIC. */
 	s_planes = SDL_calloc(2, (size_t)w * h);
 	s_surface = s_planes ? SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_INDEX8, s_planes, w) : NULL;
-#else
-	s_surface = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_INDEX8);
-#endif
 	if (!s_surface) {
 		SDL_Log("Failed to allocate main windows surface: %s", SDL_GetError());
 		return Err_no_surface;
@@ -224,8 +222,8 @@ static Errcode sdl_open_graphics(Vdevice* vd, Raster* r, LONG w, LONG h, USHORT 
 	r->hw.bm.bp[0] = s_surface->pixels;
 	r->hw.bm.bpr = s_surface->pitch;
 	r->type = vd->first_rtype;
-#ifdef UI_CLASS_SPIKE
 	r->hw.bm.psize = (ULONG)s_surface->pitch * h;
+#ifdef UI_CLASS_SPIKE
 	pj_uiclass_set_screen(r);
 	pj_sdl_convert = sdl_convert_classes;
 #endif
@@ -251,9 +249,9 @@ static Errcode sdl_close_graphics(Vdevice* vd)
 		SDL_DestroySurface(s_surface);
 		s_surface = NULL;
 	}
-#ifdef UI_CLASS_SPIKE
 	SDL_free(s_planes);
 	s_planes = NULL;
+#ifdef UI_CLASS_SPIKE
 	pj_uiclass_set_screen(NULL);
 #endif
 
@@ -360,7 +358,8 @@ static Rastlib* get_sdl_lib(void)
 #ifdef UI_CLASS_SPIKE
 	return pj_uiclass_screen_lib(&sdl_lib);
 #else
-	return &sdl_lib;
+	/* The screen is a tagged raster: every write also writes its class. */
+	return pj_get_tagged_screen_lib(&sdl_lib);
 #endif
 }
 

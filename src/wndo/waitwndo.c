@@ -38,7 +38,7 @@ static Errcode open_waitwin(Wscreen* screen, Rectangle* box)
 	wi.x = (screen->wndo.width - wi.width) >> 1;
 	wi.y = (screen->wndo.height - wi.height) >> 1;
 	wi.screen = screen;
-	wi.flags = WNDO_NOCLEAR;
+	wi.flags = WNDO_NOCLEAR | WNDO_UICLASS;
 	wi.extrabuf = sizeof(Waitask);
 	if ((err = open_wndo(&screen->wait_box, &wi)) >= Success) {
 		wt = (Waitask*)(screen->wait_box + 1);

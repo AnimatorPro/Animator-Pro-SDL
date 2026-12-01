@@ -5,6 +5,7 @@
 #include "input.h"
 #include "memory.h"
 #include "menus.h"
+#include "tagrast.h"
 
 /* initializes a pullwork struct prior to calling pull subroutines
  * pull menuhdr must be open !! */
@@ -21,6 +22,37 @@ void init_pullwork(Pullwork* pw, Menuhdr* mh)
 	pw->cheight = tallest_char(pw->font);
 }
 
+/* Pull leaves and highlights are drawn straight on the screen, not in a
+ * window, so they are drawn in a UI scope. */
+static void see_ui(Pull* p, int x, int y, Pullwork* pw)
+{
+	pj_class_push(PJ_CLASS_UI);
+	(*p->see)(x, y, p, pw);
+	pj_class_pop();
+}
+
+/* A save-under of the screen: tagged when the screen is, so restoring it
+ * gives back the classes as well as the indices. */
+static Errcode alloc_saverast(Wscreen* ws, Rasthdr* spec, Bytemap** psaverast)
+{
+	Bytemap* rr;
+	Errcode err;
+
+	if (pj_tagrast_class_plane((Raster*)ws->viscel) == NULL) {
+		return pj_alloc_bytemap(spec, psaverast);
+	}
+	*psaverast = NULL;
+	if ((rr = pj_malloc((LONG)sizeof(Bytemap))) == NULL) {
+		return Err_no_memory;
+	}
+	if ((err = pj_open_tagged_bytemap(spec, rr)) < 0) {
+		pj_free(rr);
+		return err;
+	}
+	*psaverast = rr;
+	return Success;
+}
+
 /* saves a rectangle of the screen for the location and size specified */
 static Bytemap* save_behind(Wscreen* ws, SHORT x, SHORT y, SHORT w, SHORT h)
 {
@@ -34,7 +66,7 @@ static Bytemap* save_behind(Wscreen* ws, SHORT x, SHORT y, SHORT w, SHORT h)
 	spec.height = h;
 	spec.width = w;
 
-	if ((pj_alloc_bytemap(&spec, &saverast)) < 0) {
+	if ((alloc_saverast(ws, &spec, &saverast)) < 0) {
 		return (NULL); /* not enough memory */
 	}
 
@@ -66,7 +98,9 @@ static Bytemap* savedraw_pull(int x, int y, Pull* p, Pullwork* pw)
 	Bytemap* saverast;
 
 	if ((saverast = save_behind(pw->screen, x, y, p->width, p->height)) != NULL) {
+		pj_class_push(PJ_CLASS_UI);
 		see_pull(x, y, p, pw);
+		pj_class_pop();
 	} else {
 		printf("No pull memory ***************");
 	}
@@ -84,7 +118,7 @@ static void unselect(Pullwork* pw)
 		rest_behind(pw->screen, &(pw->behind[pw->level]));
 		if (pw->level == 0) {
 			lp->flags &= ~PULL_HILIT;
-			(*(lp->see))(pw->lpx, pw->lpy, lp, pw);
+			see_ui(lp, pw->lpx, pw->lpy, pw);
 		}
 	}
 }
@@ -144,7 +178,7 @@ static int do_pullkeys(Menuhdr* mh, SHORT* hitid)
 	pw.lpx = ccx;
 	pw.lpy = ccy;
 	cchild->flags |= PULL_HILIT;
-	(*cchild->see)(ccx, ccy, cchild, &pw);
+	see_ui(cchild, ccx, ccy, &pw);
 
 	cchild = cchild->children;
 	ccx += cchild->x;
@@ -243,7 +277,7 @@ static int do_pullmouse(Menuhdr* mh, SHORT* hitid)
 					pw.lpx = cx;
 					pw.lpy = cy;
 					child->flags |= PULL_HILIT;
-					(*child->see)(cx, cy, child, &pw);
+					see_ui(child, cx, cy, &pw);
 
 					if ((cchild = child->children) != NULL) {
 						ccx = cx + cchild->x;
@@ -303,8 +337,10 @@ static int do_pullmouse(Menuhdr* mh, SHORT* hitid)
 							goto cleanup;
 						}
 						if (!(child->flags & PULL_DISABLED)) {
+							pj_class_push(PJ_CLASS_UI);
 							draw_quad((Raster*)pw.screen->viscel, pw.screen->SRED, cx, cy,
 									  child->width, child->height);
+							pj_class_pop();
 						}
 					}
 					if (JSTHIT(MBPEN)) {

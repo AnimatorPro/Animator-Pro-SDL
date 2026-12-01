@@ -70,10 +70,7 @@ static Errcode open_topwin(Vfont* f)
 	sclip_rect((Rectangle*)&(wi.RECTSTART), (Rectangle*)&(vb.screen->wndo.RECTSTART));
 	top_test = wi.height * 3;
 	bot_test = vb.screen->wndo.height - top_test;
-	wi.flags = (WNDO_NOCLEAR);
-#ifdef UI_CLASS_SPIKE
-	wi.flags |= WNDO_UICLASS;
-#endif
+	wi.flags = (WNDO_NOCLEAR | WNDO_UICLASS);
 
 	if ((err = open_wndo(&topwin, &wi)) < 0) {
 		goto error;

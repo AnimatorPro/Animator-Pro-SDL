@@ -10,6 +10,7 @@
 #include "input.h"
 #include "memory.h"
 #include "rastext.h"
+#include "tagrast.h"
 #include "wndo.h"
 #include "wordwrap.h"
 #include "xfile.h"
@@ -384,14 +385,24 @@ static Errcode openput_tbox(Tbox* tbox)
 
 	get_requestor_position(tbs, tbox->r.width, tbox->r.height, (Rectangle*)&(tbox->r.RECTSTART));
 
-	/* save screen area behind box */
+	/* save screen area behind box, with its classes when the screen has them */
 
-	if ((err = pj_open_bytemap((Rasthdr*)&(tbox->r), (Bytemap*)&(tbox->r))) < 0) {
+	if (pj_tagrast_class_plane((Raster*)tbs->viscel) != NULL) {
+		err = pj_open_tagged_bytemap((Rasthdr*)&(tbox->r), (Bytemap*)&(tbox->r));
+	} else {
+		err = pj_open_bytemap((Rasthdr*)&(tbox->r), (Bytemap*)&(tbox->r));
+	}
+	if (err < 0) {
 		goto error;
 	}
 	tbox->rastopen = 1;
 
 	pj_blitrect(tbs->viscel, tbox->r.x, tbox->r.y, &(tbox->r), 0, 0, tbox->r.width, tbox->r.height);
+
+	/* The box is drawn straight on the screen, not in a window: its pixels
+	 * are UI class. */
+
+	pj_class_push(PJ_CLASS_UI);
 
 	/* fill rectangle with solid color */
 
@@ -419,6 +430,8 @@ static Errcode openput_tbox(Tbox* tbox)
 	if (tbox->clicks != NULL) {
 		draw_oset_clicks(tbox, clickoset);
 	}
+
+	pj_class_pop();
 
 	err = Success;
 	goto done;
