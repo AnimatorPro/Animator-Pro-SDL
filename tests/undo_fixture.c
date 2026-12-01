@@ -46,6 +46,7 @@ char* cl_flic_name;
 static bool booted;
 static bool flic_open;
 static char fixture_dir[PATH_MAX];
+static char prefs_dir[PATH_MAX];
 
 static Errcode init_after_screen(void* data)
 {
@@ -139,7 +140,8 @@ void undo_fixture_free_names(char** names, int count)
 	free(names);
 }
 
-static Errcode make_fixture_dir(void)
+/* Make a new directory <TMPDIR>/<prefix>XXXXXX and put its path in dir. */
+static Errcode make_temp_dir(const char* prefix, char* dir, size_t size)
 {
 	const char* tmp = getenv("TMPDIR");
 	char tmpl[PATH_MAX];
@@ -152,7 +154,7 @@ static Errcode make_fixture_dir(void)
 	if (tmp == NULL || tmp[0] == '\0') {
 		tmp = "/tmp";
 	}
-	snprintf(tmpl, sizeof(tmpl), "%s/undo_fixtureXXXXXX", tmp);
+	snprintf(tmpl, sizeof(tmpl), "%s/%sXXXXXX", tmp, prefix);
 #ifdef _MSC_VER
 	if (_mktemp_s(tmpl, sizeof(tmpl)) != 0 || pj_make_dir(tmpl) < Success) {
 		return Err_nogood;
@@ -162,8 +164,13 @@ static Errcode make_fixture_dir(void)
 		return Err_nogood;
 	}
 #endif
-	snprintf(fixture_dir, sizeof(fixture_dir), "%s", tmpl);
+	snprintf(dir, size, "%s", tmpl);
 	return Success;
+}
+
+static Errcode make_fixture_dir(void)
+{
+	return make_temp_dir("undo_fixture", fixture_dir, sizeof(fixture_dir));
 }
 
 static Errcode boot(void)
@@ -177,9 +184,16 @@ static Errcode boot(void)
 	setenv("SDL_VIDEODRIVER", "dummy", 1);
 	setenv("SDL_AUDIODRIVER", "dummy", 1);
 
-	/* The preferences path is cached on first use, so it points at the
-	 * first test's directory; later tests retarget the temp path. */
-	setenv("VPAINT_PREFS_DIR", fixture_dir, 1);
+	/* The preferences path is cached on first use, so it gets a directory
+	 * of its own that lives as long as the process (until shutdown), where
+	 * the $ GlobalVars file survives each test's cleanup.  Each test points
+	 * the temp path at its own directory. */
+	if (prefs_dir[0] == '\0') {
+		if ((err = make_temp_dir("undo_fixture_prefs", prefs_dir, sizeof(prefs_dir))) < Success) {
+			return err;
+		}
+	}
+	setenv("VPAINT_PREFS_DIR", prefs_dir, 1);
 
 	err = init_pj_startup(NULL, NULL, 0, NULL, "pj_help", "aa.mu");
 	if (err < Success) {
@@ -273,6 +287,10 @@ void undo_fixture_shutdown(void)
 	if (booted) {
 		cleanup_all(Success);
 		booted = false;
+	}
+	if (prefs_dir[0] != '\0') {
+		remove_tree(prefs_dir);
+		prefs_dir[0] = '\0';
 	}
 }
 

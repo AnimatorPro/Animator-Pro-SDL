@@ -35,7 +35,6 @@
 #include "op_fixture.h"
 #include "options.h"
 #include "pentools.h"
-#include "pj_sdl/pj_sdl.h"
 #include "picdrive.h"
 #include "pocolib.h"
 #include "qpoco.h"
@@ -497,11 +496,6 @@ static int begin(void)
 	}
 	undo_clear_all();
 	undo_fixture_draw_pattern(5);
-	/* the preferences directory, where $ variables are kept, is the first
-	 * test's, deleted with it */
-	if (!pj_exists(pj_sdl_preferences_path())) {
-		pj_make_dir(pj_sdl_preferences_path());
-	}
 	clear_state();
 	set_quiet(true);
 	return stage() == 0;

@@ -125,6 +125,7 @@ if (TARGET vpcore)
 	target_include_directories(test_undo_fixture PRIVATE
 		${CMAKE_SOURCE_DIR}/thirdparty/minunit
 		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
 	)
 	target_compile_definitions(test_undo_fixture PRIVATE CLIB_MEMORY)
 	target_link_libraries(test_undo_fixture PRIVATE vpcore)
