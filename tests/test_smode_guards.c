@@ -9,6 +9,11 @@
 
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 
 #include <poco/poco.h>
 
@@ -119,9 +124,10 @@ static int write_mode_script(const char* name, const char* mode, const char* tex
 		*dot = '\0';
 	}
 	strncat(mu, ".mu", sizeof(mu) - strlen(mu) - 1);
-	snprintf(body, sizeof(body),
-			 "Pull %s\n{\n\"Mode\",100\n\t{\n\t\"One\",101\n\t\"Two\",102\n\t\"Three\",103\n\t}\n}\n",
-			 mode);
+	snprintf(
+		body, sizeof(body),
+		"Pull %s\n{\n\"Mode\",100\n\t{\n\t\"One\",101\n\t\"Two\",102\n\t\"Three\",103\n\t}\n}\n",
+		mode);
 	return write_file(mu, body);
 }
 
@@ -259,7 +265,7 @@ static void remove_driver(void)
  *--------------------------------------------------------------------------*/
 
 typedef struct {
-	const char* name; /* as po_smode_forbidden reports it */
+	const char* name;   /* as po_smode_forbidden reports it */
 	const char* call;   /* a statement calling it; flic is a path, w and h the size */
 	bool waits;         /* outside, it waits for input (closed by the driver) */
 	const char* inside; /* the call to refuse, if not the same */
@@ -385,8 +391,8 @@ MU_TEST(each_structural_builtin_fails_inside_a_session_and_works_outside)
 			row.inside_before != 1 || row.inside_after != 0 ||
 			row.frames_after != row.frames_before || row.width_after != row.width_before ||
 			row.height_after != row.height_before || row.end != Success) {
-			fprintf(stderr, "%s: not refused inside a session (dispatch %d, reports %d)\n",
-					g->name, (int)row.dispatch, row.forbidden_after - row.forbidden_before);
+			fprintf(stderr, "%s: not refused inside a session (dispatch %d, reports %d)\n", g->name,
+					(int)row.dispatch, row.forbidden_after - row.forbidden_before);
 			strncat(failed, g->name, sizeof(failed) - strlen(failed) - 2);
 			strcat(failed, " ");
 		}
@@ -591,8 +597,7 @@ MU_TEST(builtin_editors_return_immediately_while_a_session_is_open)
 	mu_check(editors.begin == Success);
 	for (i = 0; i < EDITORS; ++i) {
 		if (editors.polls[i] != 0) {
-			fprintf(stderr, "%s opened inside a session (%d polls)\n", names[i],
-					editors.polls[i]);
+			fprintf(stderr, "%s opened inside a session (%d polls)\n", names[i], editors.polls[i]);
 		}
 		mu_check(editors.polls[i] == 0);
 		mu_check(!editors.open_after[i]);
@@ -722,6 +727,47 @@ MU_TEST(nested_qrun_poco_is_refused_in_a_session)
 	mu_check(file_holds(nested.marker, "ran"));
 }
 
+/* Error boxes give Animator's text (src/pjhigh/errtext.c), not libpoco's
+ * standalone fallback, which this binary links unless vpcore asks for the
+ * host's up front.  The box comes from a script's Qerror: a call from the
+ * test's own object to get_errtext or softerr would pull in the host's by
+ * itself and hide the difference. */
+MU_TEST(error_text_is_animators_not_libpocos)
+{
+	char script[1024];
+	char capture[1024];
+	char text[1024];
+	size_t n = 0;
+	FILE* f;
+	int saved;
+
+	mu_check(begin()); /* error boxes print to stderr */
+	fixture_path(script, sizeof(script), "errtext.poc");
+	fixture_path(capture, sizeof(capture), "errtext.txt");
+	if ((f = fopen(script, "w")) != NULL) {
+		/* -11 is Err_bad_magic to Animator; -12, Err_abort, says nothing. */
+		fputs("void main(void)\n{\n\tQerror(-11, \"probe\");\n\tQerror(-12, \"silent\");\n}\n", f);
+		fclose(f);
+	}
+	fflush(stderr);
+	saved = dup(2);
+	mu_check(saved >= 0 && freopen(capture, "w", stderr) != NULL);
+	qrun_pocofile(script, false);
+	fflush(stderr);
+	dup2(saved, 2);
+	close(saved);
+	if ((f = fopen(capture, "r")) != NULL) {
+		n = fread(text, 1, sizeof(text) - 1, f);
+		fclose(f);
+	}
+	text[n] = '\0';
+	fputs(text, stderr);
+	mu_check(strstr(text, "File is not correct type") != NULL);
+	mu_check(strstr(text, "probe") != NULL);
+	mu_check(strstr(text, "silent") == NULL);
+	mu_check(strstr(text, "Error code") == NULL);
+}
+
 MU_TEST_SUITE(smode_guards_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -731,6 +777,7 @@ MU_TEST_SUITE(smode_guards_suite)
 	MU_RUN_TEST(builtin_editors_return_immediately_while_a_session_is_open);
 	MU_RUN_TEST(palette_and_tools_requesters_still_open_in_a_session);
 	MU_RUN_TEST(nested_qrun_poco_is_refused_in_a_session);
+	MU_RUN_TEST(error_text_is_animators_not_libpocos);
 }
 
 int main(void)
