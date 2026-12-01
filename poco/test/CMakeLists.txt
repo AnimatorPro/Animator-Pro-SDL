@@ -1232,6 +1232,20 @@ foreach(POCO_COND_GROUP
     set_tests_properties("poco_${POCO_COND_NAME}" PROPERTIES TIMEOUT 120)
 endforeach()
 
+# A call to a variadic Poco function pops what it pushed, with variadic
+# arguments of mixed sizes and nested calls.
+add_test(
+    NAME poco_variadic_function_calls_keep_the_stack_balanced
+    COMMAND $<TARGET_FILE:poco_cli>
+        "${CMAKE_CURRENT_SOURCE_DIR}/variadic/poco_function_stack_balance.poc"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/variadic"
+)
+set_tests_properties(poco_variadic_function_calls_keep_the_stack_balanced PROPERTIES
+    PASS_REGULAR_EXPRESSION "poco_variadic_function_calls_keep_the_stack_balanced OK"
+    FAIL_REGULAR_EXPRESSION "FAIL:|Error"
+    TIMEOUT 30
+)
+
 # The public API version is 2.1.0: ?: is an additive language change.
 add_test(NAME poco_api_version_is_2_1_0 COMMAND $<TARGET_FILE:poco_cli> --version)
 set_tests_properties(poco_api_version_is_2_1_0 PROPERTIES
