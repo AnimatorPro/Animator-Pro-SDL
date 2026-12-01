@@ -17,6 +17,7 @@
 #include "memory.h"
 #include "pjassert.h"
 #include "tfile.h"
+#include "u8file.h"
 
 
 #ifdef USE_LFILE
@@ -128,7 +129,15 @@ static bool xfopen_fault(const char* real_path, enum XReadWriteMode mode)
 	return strcmp(fault, real_path) == 0;
 }
 
+static XFILE* xfopen_as(const char* path, enum XReadWriteMode mode, bool utf8);
+
 XFILE* xfopen(const char* path, enum XReadWriteMode mode)
+{
+	return xfopen_as(path, mode, false);
+}
+
+/* utf8: the path is UTF-8 (pj_fopen_utf8), not in the C library's encoding. */
+static XFILE* xfopen_as(const char* path, enum XReadWriteMode mode, bool utf8)
 {
 	XFILE* xf;
 	const char* str;
@@ -180,7 +189,12 @@ XFILE* xfopen(const char* path, enum XReadWriteMode mode)
 		pj_free(xf);
 		return NULL;
 	}
+#ifdef USE_LFILE
+	(void)utf8;
 	xf->rf = real_fopen(real_path, str);
+#else
+	xf->rf = utf8 ? pj_fopen_utf8(real_path, str) : real_fopen(real_path, str);
+#endif
 	if (!xf->rf) {
 		pj_free(xf);
 		return NULL;
@@ -344,6 +358,25 @@ Errcode xffopen(const char* path, XFILE** pxf, enum XReadWriteMode mode)
 	}
 
 	*pxf = xfopen(path, mode);
+	if (*pxf == NULL) {
+		return xffile_error();
+	}
+	return Success;
+}
+
+Errcode xffopen_utf8(const char* path, XFILE** pxf, enum XReadWriteMode mode)
+{
+	if (!pj_assert(path != NULL)) {
+		return Err_bad_input;
+	}
+	if (!pj_assert(pxf != NULL)) {
+		return Err_bad_input;
+	}
+	if (!pj_assert(XREADONLY <= mode && mode <= XREADWRITE_CLOBBER)) {
+		return Err_bad_input;
+	}
+
+	*pxf = xfopen_as(path, mode, true);
 	if (*pxf == NULL) {
 		return xffile_error();
 	}

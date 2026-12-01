@@ -19,6 +19,7 @@
 
 #include "jimk.h"
 #include "sdl_pdr.h"
+#include "u8file.h"
 
 // ---------------------------------------------------------------------------
 static SDL_Surface* sdlpdr_load_png(const char* path)
@@ -113,8 +114,8 @@ static bool sdlpdr_save_png(SDL_Surface* surface, const char* path)
 		return false;
 	}
 
-	// Open file for writing
-	fp = fopen(path, "wb");
+	// Open file for writing (the path is UTF-8)
+	fp = pj_fopen_utf8(path, "wb");
 	if (!fp) {
 		return false;
 	}

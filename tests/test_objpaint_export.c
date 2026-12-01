@@ -19,6 +19,7 @@
 
 #include "cmap.h"
 #include "flx.h"
+#include "gif_lib.h"
 #include "jfile.h"
 #include "miniz.h"
 #include "op_fixture.h"
@@ -648,6 +649,90 @@ MU_TEST(failed_picture_write_is_reported_only_by_the_script)
 #endif
 }
 
+/* The PNG, GIF and PCX writers open UTF-8 paths (pj_fopen_utf8): a script's
+ * PicSave to a name with non-ASCII characters writes the picture, and the
+ * GIF, written through giflib's callback, decodes to the screen's indices. */
+MU_TEST(picture_writers_write_to_utf8_names)
+{
+	static const char* const exts[] = {"gif", "pcx", "png"};
+	char script[1024];
+	char path[1100];
+	char body[4096];
+	unsigned char* data;
+	size_t n;
+	int i, x, y, err = 0, bad = 0;
+	GifFileType* gif;
+	Png png;
+
+	mu_check(start() == 0);
+	undo_fixture_draw_pattern(3);
+	add_picture_drivers();
+	snprintf(body, sizeof(body),
+			 "int save(char *ext)\n"
+			 "{\n"
+			 "\tchar path[1100];\n"
+			 "\tint err;\n"
+			 "\tsprintf(path, \"%%s/pic \xc3\xa9.%%s\", \"%s\", ext);\n"
+			 "\terr = PicDriverDetect(path);\n"
+			 "\tif (err >= 0)\n"
+			 "\t\terr = PicSave(path, GetPicScreen());\n"
+			 "\treturn err;\n"
+			 "}\n"
+			 "int main()\n"
+			 "{\n"
+			 "\tif (save(\"gif\") < 0 || save(\"pcx\") < 0 || save(\"png\") < 0)\n"
+			 "\t\treturn 1;\n"
+			 "\treturn 0;\n"
+			 "}\n",
+			 undo_fixture_dir());
+	snprintf(script, sizeof(script), "%s", at("save_utf8.poc"));
+	mu_check(op_fixture_text(script, body) == 0);
+	mu_check(qrun_pocofile(script, false) >= Success);
+
+	for (i = 0; i < 3; i++) {
+		snprintf(path, sizeof(path), "%s/pic \xc3\xa9.%s", undo_fixture_dir(), exts[i]);
+		data = slurp(path, &n);
+		mu_check(data != NULL && n > 128);
+		if (data != NULL && i == 1) {
+			mu_assert_int_eq(10, data[0]); /* PCX magic */
+		}
+		free(data);
+	}
+
+	snprintf(path, sizeof(path), "%s/pic \xc3\xa9.gif", undo_fixture_dir());
+	gif = DGifOpenFileName(path, &err);
+	mu_check(gif != NULL);
+	if (gif != NULL) {
+		mu_assert_int_eq(GIF_OK, DGifSlurp(gif));
+		mu_assert_int_eq(vb.pencel->width, gif->SWidth);
+		mu_assert_int_eq(vb.pencel->height, gif->SHeight);
+		for (y = 0; y < gif->SHeight; y++) {
+			for (x = 0; x < gif->SWidth; x++) {
+				if (gif->SavedImages[0].RasterBits[y * gif->SWidth + x] !=
+					pj_get_dot(vb.pencel, x, y)) {
+					bad++;
+				}
+			}
+		}
+		mu_assert_int_eq(0, bad);
+		DGifCloseFile(gif, &err);
+	}
+
+	snprintf(path, sizeof(path), "%s/pic \xc3\xa9.png", undo_fixture_dir());
+	mu_assert_int_eq(0, read_png(path, &png));
+	mu_assert_int_eq(vb.pencel->width, png.w);
+	bad = 0;
+	for (y = 0; y < png.h; y++) {
+		for (x = 0; x < png.w; x++) {
+			if (png.pixels[y * png.w + x] != pj_get_dot(vb.pencel, x, y)) {
+				bad++;
+			}
+		}
+	}
+	mu_assert_int_eq(0, bad);
+	free(png.pixels);
+}
+
 MU_TEST_SUITE(objpaint_export_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -659,6 +744,7 @@ MU_TEST_SUITE(objpaint_export_suite)
 	MU_RUN_TEST(export_to_a_directory_with_a_non_ascii_name_leaves_the_originals);
 	MU_RUN_TEST(export_into_an_unwritable_directory_fails_and_writes_nothing);
 	MU_RUN_TEST(failed_picture_write_is_reported_only_by_the_script);
+	MU_RUN_TEST(picture_writers_write_to_utf8_names);
 }
 
 int main(void)

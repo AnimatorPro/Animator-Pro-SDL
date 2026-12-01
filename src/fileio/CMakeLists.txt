@@ -60,6 +60,7 @@ set(JFUTILS_SRC_FILES
 	)
 
 set(XFILE_SRC_FILES
+	u8file.c
 	xfile.c
 	)
 

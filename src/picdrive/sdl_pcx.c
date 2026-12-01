@@ -70,7 +70,7 @@ static bool sdlpdr_save_pcx(SDL_Surface* surface, const char* path)
 	height = surface->h;
 
 	/* Open output file */
-	err = xffopen(path, &out, XWRITEONLY);
+	err = xffopen_utf8(path, &out, XWRITEONLY); /* the path is UTF-8 */
 	if (err != Success) {
 		return false;
 	}

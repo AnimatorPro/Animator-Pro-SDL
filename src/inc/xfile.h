@@ -61,6 +61,8 @@ extern int xferror(XFILE* xf);
 extern int xerrno(void);
 
 extern Errcode xffopen(const char* path, XFILE** pxf, enum XReadWriteMode mode);
+/* xffopen() for a UTF-8 path (see pj_fopen_utf8 in u8file.h). */
+extern Errcode xffopen_utf8(const char* path, XFILE** pxf, enum XReadWriteMode mode);
 extern Errcode xffclose(XFILE** pfp);
 extern Errcode xffread(XFILE* xf, void* buf, size_t size);
 extern Errcode xffwrite(XFILE* xf, void* buf, size_t size);
