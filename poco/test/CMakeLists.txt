@@ -138,6 +138,8 @@ add_test(
 set_tests_properties(poco_pp_line_endings PROPERTIES TIMEOUT 20)
 # The nesting check refuses runaway nesting and accepts ordinary nesting,
 # also under ASan with detect_stack_use_after_return (harmless elsewhere).
+# The accepted depths are those every build allows until n-07-07 raises the
+# limits (see nesting/verify-nesting.cmake).
 foreach(_mode accept reject)
     foreach(_uar "" _asan_uar)
         set(_name "poco_nesting_${_mode}${_uar}")
