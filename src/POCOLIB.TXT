@@ -484,7 +484,8 @@ ErrCode ModeUndoStep(void);
  *      grey state.
  *  ModeString: the text of key in <name>_text copied to buf; its length,
  *      or an error (buf holds what fitted if it was too long).
- *  ModeStatus: the panel's status line.
+ *  ModeStatus: the panel's status line; text longer than the space after
+ *      the buttons ends in "...".
  *  ModeUndoStep: under MODE_UNDO_LIVE, makes what the current callback draws
  *      from here on one undo step; an error outside a callback or if the
  *      snapshot failed (then leave the frame alone).

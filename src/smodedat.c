@@ -37,9 +37,11 @@
 static void smode_go_tool(Button* b);
 static void script_button_feel(Button* b);
 static void see_title(Button* b);
+static void see_status(Button* b);
 
 static char panel_title[TITLE_SIZE];
-static char title_shown[TITLE_SIZE + 4]; /* as last drawn: fitted to the bar */
+static char title_shown[TITLE_SIZE + 4];   /* as last drawn: fitted to the bar */
+static char status_shown[STATUS_SIZE + 4]; /* as last drawn: fitted to its slot */
 static char panel_status[STATUS_SIZE];
 
 /* The script's buttons, by id - 1. */
@@ -59,7 +61,7 @@ static Button smode_status_sel = MB_INIT1(
 	NOCHILD,
 	0, ROW_H, ROW_LEFT, ROW3_Y, /* w,h,x,y: laid out by smode_panel_load */
 	panel_status,
-	black_ltext,
+	see_status,
 	NOFEEL,
 	NOOPT,
 	NOGROUP,0,
@@ -264,8 +266,8 @@ static int title_room(const Button* b)
 	return b->width + b->height - 5 - 2 * closer;
 }
 
-/* title, or as much of it as fits followed by "...", into out. */
-static void fit_title(Vfont* f, int room, const char* title, char* out, size_t size)
+/* text, or as much of it as fits followed by "...", into out. */
+static void fit_text(Vfont* f, int room, const char* title, char* out, size_t size)
 {
 	size_t len;
 
@@ -287,9 +289,22 @@ static void see_title(Button* b)
 {
 	char* full = b->datme;
 
-	fit_title(b->root->font, title_room(b), panel_title, title_shown, sizeof(title_shown));
+	fit_text(b->root->font, title_room(b), panel_title, title_shown, sizeof(title_shown));
 	b->datme = title_shown;
 	see_titlebar(b);
+	b->datme = full;
+}
+
+/* The status line, left-aligned as black_ltext draws it, with text too
+ * long for its slot cut short visibly. */
+static void see_status(Button* b)
+{
+	char* full = b->datme;
+	int room = b->width - (fchar_spacing(b->root->font, " ") >> 1) - 2;
+
+	fit_text(b->root->font, room, panel_status, status_shown, sizeof(status_shown));
+	b->datme = status_shown;
+	black_ltext(b);
 	b->datme = full;
 }
 
@@ -407,6 +422,7 @@ void smode_panel_free(void)
 	panel_title[0] = '\0';
 	title_shown[0] = '\0';
 	panel_status[0] = '\0';
+	status_shown[0] = '\0';
 	layout_row3();
 }
 
@@ -489,4 +505,9 @@ const char* smode_panel_title(void)
 const char* smode_panel_title_shown(void)
 {
 	return title_shown;
+}
+
+const char* smode_panel_status_shown(void)
+{
+	return status_shown;
 }

@@ -217,6 +217,8 @@ const char* smode_panel_title(void);
 /* The title as the panel last drew it: in full, or cut short with "..."
  * where the title bar is too narrow for it. */
 const char* smode_panel_title_shown(void);
+/* The status line as last drawn: in full, or cut short with "...". */
+const char* smode_panel_status_shown(void);
 
 /* Called at the top of a builtin a session can't allow: those that change
  * the flic's size, frame count or file, run another program, or open an

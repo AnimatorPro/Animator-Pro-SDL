@@ -31,6 +31,6 @@ b2 "Push"
 
 NameString modedemo_text
 {
-hello "Try the Demo menu, the buttons, X"
+hello "Try the Demo menu, buttons, X key"
 ask "Pick a colour"
 }
