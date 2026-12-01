@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "op_paint.h"
 #include "rastcall.h"
 
 void op_view_init(OpView* v)
@@ -34,6 +35,7 @@ void op_view_init(OpView* v)
 	v->active_wire_rgb = OP_ACTIVE_WIRE_RGB;
 	v->part_kind = OBJ_PART_GROUP;
 	v->part_ix = -1;
+	v->glancing_cutoff = OP_GLANCING_CUTOFF;
 	op_camera_init(&v->camera);
 }
 
@@ -214,6 +216,15 @@ Errcode op_view_set_option(OpView* v, int option, double value)
 			return Success;
 		case OBJ_OPT_ACTIVE_WIRE_RGB:
 			return rgb_value(value, &v->active_wire_rgb) ? Success : Err_bad_input;
+		case OBJ_OPT_PAINT_BACKFACES:
+			v->paint_backfaces = value != 0.0;
+			return Success;
+		case OBJ_OPT_GLANCING_CUTOFF:
+			if (!(value >= 0.0 && value <= 90.0)) {
+				return Err_bad_input;
+			}
+			v->glancing_cutoff = value;
+			return Success;
 		default: /* OBJ_OPT_CAMERA_PLACED is read only */
 			return Err_bad_input;
 	}
@@ -246,6 +257,10 @@ double op_view_get_option(const OpView* v, int option)
 			return v->isolate ? 1.0 : 0.0;
 		case OBJ_OPT_ACTIVE_WIRE_RGB:
 			return (double)v->active_wire_rgb;
+		case OBJ_OPT_PAINT_BACKFACES:
+			return v->paint_backfaces ? 1.0 : 0.0;
+		case OBJ_OPT_GLANCING_CUTOFF:
+			return v->glancing_cutoff;
 		default:
 			return -1.0;
 	}
@@ -495,6 +510,7 @@ void op_view_frame_changed(OpView* v, OpModel* m, int frame_ix, const Cmap* cmap
 						  (uint32_t)tex->pal[i][2];
 		}
 	}
+	op_paint_rebuild_to_active(m, v->active);
 	op_view_flush(v, m);
 }
 

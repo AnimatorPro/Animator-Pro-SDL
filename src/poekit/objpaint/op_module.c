@@ -13,9 +13,9 @@
  * the FLIC's frames (op_texture.c): one frame per texture, all of one size.
  *
  * The view ops draw the texture view and the 3D view (op_view.c,
- * op_raster.c) and give the brush ring's footprint; the painting ones are
- * stubs for now.  They are plain C and
- * never call into Poco. */
+ * op_raster.c), give the brush ring's footprint, and the 3D view's index
+ * image and a stroke's paint mask (op_paint.c); the bake and the index
+ * pick are stubs for now.  They are plain C and never call into Poco. */
 #include "op_module.h"
 
 #include <stddef.h>
@@ -26,6 +26,7 @@
 #include "op_camera.h"
 #include "op_file.h"
 #include "op_model.h"
+#include "op_paint.h"
 #include "op_view.h"
 #include "rastcall.h"
 #include "smode.h"
@@ -53,7 +54,9 @@ struct OpView* op_module_view(void)
  * View ops
  *
  * render, texture_changed, frame_changed and brush_footprint keep, draw
- * and read the views (op_view.c); the 3D painting ops are stubs still.
+ * and read the views (op_view.c); render_index and stroke_begin make the
+ * index image and the paint mask (op_paint.c); stroke_bake and pick_index
+ * are stubs still.
  *--------------------------------------------------------------------------*/
 
 static void op_render(void* ud, int view, int kind, const AniModeDirect* out,
@@ -67,19 +70,20 @@ static void op_render(void* ud, int view, int kind, const AniModeDirect* out,
 static void op_render_index(void* ud, int view, Rcel* target, Pixel fill)
 {
 	(void)ud;
-	(void)view;
-	if (target != NULL) {
-		pj_set_rast(target, fill);
+	if (view != SMODE_VIEW_PROXY) {
+		if (target != NULL) {
+			pj_set_rast(target, fill);
+		}
+		return;
 	}
+	op_view_flush(&op_mod.view, &op_mod.model);
+	op_paint_render_index(&op_mod.view, &op_mod.model, target, fill);
 }
 
 static bool op_stroke_begin(void* ud, int x, int y, Bitmap* paint_mask)
 {
 	(void)ud;
-	(void)x;
-	(void)y;
-	(void)paint_mask;
-	return false;
+	return op_paint_stroke_begin(&op_mod.view, &op_mod.model, x, y, paint_mask);
 }
 
 static int op_stroke_bake(void* ud, Rcel* before, Rcel* after, const Rectangle* rect, Rcel* texture,

@@ -1100,6 +1100,80 @@ MU_TEST(brush_footprint_op_reads_the_proxy_views_last_render)
 												 1, 0, 0, p, 4));
 }
 
+/* The 3D painting ops on the fixture quad: A (texture 0, the frame) on one
+ * triangle, B on the other. */
+MU_TEST(paint_ops_give_the_proxy_views_index_image_and_stroke_mask)
+{
+	static UBYTE ipix[VW * VH];
+	static UBYTE mbits[Bitmap_bpr(VW) * VH];
+	Rcel img;
+	Bitmap mk;
+	Rasthdr spec;
+	const OpRaster* r;
+	int x, y, ax = -1, ay = -1, bx = -1, by = -1, far = 0;
+
+	mu_check(quad_session(4, 4, 0));
+	drain_full(0);
+	CALL(FnIII, "ObjFrame")(SMODE_VIEW_PROXY, OBJ_PART_GROUP, -1);
+	svc_ops->render(svc_ud, SMODE_VIEW_PROXY, SMODE_VIEW_PROXY, &out, NULL, SMODE_RENDER_CLEAN);
+	r = op_module_view()->raster;
+	mu_check(r != NULL && r->w == VW && r->h == VH);
+
+	memset(&img, 0, sizeof(img));
+	img.width = VW;
+	img.height = VH;
+	img.pdepth = 8;
+	img.aspect_dx = img.aspect_dy = 1;
+	pj_build_bytemap((Rasthdr*)&img, (Raster*)&img, ipix);
+	svc_ops->render_index(svc_ud, SMODE_VIEW_PROXY, &img, 9);
+	for (y = 0; y < VH; y++) {
+		for (x = 0; x < VW; x++) {
+			size_t i = (size_t)y * VW + (size_t)x;
+			int dx, dy, near = 0;
+
+			if (r->item[i] == 1) {
+				/* A's pixels hold the frame's texel, exactly */
+				mu_assert_int_eq((int)pj_get_dot((Raster*)&frame, r->texel[i * 2],
+												 r->texel[i * 2 + 1]),
+								 (int)pj_get_dot((Raster*)&img, x, y));
+				ax = x;
+				ay = y;
+			} else if (r->item[i] == 2) {
+				bx = x;
+				by = y;
+			}
+			for (dy = -4; dy <= 4; dy++) {
+				for (dx = -4; dx <= 4; dx++) {
+					near |= x + dx >= 0 && x + dx < VW && y + dy >= 0 && y + dy < VH &&
+							r->item[(size_t)(y + dy) * VW + (size_t)(x + dx)] != 0;
+				}
+			}
+			if (!near) {
+				mu_assert_int_eq(9, (int)pj_get_dot((Raster*)&img, x, y));
+				far++;
+			}
+		}
+	}
+	mu_check(ax >= 0 && bx >= 0 && far > 0);
+
+	memset(&spec, 0, sizeof(spec));
+	spec.width = VW;
+	spec.height = VH;
+	spec.pdepth = 1;
+	spec.aspect_dx = spec.aspect_dy = 1;
+	memset(&mk, 0, sizeof(mk));
+	pj_build_bitmap(&spec, (Raster*)&mk, mbits);
+	memset(mbits, 0, sizeof(mbits));
+	mu_check(svc_ops->stroke_begin(svc_ud, ax, ay, &mk));
+	mu_check(pj_get_dot((Raster*)&mk, ax, ay) == 0);
+	mu_check(pj_get_dot((Raster*)&mk, bx, by) != 0);
+	memset(mbits, 0, sizeof(mbits));
+	mu_check(!svc_ops->stroke_begin(svc_ud, bx, by, &mk));
+	/* the texture view has no index image */
+	svc_ops->render_index(svc_ud, SMODE_VIEW_TEXTURE, &img, 5);
+	mu_assert_int_eq(5, (int)pj_get_dot((Raster*)&img, ax, ay));
+}
+
 MU_TEST_SUITE(view_unit_suite)
 {
 	MU_SUITE_CONFIGURE(&view_setup, &view_teardown);
@@ -1124,6 +1198,7 @@ MU_TEST_SUITE(view_ops_suite)
 	MU_RUN_TEST(frame_changed_switches_active_texture_and_rebuilds_rgb);
 	MU_RUN_TEST(obj_pick_and_set_active_part_builtins);
 	MU_RUN_TEST(brush_footprint_op_reads_the_proxy_views_last_render);
+	MU_RUN_TEST(paint_ops_give_the_proxy_views_index_image_and_stroke_mask);
 }
 
 int test_view_run(void)

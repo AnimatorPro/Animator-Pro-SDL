@@ -16,7 +16,7 @@ void check_int(int expected, int actual)
 
 void test_ObjModuleVersion()
 {
-	check_int(7, ObjModuleVersion());
+	check_int(8, ObjModuleVersion());
 }
 
 void test_ObjProbePixel()
@@ -31,7 +31,7 @@ void test_ObjViewAttach_without_a_session()
 	/* no session: no service, nothing registered, and the module goes on */
 	check_int(0, ObjViewAttach());
 	check_int(0, ObjViewAttach());
-	check_int(7, ObjModuleVersion());
+	check_int(8, ObjModuleVersion());
 }
 
 void test_camera_builtins_without_a_session()
@@ -58,6 +58,18 @@ void test_parts_without_a_render()
 	check_int(0, (int)ObjGetOption(10));	/* OBJ_OPT_ISOLATE */
 }
 
+void test_paint_options()
+{
+	/* 3D painting: back faces protected, glancing cutoff 80 degrees */
+	check_int(0, (int)ObjGetOption(12));	/* OBJ_OPT_PAINT_BACKFACES */
+	check_int(80, (int)ObjGetOption(13));	/* OBJ_OPT_GLANCING_CUTOFF */
+	ObjSetOption(13, 95.0);	/* out of range: unchanged */
+	check_int(80, (int)ObjGetOption(13));
+	ObjSetOption(13, 90.0);
+	check_int(90, (int)ObjGetOption(13));
+	ObjSetOption(13, 80.0);
+}
+
 int main()
 {
 	test_ObjModuleVersion();
@@ -65,5 +77,6 @@ int main()
 	test_ObjViewAttach_without_a_session();
 	test_camera_builtins_without_a_session();
 	test_parts_without_a_render();
+	test_paint_options();
 	return errors;
 }

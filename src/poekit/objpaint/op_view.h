@@ -42,6 +42,10 @@
 #define OBJ_OPT_CAMERA_PLACED 9
 #define OBJ_OPT_ISOLATE 10 /* 3D view: only the active part (1) */
 #define OBJ_OPT_ACTIVE_WIRE_RGB 11 /* the active part's wire colour */
+#define OBJ_OPT_PAINT_BACKFACES 12 /* 3D painting reaches back faces (1) */
+/* 3D painting: faces seen at more than this angle (degrees, 0 .. 90) from
+ * their normal are protected; 90 turns the test off. */
+#define OBJ_OPT_GLANCING_CUTOFF 13
 
 /* ObjPartCount, ObjSetActivePart, ObjPick kinds. */
 #define OBJ_PART_GROUP OP_PART_GROUP
@@ -53,8 +57,23 @@
 #define OP_DOT_RGB 0xFF0000u
 #define OP_SURROUND_RGB 0x303030u
 
+/* The glancing cutoff's default (design 7.3), degrees. */
+#define OP_GLANCING_CUTOFF 80.0
+
 /* Vertex dots are drawn from this zoom up; they are 3 x 3. */
 #define OP_DOT_MIN_SCALE 4
+
+/* Where a 3D stroke first touched the model (op_paint_stroke_begin): the
+ * pen-down pixel, its triangle, the triangle's unit normal and the point
+ * the view ray through the pixel centre meets its plane, in model
+ * coordinates. */
+typedef struct OpStrokeHit {
+	bool valid;
+	int x, y;
+	uint32_t tri;
+	double normal[3];
+	double point[3];
+} OpStrokeHit;
 
 typedef struct OpView {
 	int active; /* texture index of the current frame, -1 for none */
@@ -68,6 +87,9 @@ typedef struct OpView {
 	int part_kind, part_ix; /* the active part; part_ix -1 for none */
 	OpCamera camera; /* the 3D view's */
 	OpRaster* raster; /* the 3D view's buffers; NULL: it shows the surround */
+	bool paint_backfaces;
+	double glancing_cutoff; /* degrees */
+	OpStrokeHit hit;        /* the current 3D stroke's first touch */
 	/* pencel rectangle changed since it was last read */
 	Rcel* pending_src;
 	int pend_x0, pend_y0, pend_x1, pend_y1; /* x1 <= x0: nothing */
@@ -131,8 +153,9 @@ Errcode op_view_set_state(OpView* v, const char* state);
 void op_view_texture_changed(OpView* v, Rcel* src, const Rectangle* rect);
 
 /* frame_changed: frame_ix's texture becomes the active one, its palette and
- * rgb[] are rebuilt from cmap, and what changed is read into its shadow
- * copy. */
+ * rgb[] are rebuilt from cmap, every texture's to_active[] is rebuilt for
+ * that palette (op_paint_rebuild_to_active), and what changed is read into
+ * its shadow copy. */
 void op_view_frame_changed(OpView* v, OpModel* m, int frame_ix, const Cmap* cmap);
 
 /* Read what changed into the active texture's shadow copy (allocating it if

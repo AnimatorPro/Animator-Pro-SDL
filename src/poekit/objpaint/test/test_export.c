@@ -730,7 +730,7 @@ MU_TEST(export_builtins_write_through_the_binding_table)
 	put("m.mtl", REWRITE_MTL);
 
 	desc->initialize(NULL, &data);
-	mu_assert_int_eq(7, ((VersionFn)binding("ObjModuleVersion"))());
+	mu_assert_int_eq(8, ((VersionFn)binding("ObjModuleVersion"))());
 	obj_load = (LoadFn)binding("ObjLoad");
 	set_export_path = (SetExportFn)binding("ObjTextureSetExportPath");
 	rewrite = (RewriteFn)binding("ObjMtlRewrite");

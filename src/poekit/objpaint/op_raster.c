@@ -258,6 +258,14 @@ static const OpTexture* tri_texture(const OpModel* m, const OpTri* t, int slot, 
 	return &m->textures[ix];
 }
 
+uint32_t op_raster_flat_rgb(const OpModel* m, const OpTri* t)
+{
+	uint32_t rgb;
+
+	tri_texture(m, t, OP_SLOT_KD, &rgb);
+	return rgb;
+}
+
 /* Plane equations of 1/w, u/w and v/w over the pixel grid of a w x h view
  * for corners c[i] (clip x, y, w at [0], [1], [3]) with texel coordinates
  * u[i], v[i].  With rows (x_i, y_i, w_i) of M, a quantity f/w at NDC (X, Y)
@@ -712,6 +720,7 @@ Errcode op_raster_render(OpRaster* r, const OpModel* m, const float mvp[16],
 
 	for (i = 0; i < 16; i++) {
 		M[i] = (double)mvp[i];
+		r->mvp[i] = M[i];
 	}
 	for (i = 0; i < m->pos_count; i++) {
 		const OpVec3* p = &m->pos[i];

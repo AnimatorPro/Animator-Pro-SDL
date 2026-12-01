@@ -306,6 +306,7 @@ int test_view_run(void);   /* test_view.c */
 int test_export_run(void); /* test_export.c */
 int test_raster_run(void); /* test_raster.c */
 int test_camera_run(void); /* test_camera.c */
+int test_paint_run(void);  /* test_paint.c */
 
 int main(void)
 {
@@ -322,5 +323,6 @@ int main(void)
 	failures += test_export_run();
 	failures += test_raster_run();
 	failures += test_camera_run();
+	failures += test_paint_run();
 	return failures != 0;
 }

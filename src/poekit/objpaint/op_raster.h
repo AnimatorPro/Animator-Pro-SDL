@@ -134,6 +134,7 @@ typedef struct OpRaster {
 	double* scr; /* 3 per position: screen x, y and 1/w, for op_raster_wire */
 	uint32_t scr_cap;
 	uint32_t wire_edges, wire_dots; /* drawn by the last op_raster_wire */
+	double mvp[16]; /* the last render's, for the view rays of 3D painting */
 } OpRaster;
 
 void op_raster_init(OpRaster* r);
@@ -152,6 +153,11 @@ void op_raster_default_opts(OpRasterOpts* o);
  * non-finite coordinates, no area) are skipped. */
 Errcode op_raster_render(OpRaster* r, const OpModel* m, const float mvp[16],
 						 const AniModeDirect* out, const OpRasterOpts* o);
+
+/* The colour triangle t of m is drawn in when it samples no texture: its
+ * material's Kd, or OP_NO_UV_RGB for a face without UVs (or with a
+ * material m does not have). */
+uint32_t op_raster_flat_rgb(const OpModel* m, const OpTri* t);
 
 /* The setup of triangle tri from the last render, NULL when it was not
  * drawn (culled, clipped away, skipped) or out of range. */
