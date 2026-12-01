@@ -319,6 +319,7 @@ static Errcode po_alloc_screen(Popot* p, int w, int h)
 	p->min = p->max = NULL;
 
 	if ((err = valloc_anycel(&p->pt, w, h)) < Success) {
+		p->pt = NULL;
 		pj_free(r);
 		return (err);
 	}

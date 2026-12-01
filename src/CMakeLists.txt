@@ -418,6 +418,15 @@ target_link_libraries(
 			TIMEOUT 30
 		)
 
+		# Without a display AllocScreen must fail with an error, not crash
+		# matching a screen that does not exist (celalloc.c, vb.cel_a NULL).
+		add_test(
+			NAME ani_poco_alloc_screen_headless
+			COMMAND $<TARGET_FILE:ani_poco_registration>
+				${CMAKE_CURRENT_SOURCE_DIR}/test/ani_poco_registration/alloc_screen_headless.poc
+		)
+		set_tests_properties(ani_poco_alloc_screen_headless PROPERTIES TIMEOUT 30)
+
 		# Verify the built Poco-enabled Animator runtime.  Its no-Poco dependency
 		# configures a separate Animator build; this verifier checks the installed
 		# generic/Ani module locations and the category inventory.
