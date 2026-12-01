@@ -194,11 +194,11 @@ static PO_NOINLINE int take_argument(Poco_cb* pcb, Func_frame* fff, Call_args* c
 				ca->variadic_tail->next = variadic_type;
 			}
 			ca->variadic_tail = variadic_type;
+		} else {
+			/* A Poco function's variadic argument is pushed as its own
+			 * type, so the call pops its own size. */
+			ca->this_param_size = po_get_param_size(pcb, exp->ctc.ido_type, false);
 		}
-		/* A Poco function's variadic argument counts the size of the
-		 * argument before it, not its own: a known bug, kept here so that
-		 * calls compile as they always have.  The call pops the wrong amount
-		 * when the two sizes differ. */
 	} else {
 		/* A C aggregate is represented on the VM stack by its bounded lvalue
 		 * address.  po_ffi_call() copies the bytes into call-owned storage

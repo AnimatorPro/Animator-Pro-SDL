@@ -755,3 +755,6 @@ Changes made in each Poco version...
                     > A pointer that is not itself an lvalue can be indexed,
                       eg (c ? p : q)[i].
                     > POCO_API_VERSION is 2.1.0.
+                    > A call to a variadic Poco function pops exactly what it
+                      pushed: each variadic argument counted the size of the
+                      argument before it, so v(1, 2, 3.0) left stack behind.
