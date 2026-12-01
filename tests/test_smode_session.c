@@ -133,12 +133,40 @@ static bool file_holds(const char* path, const char* text)
 	return strcmp(buf, text) == 0;
 }
 
+/* Write the companion .mu a mode needs (a one-item "Pull <mode>") next to
+ * the script at path, for the mode the script's EnterMode() names. */
+static int write_companion_mu(const char* path, const char* text)
+{
+	static const char marker[] = "EnterMode(\"";
+	const char* start = strstr(text, marker);
+	const char* end;
+	char mu[1024];
+	char body[256];
+	char* dot;
+
+	if (start == NULL) {
+		return 0;
+	}
+	start += strlen(marker);
+	if ((end = strchr(start, '"')) == NULL || end == start || end - start >= 64) {
+		return 0;
+	}
+	snprintf(mu, sizeof(mu), "%s", path);
+	if ((dot = strrchr(mu, '.')) != NULL) {
+		*dot = '\0';
+	}
+	strncat(mu, ".mu", sizeof(mu) - strlen(mu) - 1);
+	snprintf(body, sizeof(body), "Pull %.*s\n{\n\"Mode\",100\n\t{\n\t\"Item\",101\n\t}\n}\n",
+			 (int)(end - start), start);
+	return write_file(mu, body);
+}
+
 static Errcode run_script(const char* name, const char* text)
 {
 	char path[1024];
 
 	fixture_path(path, sizeof(path), name);
-	if (write_file(path, text) < 0) {
+	if (write_file(path, text) < 0 || write_companion_mu(path, text) < 0) {
 		return Err_create;
 	}
 	return qrun_pocofile(path, false);

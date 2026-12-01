@@ -153,6 +153,11 @@ Errcode load_soft_pull(
 													   * May be NULL.  If present function should
 													   * finish by returning menu_dopull(mh) */
 
+/* load_soft_pull reading the soft-menu file sm instead of smu_sm. */
+Errcode load_soft_pull_from(struct softmenu* sm, struct menuhdr* mh, int subspace, char* name,
+							int muid, void (*selit)(struct menuhdr* mh, SHORT menuhit),
+							int (*enableit)(struct menuhdr* mh));
+
 typedef struct smu_name_scats {
 	char* name;
 

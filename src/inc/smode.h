@@ -47,11 +47,13 @@ void smode_request_exit(int code);
 void smode_request_restart(const char* arg);
 
 /* Run the recorded session against activation, whose main has returned
- * successfully: smode_begin(), the menu loop, smode_end().  The request is
- * consumed.  If the session ends with a restart request the argument is
- * copied to restart_arg (size bytes) and *restart is set. */
-Errcode smode_run_session(struct PocoActivation* activation, bool* restart, char* restart_arg,
-						  size_t size);
+ * successfully: smode_begin(), the menu loop, smode_end().  script_path is
+ * the script's file; the session's menu bar, panel labels and strings come
+ * from its companion .mu, the same path with the extension ".mu".  The
+ * request is consumed.  If the session ends with a restart request the
+ * argument is copied to restart_arg (size bytes) and *restart is set. */
+Errcode smode_run_session(struct PocoActivation* activation, const char* script_path, bool* restart,
+						  char* restart_arg, size_t size);
 
 /* What smode_run_session runs in place of begin, menu loop and end.  Tests
  * install one to drive a session through smode_begin, smode_dispatch_* and
@@ -82,8 +84,10 @@ void smode_set_abort_check(Smode_abort_check check, void* data);
 #define SMODE_DIRTY_ALL 0x003F
 
 /* Open the session recorded by EnterMode() on activation: check the
- * script's callbacks, save the host state the session changes, install the
- * session's hooks, then call mode_enter.  Refused while a session or a
+ * script's callbacks, open the companion .mu and load its "Pull <name>" and
+ * "NameString <name>_panel", save the host state the session changes,
+ * install the session's hooks, then call mode_enter.  A missing .mu or one
+ * without the Pull is reported and no session starts.  Refused while a session or a
  * built-in editor is open.  A missing required callback or one of the wrong
  * shape is reported, by name and with the prototype expected, and no session
  * starts; nor does one whose mode_enter fails. */
@@ -122,6 +126,69 @@ bool smode_closing(void);
 
 /* Text of the last session error reported by smode_begin ("" if none). */
 const char* smode_last_error(void);
+
+/* The menu bar.  The session's pull-down is "Pull <name>" in the companion
+ * .mu; a selection calls mode_menu(id) with the item's number.  NULL when no
+ * session is open. */
+struct menuhdr;
+struct menuhdr* smode_pull(void);
+
+/* ModeSetChecked() / ModeSetDisabled(): remember an item's asterisk or grey
+ * state.  Applied to the pull-down each time it opens (an asterisk replaces
+ * the item text's first character, so a checkable item starts with a
+ * space).  Ids the .mu does not have are ignored. */
+void smode_set_checked(int id, bool on);
+void smode_set_disabled(int id, bool off);
+
+/* What the pull-down does as it opens, before menu_dopull: apply the
+ * remembered states. */
+void smode_apply_pull_state(void);
+
+/* ModeString(): the text of key in "NameString <name>_text" of the
+ * companion .mu, copied to buf (size bytes).  Returns its length, or
+ * Err_too_big with as much as fits, or another error (Err_not_found) with
+ * buf empty. */
+int smode_string(const char* key, char* buf, int size);
+
+/* The session's key handler: the abort key, then mode_key, then the frame
+ * keys (Play excepted).  Reads icb as menu-loop key handlers do; true if
+ * the key was used. */
+bool smode_keys(void);
+
+/* The panel (smodedat.c): Tween's row of standard controls, then up to
+ * SMODE_PANEL_BUTTONS script buttons and a status line.  Labels come from
+ * "NameString <name>_panel { title "..." b1 "..." ... b8 "..." }"; a
+ * missing bN hides that button and a label starting with '*' makes it a
+ * toggle. */
+#define SMODE_PANEL_BUTTONS 8
+
+struct button;
+struct softmenu;
+extern struct menuhdr smode_menu;
+
+/* Load the panel's labels for mode name from sm and lay out its buttons;
+ * free them again. */
+Errcode smode_panel_load(struct softmenu* sm, const char* name);
+void smode_panel_free(void);
+
+/* Button id (1..SMODE_PANEL_BUTTONS), NULL if it is hidden or out of
+ * range. */
+struct button* smode_panel_button(int id);
+bool smode_panel_button_is_toggle(int id);
+bool smode_panel_button_on(int id);
+
+/* ModeSetButton() / ModeSetButtonDisabled() */
+void smode_panel_set_button(int id, bool on);
+void smode_panel_set_button_disabled(int id, bool off);
+
+/* A click on button id: a toggle flips first; then mode_button(id).  Not
+ * for a hidden or disabled button. */
+void smode_panel_press(int id);
+
+/* ModeStatus(): the panel's status line. */
+void smode_panel_set_status(const char* text);
+const char* smode_panel_status(void);
+const char* smode_panel_title(void);
 
 /* A PocoChainTo() left by a script that ran a session is not followed:
  * report it.  smode_chains_ignored() counts the reports. */

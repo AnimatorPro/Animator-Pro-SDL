@@ -87,6 +87,7 @@ enum muids {
 	BRUSH_MUID = 25,    /* brush selection menu */
 	COMPOS_MUID = 26,   /* composite menu */
 	SMODE_MUID = 27,    /* script mode panel menu */
+	SMODEP_MUID = 28,   /* script mode pulldown */
 };
 
 /* pic file IO settings */

@@ -27,6 +27,7 @@
 #include "render.h"
 #include "reqlib.h"
 #include "smode.h"
+#include "softmenu.h"
 #include "timemenu.h"
 #include "timesels.h"
 #include "tween.h"
@@ -39,10 +40,6 @@
 
 extern void po_init_abort_control(int abortable, void* handler);
 extern bool po_check_abort(void* data);
-
-/* The placeholder panel the session's menu loop runs (smodedat.c). */
-extern Menuhdr smode_menu;
-void smode_menu_set_title(const char* title);
 
 /* Which callbacks the script defines, resolved once at begin. */
 enum {
@@ -75,8 +72,18 @@ static const Smode_callback callbacks[SMODE_CB_COUNT] = {
 	{"mode_refresh", "void mode_refresh(int dirty)", false, false, 1},
 };
 
+/* ModeSetChecked / ModeSetDisabled states, by pull-down item. */
+#define SMODE_PULL_STATES 128
+
+typedef struct smode_pull_state {
+	SHORT id;
+	signed char checked;  /* -1: not set */
+	signed char disabled; /* -1: not set */
+} Smode_pull_state;
+
 typedef struct smode_session {
 	struct PocoActivation* activation;
+	char script_path[PATH_SIZE];
 	/* request recorded by EnterMode(), consumed when the session runs */
 	bool requested;
 	char name[SMODE_NAME_SIZE];
@@ -95,6 +102,14 @@ typedef struct smode_session {
 	bool exit_requested;
 	bool restart_requested;
 	char restart_arg[PATH_SIZE];
+	/* the companion .mu and what came from it */
+	Softmenu sm;
+	bool sm_open;
+	Menuhdr pull;
+	bool pull_loaded;
+	bool panel_loaded;
+	Smode_pull_state pull_states[SMODE_PULL_STATES];
+	int pull_state_count;
 	/* saved host state */
 	Minitime_data oflxdata;
 	struct pentool* optool;
@@ -238,11 +253,19 @@ static bool shape_is(const PocoTypeShape* shape, uint32_t base)
 		   shape->is_function == 0;
 }
 
-/* Is a return or parameter shape an int as Poco's int (char and short are
- * not: a script's Boolean is an int)? */
+/* Is a parameter shape Poco's int? */
 static bool shape_is_int(const PocoTypeShape* shape)
 {
 	return shape_is(shape, POCO_BASE_TYPE_INT);
+}
+
+/* Is a return shape an integer no wider than int?  Poco's Boolean is a
+ * char; such a result comes back promoted to an int. */
+static bool shape_is_int_result(const PocoTypeShape* shape)
+{
+	return shape_is(shape, POCO_BASE_TYPE_CHAR) || shape_is(shape, POCO_BASE_TYPE_UCHAR) ||
+		   shape_is(shape, POCO_BASE_TYPE_SHORT) || shape_is(shape, POCO_BASE_TYPE_USHORT) ||
+		   shape_is(shape, POCO_BASE_TYPE_INT) || shape_is(shape, POCO_BASE_TYPE_UINT);
 }
 
 /* Does the script's function have the callback's shape? */
@@ -258,7 +281,7 @@ static bool callback_shape_ok(struct PocoActivation* act, const Smode_callback* 
 	if (poco_activation_function_return_shape(act, cb->name, &shape) != POCO_STATUS_OK) {
 		return false;
 	}
-	if (cb->returns_int ? !shape_is_int(&shape) : !shape_is(&shape, POCO_BASE_TYPE_VOID)) {
+	if (cb->returns_int ? !shape_is_int_result(&shape) : !shape_is(&shape, POCO_BASE_TYPE_VOID)) {
 		return false;
 	}
 	for (i = 0; i < cb->int_params; ++i) {
@@ -526,6 +549,8 @@ static void install_hooks(void)
 	}
 	flxtime_data.clear_overlays = hook_clear_overlays;
 	flxtime_data.draw_overlays = hook_draw_overlays;
+	/* Flipping through a mode's frames is not animation: no Play. */
+	flxtime_data.play_it = NULL;
 	add_color_redraw(&color_rn);
 }
 
@@ -546,6 +571,202 @@ static bool editor_open(void)
 		   MENU_ISOPEN(&tmu_menu);
 }
 
+/*----------------------------------------------------------------------------
+ * The companion .mu: menu bar, panel labels, strings
+ *--------------------------------------------------------------------------*/
+
+static void smode_selit(Menuhdr* mh, SHORT hit)
+{
+	(void)mh;
+	smode_dispatch_menu(hit);
+}
+
+static int smode_dopull(Menuhdr* mh)
+{
+	smode_apply_pull_state();
+	return menu_dopull(mh);
+}
+
+static void close_companion(void)
+{
+	if (session.panel_loaded) {
+		smode_panel_free();
+		session.panel_loaded = false;
+	}
+	if (session.pull_loaded) {
+		smu_free_pull(&session.pull);
+		session.pull_loaded = false;
+	}
+	if (session.sm_open) {
+		smu_cleanup(&session.sm);
+		session.sm_open = false;
+	}
+	session.pull_state_count = 0;
+}
+
+/* Open the script's .mu and load the mode's pull-down and panel labels. */
+static Errcode open_companion(void)
+{
+	char path[PATH_SIZE];
+	char* suffix;
+	Errcode err;
+
+	if (strlen(session.script_path) + 4 > sizeof(path)) {
+		return Err_bad_input;
+	}
+	strcpy(path, session.script_path);
+	suffix = pj_get_path_suffix(path);
+	strcpy(suffix, ".mu");
+
+	if ((err = smu_init(&session.sm, path)) < Success) {
+		snprintf(last_error, sizeof(last_error), "%s: can't open the mode's menu file", path);
+		soft_continu_box("!%s", "smode_no_mu", path);
+		return Err_reported;
+	}
+	session.sm_open = true;
+	err = load_soft_pull_from(&session.sm, &session.pull, (int)strlen(session.name) + 2,
+							  session.name, SMODEP_MUID, smode_selit, smode_dopull);
+	if (err < Success) {
+		snprintf(last_error, sizeof(last_error), "%s: no Pull %s", path, session.name);
+		close_companion();
+		return Err_reported;
+	}
+	session.pull_loaded = true;
+	if ((err = smode_panel_load(&session.sm, session.name)) < Success) {
+		/* Already reported. */
+		snprintf(last_error, sizeof(last_error), "%s: bad NameString %s_panel", path, session.name);
+		close_companion();
+		return Err_reported;
+	}
+	session.panel_loaded = true;
+	return Success;
+}
+
+struct menuhdr* smode_pull(void)
+{
+	return session.open && session.pull_loaded ? &session.pull : NULL;
+}
+
+static Smode_pull_state* pull_state(int id)
+{
+	Smode_pull_state* st;
+	int i;
+
+	for (i = 0; i < session.pull_state_count; ++i) {
+		if (session.pull_states[i].id == id) {
+			return &session.pull_states[i];
+		}
+	}
+	if (session.pull_state_count >= SMODE_PULL_STATES) {
+		return NULL;
+	}
+	st = &session.pull_states[session.pull_state_count++];
+	st->id = (SHORT)id;
+	st->checked = -1;
+	st->disabled = -1;
+	return st;
+}
+
+void smode_set_checked(int id, bool on)
+{
+	Smode_pull_state* st;
+
+	if (!session.open || (st = pull_state(id)) == NULL) {
+		return;
+	}
+	st->checked = on ? 1 : 0;
+}
+
+void smode_set_disabled(int id, bool off)
+{
+	Smode_pull_state* st;
+
+	if (!session.open || (st = pull_state(id)) == NULL) {
+		return;
+	}
+	st->disabled = off ? 1 : 0;
+}
+
+/* The pull-down's item id, or NULL; unlike id_to_pull, quiet. */
+static Pull* find_item(Menuhdr* mh, SHORT id)
+{
+	Pull* p;
+	Pull* ip;
+
+	for (p = mh->mbs; p != NULL; p = p->next) {
+		if (p->id == id) {
+			return p;
+		}
+		if (p->children == NULL) {
+			continue;
+		}
+		for (ip = p->children->children; ip != NULL; ip = ip->next) {
+			if (ip->id == id) {
+				return ip;
+			}
+		}
+	}
+	return NULL;
+}
+
+void smode_apply_pull_state(void)
+{
+	Smode_pull_state* st;
+	Pull* item;
+	int i;
+
+	if (!session.open || !session.pull_loaded) {
+		return;
+	}
+	for (i = 0; i < session.pull_state_count; ++i) {
+		st = &session.pull_states[i];
+		if ((item = find_item(&session.pull, st->id)) == NULL) {
+			continue;
+		}
+		if (st->checked >= 0 && item->data != NULL && ((char*)item->data)[0] != '\0') {
+			pul_xflag(&session.pull, st->id, st->checked != 0);
+		}
+		if (st->disabled >= 0) {
+			set_pul_disable(&session.pull, st->id, st->disabled != 0);
+		}
+	}
+}
+
+int smode_string(const char* key, char* buf, int size)
+{
+	char symname[SMODE_NAME_SIZE + 8];
+	char* text = NULL;
+	Errcode err;
+	int len;
+
+	if (buf == NULL || size <= 0) {
+		return Err_bad_input;
+	}
+	buf[0] = '\0';
+	if (!session.open || !session.sm_open) {
+		return Err_not_found;
+	}
+	if (key == NULL) {
+		return Err_bad_input;
+	}
+	snprintf(symname, sizeof(symname), "%s_text", session.name);
+	/* Does not report: a missing key is the script's to handle. */
+	err = smu_load_name_text(&session.sm, symname, (char*)key, &text);
+	if (err < Success) {
+		return err == Err_not_enough_fields ? Err_not_found : err;
+	}
+	len = (int)strlen(text);
+	if (len >= size) {
+		memcpy(buf, text, (size_t)size - 1);
+		buf[size - 1] = '\0';
+		len = Err_too_big;
+	} else {
+		strcpy(buf, text);
+	}
+	smu_free_text(&text);
+	return len;
+}
+
 /* Put back what smode_begin changed. */
 static void restore_host(void)
 {
@@ -557,6 +778,7 @@ static void restore_host(void)
 	rezoom();
 	show_mp();
 	poco_activation_set_cancel_callback(session.activation, NULL, NULL);
+	close_companion();
 	session.dirty = 0;
 	session.open = false;
 	session.in_loop = false;
@@ -583,6 +805,9 @@ Errcode smode_begin(struct PocoActivation* activation)
 		return Err_reported;
 	}
 	if ((err = resolve_callbacks(activation, &have)) < Success) {
+		return err;
+	}
+	if ((err = open_companion()) < Success) {
 		return err;
 	}
 
@@ -694,7 +919,7 @@ Errcode smode_dispatch_click(int view, int x, int y, int buttons, int mods, bool
 
 /* Keys the panel did not take: abort, then the script, then the frame
  * keys. */
-static bool smode_keys(void)
+bool smode_keys(void)
 {
 	bool used;
 
@@ -706,6 +931,10 @@ static bool smode_keys(void)
 	if (JSTHIT(KEYHIT)) {
 		smode_dispatch_key(icb.inkey, icb.state, &used);
 		if (used || session.closing) {
+			return true;
+		}
+		if (icb.inkey == DARROW) {
+			/* The header's Play key: no Play in a session. */
 			return true;
 		}
 	}
@@ -721,10 +950,9 @@ static Errcode default_session(struct PocoActivation* activation)
 		return err;
 	}
 	if (!session.closing) {
-		smode_menu_set_title(session.name);
 		session.in_loop = true;
 		menu_to_quickcent(&smode_menu);
-		code = do_menuloop(vb.screen, &smode_menu, NULL, NULL, smode_keys);
+		code = do_menuloop(vb.screen, &smode_menu, NULL, &session.pull, smode_keys);
 		session.in_loop = false;
 		if (code < Success && session.result >= Success) {
 			session.result = (Errcode)code;
@@ -733,8 +961,8 @@ static Errcode default_session(struct PocoActivation* activation)
 	return smode_end();
 }
 
-Errcode smode_run_session(struct PocoActivation* activation, bool* restart, char* restart_arg,
-						  size_t size)
+Errcode smode_run_session(struct PocoActivation* activation, const char* script_path, bool* restart,
+						  char* restart_arg, size_t size)
 {
 	Errcode err;
 
@@ -752,6 +980,11 @@ Errcode smode_run_session(struct PocoActivation* activation, bool* restart, char
 		session.requested = false;
 		return Err_bad_input;
 	}
+	if (script_path == NULL || strlen(script_path) >= sizeof(session.script_path)) {
+		session.requested = false;
+		return Err_bad_input;
+	}
+	strcpy(session.script_path, script_path);
 
 	if (session_runner != NULL) {
 		err = session_runner(activation, session_runner_data);

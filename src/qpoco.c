@@ -434,7 +434,8 @@ static Errcode execute_poco(PocoVm* vm, PocoProgram* program, AniPocoDiagnosticS
 		/* Only a callback's own error is reported from here on. */
 		diagnostic->message[0] = '\0';
 		smode_set_reporter(report_session_failure, diagnostic);
-		err = smode_run_session(activation, &restart, restart_arg, sizeof(restart_arg));
+		err =
+			smode_run_session(activation, script_path, &restart, restart_arg, sizeof(restart_arg));
 		smode_set_reporter(NULL, NULL);
 		if (err < Success || !restart) {
 			/* Library cleanup can touch the flic; keep it inside the run. */

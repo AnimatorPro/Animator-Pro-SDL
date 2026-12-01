@@ -53,19 +53,80 @@ static void po_mode_invalidate(int dirty)
 	smode_invalidate((unsigned)dirty);
 }
 
+/*****************************************************************************
+ * void ModeSetChecked(int id, Boolean on)
+ *	Asterisk on the menu bar item id (its text starts with a space for it).
+ ****************************************************************************/
+static void po_mode_set_checked(int id, int on)
+{
+	smode_set_checked(id, on != 0);
+}
+
+/*****************************************************************************
+ * void ModeSetDisabled(int id, Boolean off)
+ *	Grey out the menu bar item id.
+ ****************************************************************************/
+static void po_mode_set_disabled(int id, int off)
+{
+	smode_set_disabled(id, off != 0);
+}
+
+/*****************************************************************************
+ * void ModeSetButton(int id, Boolean on)
+ *	Highlight panel button id (1-8).
+ ****************************************************************************/
+static void po_mode_set_button(int id, int on)
+{
+	smode_panel_set_button(id, on != 0);
+}
+
+/*****************************************************************************
+ * void ModeSetButtonDisabled(int id, Boolean off)
+ ****************************************************************************/
+static void po_mode_set_button_disabled(int id, int off)
+{
+	smode_panel_set_button_disabled(id, off != 0);
+}
+
+/*****************************************************************************
+ * ErrCode ModeString(char *key, char *buf, int size)
+ *	Text of key in "NameString <mode>_text" of the companion .mu.  Returns
+ *	its length, or an error with buf holding as much as fitted.
+ ****************************************************************************/
+static Errcode po_mode_string(char* key, char* buf, int size)
+{
+	if (key == NULL || buf == NULL) {
+		return Err_null_ref;
+	}
+	return smode_string(key, buf, size);
+}
+
+/*****************************************************************************
+ * void ModeStatus(char *text)
+ *	The panel's status line.
+ ****************************************************************************/
+static void po_mode_status(char* text)
+{
+	if (smode_active()) {
+		smode_panel_set_status(text);
+	}
+}
+
 static const Lib_proto po_smode_protos[] = {
 	{po_enter_mode, "ErrCode EnterMode(char *name, int flags);"},
 	{po_in_mode, "Boolean InMode(void);"},
 	{po_exit_mode, "void    ExitMode(int code);"},
 	{po_mode_restart, "void    ModeRestart(char *arg);"},
 	{po_mode_invalidate, "void    ModeInvalidate(int dirty);"},
+	{po_mode_set_checked, "void    ModeSetChecked(int id, Boolean on);"},
+	{po_mode_set_disabled, "void    ModeSetDisabled(int id, Boolean off);"},
+	{po_mode_set_button, "void    ModeSetButton(int id, Boolean on);"},
+	{po_mode_set_button_disabled, "void    ModeSetButtonDisabled(int id, Boolean off);"},
+	{po_mode_string, "ErrCode ModeString(char *key, char *buf, int size);"},
+	{po_mode_status, "void    ModeStatus(char *text);"},
 };
 
 Poco_lib po_smode_lib = {
-	NULL,
-	"Script Mode",
-	po_smode_protos,
-	Array_els(po_smode_protos),
-	NULL, /* init */
-	NULL, /* cleanup */
+	NULL, "Script Mode", po_smode_protos, Array_els(po_smode_protos), NULL, /* init */
+	NULL,                                                                   /* cleanup */
 };

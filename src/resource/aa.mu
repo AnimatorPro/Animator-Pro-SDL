@@ -1267,6 +1267,13 @@ tool "Tools"
 Ttoolname "Tween"
 }
 
+NameString smode_panel
+{
+grid "Grid"
+mask "Mask"
+tool "Tools"
+}
+
 NameString font_panel
 {
 title "Fonts" "\nq"
@@ -1627,6 +1634,11 @@ Text smode_bad_callback {
 	"This script mode's ![1] is declared wrongly.\n"
 	"It must be:\n"
 	"![2]"
+}
+Text smode_no_mu {
+	"This script mode has no menu file.\n"
+	"It needs:\n"
+	"![1]"
 }
 Text smode_editor_open { "A script mode can't start while an editor is open." }
 Text cant_find {

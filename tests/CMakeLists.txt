@@ -693,3 +693,25 @@ if (TARGET vpcore AND WITH_POCO)
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(test_smode_session PROPERTIES TIMEOUT 60)
 endif()
+
+###############################################################################
+# Script mode: the menu bar from the script's companion .mu, the stock panel
+# with the script's buttons, and the session's key routing.
+###############################################################################
+if (TARGET vpcore AND WITH_POCO)
+	add_executable(test_smode_menu
+		test_smode_menu.c
+		undo_fixture.c
+	)
+	target_include_directories(test_smode_menu PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_smode_menu PRIVATE CLIB_MEMORY
+		SMODE_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/smode")
+	target_link_libraries(test_smode_menu PRIVATE vpcore ani_poco_adapter)
+	add_test(NAME test_smode_menu COMMAND test_smode_menu
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_smode_menu PROPERTIES TIMEOUT 60)
+endif()
