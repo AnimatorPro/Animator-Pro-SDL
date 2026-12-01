@@ -280,13 +280,21 @@ Struct_info* po_get_struct(Poco_cb* pcb, Poco_frame* pf, SHORT struct_union_ttyp
 			get_enum_block(pcb, pf);
 			sif->size = -1; /* used only to help catch dup tags */
 		} else {
+			if (!po_enter_nesting(pcb, PO_NEST_STRUCT)) {
+				goto ERROR;
+			}
 			po_new_frame(pcb, pf->scope + 1, sif->name, FTY_STRUCT);
 			po_get_block(pcb, pcb->rframe);
-			pf_to_sif(pcb, pcb->rframe, sif, struct_union_ttype);
+			if (!pcb->compile_aborted) {
+				/* an aborted member list may hold members of no type */
+				pf_to_sif(pcb, pcb->rframe, sif, struct_union_ttype);
+			}
 			if (pcb->rframe->fsif != NULL) {
 				po_move_sifs_to_parent(pcb);
 			}
 			po_old_frame(pcb);
+			po_leave_nesting(pcb, PO_NEST_STRUCT);
+			PO_CHECK_ABORT(pcb, NULL);
 		}
 		sif->type = struct_union_ttype;
 	} else {

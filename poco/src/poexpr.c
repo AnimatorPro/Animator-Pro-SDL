@@ -25,6 +25,7 @@
 static void get_prec1(Poco_cb* pcb, Exp_frame* e);
 static void assign_after_value(Poco_cb* pcb, Exp_frame* e, Symbol* var);
 static bool get_conditional_expression(Poco_cb* pcb, Exp_frame* e);
+static void get_unary_operand(Poco_cb* pcb, Exp_frame* e);
 
 /* table to convert from expression type to variable type */
 static const SHORT inv_ido[] = {
@@ -377,21 +378,13 @@ WANT_POINTER: {
 }
 
 /*****************************************************************************
- * get primitive - a number, variable, or expression in parenthesis
+ * get a primitive that is not parenthesised: a number, string, NULL or
+ * variable.  kept out of po_get_prim() so that its frame is not on the
+ * machine stack at every level of nested parentheses.
  ****************************************************************************/
-void po_get_prim(Poco_cb* pcb, Exp_frame* e)
+static PO_NOINLINE void get_simple_prim(Poco_cb* pcb, Exp_frame* e)
 {
-	PO_CHECK_ABORT_VOID(pcb);
 	switch (pcb->t.toktype) {
-		case TOK_LPAREN: {
-			po_get_comma_expression(pcb, e);
-			lookup_token(pcb);
-			if (pcb->t.toktype != TOK_RPAREN) {
-				po_say_fatal(pcb, "missing right parenthesis");
-				PO_CHECK_ABORT_VOID(pcb);
-			}
-			break;
-		}
 		case TOK_INT: {
 			po_code_int(pcb, &e->ecd, OP_ICON, pcb->curtoken->val.num);
 			po_set_base_type(pcb, &e->ctc, TYPE_INT, 0, NULL);
@@ -445,6 +438,24 @@ void po_get_prim(Poco_cb* pcb, Exp_frame* e)
 }
 
 /*****************************************************************************
+ * get primitive - a number, variable, or expression in parenthesis
+ ****************************************************************************/
+void po_get_prim(Poco_cb* pcb, Exp_frame* e)
+{
+	PO_CHECK_ABORT_VOID(pcb);
+	if (pcb->t.toktype != TOK_LPAREN) {
+		get_simple_prim(pcb, e);
+		return;
+	}
+	po_get_comma_expression(pcb, e);
+	lookup_token(pcb);
+	if (pcb->t.toktype != TOK_RPAREN) {
+		po_say_fatal(pcb, "missing right parenthesis");
+		PO_CHECK_ABORT_VOID(pcb);
+	}
+}
+
+/*****************************************************************************
  * do precedence-1 right end operators. ('->'  '['  ']'  '.')
  ****************************************************************************/
 static void get_prec1(Poco_cb* pcb, Exp_frame* e)
@@ -481,38 +492,38 @@ static void get_prec1(Poco_cb* pcb, Exp_frame* e)
 /*****************************************************************************
  * code a sizeof(something) value.
  ****************************************************************************/
-static void use_sizeof(Poco_cb* pcb, Exp_frame* e)
+static PO_NOINLINE void use_sizeof(Poco_cb* pcb, Exp_frame* e)
 {
-	Exp_frame vexp;
+	Exp_frame* vexp;
 	long size = 0;
 
-	po_init_expframe(pcb, &vexp);
+	vexp = po_new_expframe(pcb); /* not on the machine stack: sizeof nests */
 
 	if (!po_is_next_token(pcb, TOK_LPAREN)) {
-		po_get_unop_expression(pcb, &vexp); /* no parens, we have sizeof unary_expression */
+		get_unary_operand(pcb, vexp); /* no parens, we have sizeof unary_expression */
 	} else {
 		switch (po_lookahead_type(pcb)) /* lookahead to token after paren */
 		{
 			case PTOK_TYPE:
 			case PTOK_USER_TYPE:
 
-				po_get_typename(pcb, &vexp.ctc);
+				po_get_typename(pcb, &vexp->ctc);
 				break;
 
 			default:
 
-				po_get_unop_expression(pcb, &vexp);
+				get_unary_operand(pcb, vexp);
 				break;
 		}
 	}
 
-	size = po_get_type_size(&vexp.ctc);
+	size = po_get_type_size(&vexp->ctc);
 
 	po_code_long(pcb, &e->ecd, OP_LCON, size);
 	po_set_base_type(pcb, &e->ctc, TYPE_LONG, 0, NULL);
 
 	clear_code_buf(pcb, &e->left);
-	po_trash_expframe(pcb, &vexp);
+	po_dispose_expframe(pcb, vexp);
 }
 
 /*****************************************************************************
@@ -530,7 +541,7 @@ static void get_sizeof(Poco_cb* pcb, Exp_frame* e)
 /*****************************************************************************
  * handle a recast.
  ****************************************************************************/
-static void get_cast(Poco_cb* pcb, Exp_frame* e)
+static PO_NOINLINE void get_cast(Poco_cb* pcb, Exp_frame* e)
 {
 	Itypi tip;
 	Type_info* ti;
@@ -538,7 +549,7 @@ static void get_cast(Poco_cb* pcb, Exp_frame* e)
 	pushback_token(&pcb->t);
 	ti = po_typi_type(&tip);
 	po_get_typename(pcb, ti);
-	po_get_unop_expression(pcb, e);
+	get_unary_operand(pcb, e);
 	po_coerce_expression(pcb, e, ti, true);
 	return;
 }
@@ -596,7 +607,7 @@ static void get_pre_increment(Poco_cb* pcb, Exp_frame* e, const Op_type op_group
 	Symbol* v;
 	SHORT ido_type;
 
-	po_get_unop_expression(pcb, e);
+	get_unary_operand(pcb, e);
 	if (any_code(pcb, &e->left)) {
 		v = e->var;
 		if ((ido_type = po_force_ptr_or_num_exp(pcb, &e->ctc)) >= 0) {
@@ -631,53 +642,56 @@ static void get_dereference(Poco_cb* pcb, Exp_frame* e)
 /*****************************************************************************
  * code an address-of op.
  ****************************************************************************/
-static void get_address(Poco_cb* pcb, Exp_frame* e)
+static PO_NOINLINE void get_address(Poco_cb* pcb, Exp_frame* e)
 {
-	Exp_frame ex;
+	Exp_frame* ex;
 
-	po_init_expframe(pcb, &ex);
-	po_get_unop_expression(pcb, &ex);
-	if (!any_code(pcb, &ex.left)) {
+	ex = po_new_expframe(pcb); /* not on the machine stack: & nests */
+	get_unary_operand(pcb, ex);
+	if (!any_code(pcb, &ex->left)) {
 		po_say_fatal(pcb, "trying to take address of non-variable");
 		PO_CHECK_ABORT_VOID(pcb);
 		goto OUT;
 	}
-	po_copy_type(pcb, &ex.ctc, &e->ctc);
+	po_copy_type(pcb, &ex->ctc, &e->ctc);
 	po_append_type(pcb, &e->ctc, TYPE_POINTER, 0, NULL);
-	po_concatenate_code(pcb, &e->ecd, &ex.left);
-	e->pure_const &= ex.pure_const;
+	po_concatenate_code(pcb, &e->ecd, &ex->left);
+	e->pure_const &= ex->pure_const;
 	clear_code_buf(pcb, &e->left);
 OUT:
-	po_trash_expframe(pcb, &ex);
+	po_dispose_expframe(pcb, ex);
 }
 
 /*****************************************************************************
- * get signed primitive - a primitive with optional preceeding unary op.
+ * get the operand of a prefix operator, cast or sizeof: a unary expression
+ * one level deeper in the unary nesting count.
  ****************************************************************************/
-void po_get_unop_expression(Poco_cb* pcb, Exp_frame* e)
+static void get_unary_operand(Poco_cb* pcb, Exp_frame* e)
 {
-	PO_CHECK_ABORT_VOID(pcb);
+	if (po_enter_nesting(pcb, PO_NEST_UNARY)) {
+		po_get_unop_expression(pcb, e);
+		po_leave_nesting(pcb, PO_NEST_UNARY);
+	}
+}
+
+/*****************************************************************************
+ * code a prefix operator (- ! ~ + * & ++ --) and its operand.  ttype is the
+ * operator, the current token.
+ ****************************************************************************/
+static PO_NOINLINE void get_prefix_expression(Poco_cb* pcb, Exp_frame* e, SHORT ttype)
+{
 	TypeComp t1;
 	const Op_type* op_group;
 	int fok = false; /* float ok? */
 	int temp;
-	register SHORT ttype;
-	SHORT ntype;
-
-	if (!po_need_token(pcb)) {
-		return;
-	}
-
-	ttype = pcb->t.toktype;
-	ntype = po_lookahead_type(pcb);
 
 	if (ttype == '-') {
-		po_get_unop_expression(pcb, e);
+		get_unary_operand(pcb, e);
 		op_group = po_neg_ops;
 		fok = true;
 	} else if (ttype == '!') {
 		/* as in C: !e is (e == 0) for any scalar e, and an int */
-		po_get_unop_expression(pcb, e);
+		get_unary_operand(pcb, e);
 		PO_CHECK_ABORT_VOID(pcb);
 		po_coerce_to_boolean(pcb, e);
 		PO_CHECK_ABORT_VOID(pcb);
@@ -686,13 +700,13 @@ void po_get_unop_expression(Poco_cb* pcb, Exp_frame* e)
 		clear_code_buf(pcb, &e->left);
 		return;
 	} else if (ttype == '~') {
-		po_get_unop_expression(pcb, e);
+		get_unary_operand(pcb, e);
 		op_group = po_comp_ops;
 	} else if (ttype == '+') {
-		po_get_unop_expression(pcb, e);
+		get_unary_operand(pcb, e);
 		op_group = NULL;
 	} else if (ttype == '*') {
-		po_get_unop_expression(pcb, e);
+		get_unary_operand(pcb, e);
 		get_dereference(pcb, e);
 		return;
 	} else if (ttype == '&') {
@@ -701,23 +715,8 @@ void po_get_unop_expression(Poco_cb* pcb, Exp_frame* e)
 	} else if (ttype == TOK_PLUS_PLUS) {
 		get_pre_increment(pcb, e, po_add_ops);
 		return;
-	} else if (ttype == TOK_MINUS_MINUS) {
-		get_pre_increment(pcb, e, po_sub_ops);
-		return;
-	} else if (ttype == TOK_LPAREN && (ntype == PTOK_TYPE || ntype == PTOK_USER_TYPE)) {
-		get_cast(pcb, e);
-		return;
 	} else {
-		get_sizeof(pcb, e);
-		if (po_need_token(pcb)) {
-			if (pcb->t.toktype == TOK_PLUS_PLUS) {
-				get_post_increment(pcb, e, po_add_ops);
-			} else if (pcb->t.toktype == TOK_MINUS_MINUS) {
-				get_post_increment(pcb, e, po_sub_ops);
-			} else {
-				pushback_token(&pcb->t);
-			}
-		}
+		get_pre_increment(pcb, e, po_sub_ops);
 		return;
 	}
 
@@ -735,6 +734,50 @@ void po_get_unop_expression(Poco_cb* pcb, Exp_frame* e)
 		po_fold_const(pcb, e);
 	}
 	clear_code_buf(pcb, &e->left);
+}
+
+/*****************************************************************************
+ * get signed primitive - a primitive with optional preceeding unary op.
+ ****************************************************************************/
+void po_get_unop_expression(Poco_cb* pcb, Exp_frame* e)
+{
+	PO_CHECK_ABORT_VOID(pcb);
+	SHORT ttype;
+	SHORT ntype;
+
+	if (!po_need_token(pcb)) {
+		return;
+	}
+
+	ttype = pcb->t.toktype;
+	ntype = po_lookahead_type(pcb);
+
+	switch (ttype) {
+		case '-':
+		case '!':
+		case '~':
+		case '+':
+		case '*':
+		case '&':
+		case TOK_PLUS_PLUS:
+		case TOK_MINUS_MINUS:
+			get_prefix_expression(pcb, e, ttype);
+			return;
+	}
+	if (ttype == TOK_LPAREN && (ntype == PTOK_TYPE || ntype == PTOK_USER_TYPE)) {
+		get_cast(pcb, e);
+		return;
+	}
+	get_sizeof(pcb, e);
+	if (po_need_token(pcb)) {
+		if (pcb->t.toktype == TOK_PLUS_PLUS) {
+			get_post_increment(pcb, e, po_add_ops);
+		} else if (pcb->t.toktype == TOK_MINUS_MINUS) {
+			get_post_increment(pcb, e, po_sub_ops);
+		} else {
+			pushback_token(&pcb->t);
+		}
+	}
 }
 
 /*****************************************************************************
@@ -808,7 +851,8 @@ static void make_assign(Poco_cb* pcb, Exp_frame* e, Exp_frame* val_exp, Symbol* 
  *	routine (in fold.c) for checking a !pure_const expression to see if it
  *	qualifies as constant for an init expression.
  ****************************************************************************/
-bool po_assign_after_equals(Poco_cb* pcb, Exp_frame* e, Symbol* var, bool must_be_init_constant)
+PO_NOINLINE bool po_assign_after_equals(Poco_cb* pcb, Exp_frame* e, Symbol* var,
+										bool must_be_init_constant)
 {
 	Exp_frame val_eee;
 
@@ -832,8 +876,9 @@ bool po_assign_after_equals(Poco_cb* pcb, Exp_frame* e, Symbol* var, bool must_b
 /*****************************************************************************
  * code a '+=' type op (eg, *= <<=, etc).
  ****************************************************************************/
-static void plus_equals(Poco_cb* pcb, Exp_frame* e, Symbol* var, const Op_type op_group[NUM_IDOS],
-						SHORT (*enforcer)(Poco_cb* pcb, Type_info* ti))
+static PO_NOINLINE void plus_equals(Poco_cb* pcb, Exp_frame* e, Symbol* var,
+									const Op_type op_group[NUM_IDOS],
+									SHORT (*enforcer)(Poco_cb* pcb, Type_info* ti))
 {
 	Exp_frame val_eee;
 	int is_pt = po_is_pointer(&e->ctc);
@@ -1128,30 +1173,23 @@ static void code_conditional(Poco_cb* pcb, Exp_frame* e, Exp_frame* a, Exp_frame
 }
 
 /*****************************************************************************
- * parse a conditional-expression into e:
+ * parse the rest of a conditional-expression whose condition, already in e,
+ * is followed by '?':
  *
- *	logical-OR-expression [ ? expression : conditional-expression ]
+ *	expression : conditional-expression
  *
- * returns true when a ?: was parsed, so the result is not an lvalue.  the
- * third operand recurses here, which makes ?: right-associative; the middle
- * operand is a full comma expression.  every token read on the way passes
- * the compiler's nesting check.
+ * the middle operand is a full comma expression (one level deeper in the
+ * expression nesting count); the third recurses into
+ * get_conditional_expression(), one level deeper in the ?: count, which makes
+ * ?: right-associative.
  ****************************************************************************/
-static bool get_conditional_expression(Poco_cb* pcb, Exp_frame* e)
+static PO_NOINLINE void get_conditional_operands(Poco_cb* pcb, Exp_frame* e)
 {
 	Exp_frame* a;
 	Exp_frame* b;
 
-	po_get_binop_expression(pcb, e);
-	PO_CHECK_ABORT(pcb, false);
-	lookup_token(pcb);
-	if (pcb->t.toktype != '?') {
-		pushback_token(&pcb->t);
-		return false;
-	}
-
 	po_coerce_to_boolean(pcb, e);
-	PO_CHECK_ABORT(pcb, false);
+	PO_CHECK_ABORT_VOID(pcb);
 
 	a = po_new_expframe(pcb);
 	b = po_new_expframe(pcb);
@@ -1162,36 +1200,45 @@ static bool get_conditional_expression(Poco_cb* pcb, Exp_frame* e)
 			po_expecting_got(pcb, "':' in conditional expression");
 		}
 	}
-	if (!pcb->compile_aborted) {
+	if (po_enter_nesting(pcb, PO_NEST_CONDITIONAL)) {
 		get_conditional_expression(pcb, b);
+		po_leave_nesting(pcb, PO_NEST_CONDITIONAL);
 	}
 	if (!pcb->compile_aborted) {
 		code_conditional(pcb, e, a, b);
 	}
 	po_dispose_expframe(pcb, a);
 	po_dispose_expframe(pcb, b);
+}
+
+/*****************************************************************************
+ * parse a conditional-expression into e:
+ *
+ *	logical-OR-expression [ ? expression : conditional-expression ]
+ *
+ * returns true when a ?: was parsed, so the result is not an lvalue.
+ ****************************************************************************/
+static bool get_conditional_expression(Poco_cb* pcb, Exp_frame* e)
+{
+	po_get_binop_expression(pcb, e);
+	PO_CHECK_ABORT(pcb, false);
+	lookup_token(pcb);
+	if (pcb->t.toktype != '?') {
+		pushback_token(&pcb->t);
+		return false;
+	}
+	get_conditional_operands(pcb, e);
 	return true;
 }
 
 /*****************************************************************************
- * drive the process of expression parsing and code generation.
+ * parse an assignment operator and its right-hand side, if one follows the
+ * expression in e.
  ****************************************************************************/
-void po_get_expression(Poco_cb* pcb, Exp_frame* e)
+static PO_NOINLINE void get_assignment(Poco_cb* pcb, Exp_frame* e)
 {
-	PO_CHECK_ABORT_VOID(pcb);
 	Symbol* var;
 
-	if (get_conditional_expression(pcb, e)) {
-		/* as in C, a ? b : c = d is not (a ? b : c) = d, and the third
-		 * operand cannot take the assignment either. */
-		lookup_token(pcb);
-		if (is_assignment_token(pcb->t.toktype)) {
-			po_say_fatal(pcb, "the result of ?: is not an lvalue");
-			PO_CHECK_ABORT_VOID(pcb);
-		}
-		pushback_token(&pcb->t);
-		return;
-	}
 	if (any_code(pcb, &e->left)) {
 		var = e->var;
 		lookup_token(pcb);
@@ -1239,14 +1286,70 @@ void po_get_expression(Poco_cb* pcb, Exp_frame* e)
 }
 
 /*****************************************************************************
+ * parse an assignment-expression: a conditional-expression, or an lvalue,
+ * an assignment operator and an assignment-expression.
+ ****************************************************************************/
+static void get_assignment_expression(Poco_cb* pcb, Exp_frame* e)
+{
+	if (get_conditional_expression(pcb, e)) {
+		/* as in C, a ? b : c = d is not (a ? b : c) = d, and the third
+		 * operand cannot take the assignment either. */
+		lookup_token(pcb);
+		if (is_assignment_token(pcb->t.toktype)) {
+			po_say_fatal(pcb, "the result of ?: is not an lvalue");
+			PO_CHECK_ABORT_VOID(pcb);
+		}
+		pushback_token(&pcb->t);
+		return;
+	}
+	get_assignment(pcb, e);
+}
+
+/*****************************************************************************
+ * drive the process of expression parsing and code generation.
+ *
+ * every sub-expression that nests - parentheses, call arguments, subscripts,
+ * right-hand sides of assignments, ?: middle operands - comes through here,
+ * one level deeper in the expression nesting count.
+ ****************************************************************************/
+void po_get_expression(Poco_cb* pcb, Exp_frame* e)
+{
+	if (po_enter_nesting(pcb, PO_NEST_EXPRESSION)) {
+		get_assignment_expression(pcb, e);
+		po_leave_nesting(pcb, PO_NEST_EXPRESSION);
+	}
+}
+
+/*****************************************************************************
+ * parse one more operand of a comma expression and make it e's value.  the
+ * operand's frame comes from the frame cache rather than the machine stack,
+ * since a comma operand can itself nest.
+ ****************************************************************************/
+static PO_NOINLINE void get_comma_operand(Poco_cb* pcb, Exp_frame* e)
+{
+	Exp_frame* ef;
+
+	po_pop_off_result(pcb, e);
+	ef = po_new_expframe(pcb);
+	po_get_expression(pcb, ef);
+	po_concatenate_code(pcb, &e->ecd, &ef->ecd);
+	po_copy_type(pcb, &ef->ctc, &e->ctc);
+	clear_code_buf(pcb, &e->left);
+	e->var = NULL;
+	e->left_complex = false;
+	e->pure_const = false;
+	e->includes_assignment += ef->includes_assignment;
+	e->includes_function += ef->includes_function;
+	po_dispose_expframe(pcb, ef);
+}
+
+/*****************************************************************************
  * parse the comma operator: evaluate each operand left to right, discarding
  * all but the last, whose type the whole expression takes.  the result is
  * neither an lvalue nor a constant expression.
  ****************************************************************************/
 void po_get_comma_expression(Poco_cb* pcb, Exp_frame* e)
 {
-	Exp_frame ef;
-
 	po_get_expression(pcb, e);
 	for (;;) {
 		PO_CHECK_ABORT_VOID(pcb);
@@ -1255,17 +1358,6 @@ void po_get_comma_expression(Poco_cb* pcb, Exp_frame* e)
 			pushback_token(&pcb->t);
 			break;
 		}
-		po_pop_off_result(pcb, e);
-		po_init_expframe(pcb, &ef);
-		po_get_expression(pcb, &ef);
-		po_concatenate_code(pcb, &e->ecd, &ef.ecd);
-		po_copy_type(pcb, &ef.ctc, &e->ctc);
-		clear_code_buf(pcb, &e->left);
-		e->var = NULL;
-		e->left_complex = false;
-		e->pure_const = false;
-		e->includes_assignment += ef.includes_assignment;
-		e->includes_function += ef.includes_function;
-		po_trash_expframe(pcb, &ef);
+		get_comma_operand(pcb, e);
 	}
 }

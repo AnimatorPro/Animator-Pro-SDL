@@ -80,254 +80,125 @@ static long pp_not(Poco_cb* pcb)
 	}
 }
 
-static long pp_multiply(Poco_cb* pcb)
 /*****************************************************************************
- *
+ * the binary operators, by precedence: 1 is ||, 10 is * / %.  0 is not a
+ * binary operator.
+ ****************************************************************************/
+static int pp_precedence(SHORT ttype)
+{
+	switch (ttype) {
+		case TOK_LOR:
+			return 1;
+		case TOK_LAND:
+			return 2;
+		case '|':
+			return 3;
+		case '^':
+			return 4;
+		case '&':
+			return 5;
+		case TOK_NE:
+		case TOK_EQ:
+			return 6;
+		case '<':
+		case TOK_LE:
+		case '>':
+		case TOK_GE:
+			return 7;
+		case TOK_RSHIFT:
+		case TOK_LSHIFT:
+			return 8;
+		case '+':
+		case '-':
+			return 9;
+		case '/':
+		case '%':
+		case '*':
+			return 10;
+		default:
+			return 0;
+	}
+}
+
+static long pp_apply(SHORT ttype, long ret, long rhs)
+{
+	switch (ttype) {
+		case TOK_LOR:
+			return rhs || ret;
+		case TOK_LAND:
+			return rhs && ret;
+		case '|':
+			return ret | rhs;
+		case '^':
+			return ret ^ rhs;
+		case '&':
+			return ret & rhs;
+		case TOK_NE:
+			return ret != rhs;
+		case TOK_EQ:
+			return ret == rhs;
+		case '<':
+			return ret < rhs;
+		case TOK_LE:
+			return ret <= rhs;
+		case '>':
+			return ret > rhs;
+		case TOK_GE:
+			return ret >= rhs;
+		case TOK_RSHIFT:
+			return ret >> rhs;
+		case TOK_LSHIFT:
+			return ret << rhs;
+		case '+':
+			return ret + rhs;
+		case '-':
+			return ret - rhs;
+		case '/':
+			return rhs == 0 ? 0 : ret / rhs;
+		case '%':
+			return rhs == 0 ? 0 : ret % rhs;
+		default: /* '*' */
+			return ret * rhs;
+	}
+}
+
+static long pp_binary(Poco_cb* pcb, int min_precedence)
+/*****************************************************************************
+ * the binary operators of at least min_precedence, all left-associative, by
+ * precedence climbing: one call per operand of a tighter operator, rather
+ * than one per precedence level, keeps the recursion per parenthesis short.
  ****************************************************************************/
 {
 	long ret;
-	long tmp;
+	SHORT op;
+	int prec;
 
 	ret = pp_not(pcb);
 	for (;;) {
-		if (pp_token(pcb)) {
-			if (pcb->pp_eval_ttype == '/') {
-				if (0 == (tmp = pp_not(pcb))) {
-					ret = 0;
-				} else {
-					ret /= tmp;
-				}
-			} else if (pcb->pp_eval_ttype == '%') {
-				if (0 == (tmp = pp_not(pcb))) {
-					ret = 0;
-				} else {
-					ret %= tmp;
-				}
-			} else if (pcb->pp_eval_ttype == '*') {
-				ret *= pp_not(pcb);
-			} else {
-				pcb->pp_eval_reuse = true;
-				return ret;
-			}
-		} else {
+		if (!pp_token(pcb)) {
 			return ret;
 		}
-	}
-}
-
-static long pp_plus(Poco_cb* pcb)
-/*****************************************************************************
- *
- ****************************************************************************/
-{
-	long ret;
-
-	ret = pp_multiply(pcb);
-	for (;;) {
-		if (pp_token(pcb)) {
-			if (pcb->pp_eval_ttype == '+') {
-				ret += pp_multiply(pcb);
-			} else if (pcb->pp_eval_ttype == '-') {
-				ret -= pp_multiply(pcb);
-			} else {
-				pcb->pp_eval_reuse = 1;
-				return ret;
-			}
-		} else {
+		op = pcb->pp_eval_ttype;
+		prec = pp_precedence(op);
+		if (prec == 0 || prec < min_precedence) {
+			pcb->pp_eval_reuse = 1;
 			return ret;
 		}
+		ret = pp_apply(op, ret, pp_binary(pcb, prec + 1));
 	}
 }
-
-
-static long pp_shift(Poco_cb* pcb)
-/*****************************************************************************
- *
- ****************************************************************************/
-{
-	long ret;
-
-	ret = pp_plus(pcb);
-	for (;;) {
-		if (pp_token(pcb)) {
-			if (pcb->pp_eval_ttype == TOK_RSHIFT) {
-				ret >>= pp_plus(pcb);
-			} else if (pcb->pp_eval_ttype == TOK_LSHIFT) {
-				ret <<= pp_plus(pcb);
-			} else {
-				pcb->pp_eval_reuse = 1;
-				return ret;
-			}
-		} else {
-			return ret;
-		}
-	}
-}
-
-static long pp_compare(Poco_cb* pcb)
-/*****************************************************************************
- *
- ****************************************************************************/
-{
-	long ret;
-
-	ret = pp_shift(pcb);
-	for (;;) {
-		if (pp_token(pcb)) {
-			if (pcb->pp_eval_ttype == '<') {
-				ret = (ret < pp_shift(pcb));
-			} else if (pcb->pp_eval_ttype == TOK_LE) {
-				ret = (ret <= pp_shift(pcb));
-			} else if (pcb->pp_eval_ttype == '>') {
-				ret = (ret > pp_shift(pcb));
-			} else if (pcb->pp_eval_ttype == TOK_GE) {
-				ret = (ret >= pp_shift(pcb));
-			} else {
-				pcb->pp_eval_reuse = 1;
-				return ret;
-			}
-		} else {
-			return ret;
-		}
-	}
-}
-
-static long pp_equality(Poco_cb* pcb)
-/*****************************************************************************
- *
- ****************************************************************************/
-{
-	long ret;
-
-	ret = pp_compare(pcb);
-	for (;;) {
-		if (pp_token(pcb)) {
-			if (pcb->pp_eval_ttype == TOK_NE) {
-				ret = (ret != pp_compare(pcb));
-			} else if (pcb->pp_eval_ttype == TOK_EQ) {
-				ret = (ret == pp_compare(pcb));
-			} else {
-				pcb->pp_eval_reuse = 1;
-				return ret;
-			}
-		} else {
-			return ret;
-		}
-	}
-}
-
-static long pp_bit_and(Poco_cb* pcb)
-/*****************************************************************************
- *
- ****************************************************************************/
-{
-	long ret;
-
-	ret = pp_equality(pcb);
-	for (;;) {
-		if (pp_token(pcb)) {
-			if (pcb->pp_eval_ttype == '&') {
-				ret &= pp_equality(pcb);
-			} else {
-				pcb->pp_eval_reuse = 1;
-				return ret;
-			}
-		} else {
-			return ret;
-		}
-	}
-}
-
-static long pp_bit_xor(Poco_cb* pcb)
-/*****************************************************************************
- *
- ****************************************************************************/
-{
-	long ret;
-
-	ret = pp_bit_and(pcb);
-	for (;;) {
-		if (pp_token(pcb)) {
-			if (pcb->pp_eval_ttype == '^') {
-				ret ^= pp_bit_and(pcb);
-			} else {
-				pcb->pp_eval_reuse = 1;
-				return ret;
-			}
-		} else {
-			return ret;
-		}
-	}
-}
-
-static long pp_bit_or(Poco_cb* pcb)
-/*****************************************************************************
- *
- ****************************************************************************/
-{
-	long ret;
-
-	ret = pp_bit_xor(pcb);
-	for (;;) {
-		if (pp_token(pcb)) {
-			if (pcb->pp_eval_ttype == '|') {
-				ret |= pp_bit_xor(pcb);
-			} else {
-				pcb->pp_eval_reuse = 1;
-				return ret;
-			}
-		} else {
-			return ret;
-		}
-	}
-}
-
-static long pp_log_and(Poco_cb* pcb)
-/*****************************************************************************
- *
- ****************************************************************************/
-{
-	long ret;
-
-	ret = pp_bit_or(pcb);
-	for (;;) {
-		if (pp_token(pcb)) {
-			if (pcb->pp_eval_ttype == TOK_LAND) {
-				ret = pp_bit_or(pcb) && ret;
-			} else {
-				pcb->pp_eval_reuse = 1;
-				return ret;
-			}
-		} else {
-			return ret;
-		}
-	}
-}
-
 
 static long pp_log_or(Poco_cb* pcb)
 /*****************************************************************************
- *
+ * a logical-OR-expression: every binary operator.
  ****************************************************************************/
 {
-	long ret;
-
-	ret = pp_log_and(pcb);
-	for (;;) {
-		if (pp_token(pcb)) {
-			if (pcb->pp_eval_ttype == TOK_LOR) {
-				ret = pp_log_and(pcb) || ret;
-			} else {
-				pcb->pp_eval_reuse = 1;
-				return ret;
-			}
-		} else {
-			return ret;
-		}
-	}
+	return pp_binary(pcb, 1);
 }
 
-static long pp_conditional(Poco_cb* pcb)
+static long pp_conditional(Poco_cb* pcb);
+
+static long parse_pp_conditional(Poco_cb* pcb)
 /*****************************************************************************
  * cond ? a : b, right-associative as in C.  both arms are parsed; the
  * evaluator has no side effects, so only the selected value matters.
@@ -353,6 +224,23 @@ static long pp_conditional(Poco_cb* pcb)
 	}
 	b = pp_conditional(pcb);
 	return cond ? a : b;
+}
+
+static long pp_conditional(Poco_cb* pcb)
+/*****************************************************************************
+ * a conditional expression, one level deeper in the #if expression nesting
+ * count: the evaluator recurses here for each parenthesised sub-expression
+ * and each ?: operand.
+ ****************************************************************************/
+{
+	long value;
+
+	if (!po_enter_nesting(pcb, PO_NEST_PP_EXPRESSION)) {
+		return 0;
+	}
+	value = parse_pp_conditional(pcb);
+	po_leave_nesting(pcb, PO_NEST_PP_EXPRESSION);
+	return value;
 }
 
 static long pp_exp(Poco_cb* pcb)

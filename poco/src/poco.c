@@ -571,10 +571,10 @@ static Errcode po_compile_source(Poco_cb* pcb, char* name, const char* source,
 		lookup_token(pcb);
 		if (pcb->t.toktype != TOK_EOF) {
 			po_say_fatal(pcb, "unexpected '}'");
-			if (pcb->compile_aborted) {
-				err = compile_failure_code(pcb);
-				goto BADOUT;
-			}
+		}
+		if (pcb->compile_aborted) {
+			err = compile_failure_code(pcb);
+			goto BADOUT;
 		}
 
 		po_code_op(pcb, &pf->fcd, OP_END);

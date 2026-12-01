@@ -204,6 +204,10 @@ void pp_say_fatal(Poco_cb* pcb, const char* fmt, ...)
 	char sbuf[512];
 	va_list args;
 
+	if (pcb->compile_aborted) {
+		return; /* only the first error is reported (po_say_fatal) */
+	}
+
 	va_start(args, fmt);
 	vsprintf(sbuf, fmt, args);
 	va_end(args);
@@ -211,7 +215,7 @@ void pp_say_fatal(Poco_cb* pcb, const char* fmt, ...)
 	if (pcb->t.file_stack != NULL) {
 		pcb->error_line_number = pcb->t.file_stack->line_count;
 	}
-	po_say_fatal(pcb, sbuf);
+	po_say_fatal(pcb, "%s", sbuf);
 }
 
 /*****************************************************************************

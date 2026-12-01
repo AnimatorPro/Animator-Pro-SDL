@@ -69,16 +69,21 @@ typedef struct mblk_ctl   /* This structure is used to track blocks of*/
  * between a po_memalloc and po_memzalloc call, because we know the memory has been
  * cleared.  TPROF says this is a big win in terms of time spent in memset.
  ****************************************************************************/
+static Errcode out_of_memory(Poco_cb* pcb)
+{
+	pcb->global_err = Err_no_memory;
+	pcb->compile_aborted = true;
+	pcb->compile_err = Err_no_memory;
+	return Err_no_memory;
+}
+
 static Errcode new_mblk(Poco_cb* pcb)
 {
 	Mblk_ctl* new;
 
 	if (NULL == (new = pj_malloc(MBLK_SIZE))) /* get memory	 */
 	{
-		pcb->global_err = Err_no_memory;
-		pcb->compile_aborted = true;
-		pcb->compile_err = Err_no_memory;
-		return Err_no_memory;
+		return out_of_memory(pcb);
 	}
 
 	poco_zero_bytes(new, MBLK_SIZE);
@@ -221,18 +226,53 @@ void po_freemem(void* pt)
 }
 
 /*****************************************************************************
- * return a chunk of memory from the current mblk, get a new mblk if needed.
- * from this routine's point of view, we can't be out of memory.  either
- * there is already memory available in the current mblk, or new_mblk() will
- * never return because of the longjmp in po_say_fatal.
+ * give a request too big for an mblk a block of its own.  the block goes into
+ * the mblk chain behind the current block, so that po_free_all_memory() frees
+ * it and the current block keeps its free space for the requests after this.
+ * size includes the block's USHORT magic number.
  ****************************************************************************/
-void* po_memalloc(Poco_cb* pcb, register unsigned long size)
+static USHORT* oversize_block(Poco_cb* pcb, unsigned long size)
+{
+	Mblk_ctl* blk;
+
+	if (size > (unsigned long)-1 - sizeof(Mblk_ctl) ||
+		NULL == (blk = pj_zalloc(sizeof(Mblk_ctl) + size))) {
+		out_of_memory(pcb);
+		return NULL;
+	}
+	blk->used = sizeof(Mblk_ctl) + size;
+	blk->unused = 0;
+	blk->next = pcb->mblk_cur->next;
+	pcb->mblk_cur->next = blk;
+	return (USHORT*)(((char*)blk) + sizeof(Mblk_ctl));
+}
+
+/*****************************************************************************
+ * return a chunk of memory from the current mblk, get a new mblk if needed.
+ * a request too big for any mblk gets a block of its own.  the memory comes
+ * zeroed: an mblk is cleared when it is acquired, and nothing in one is
+ * handed out twice.  returns NULL, with the compile aborted, when memory
+ * runs out.
+ ****************************************************************************/
+static void* take_memory(Poco_cb* pcb, unsigned long size)
 {
 	USHORT* pt;
 
+	if (size > (unsigned long)-1 - sizeof(*pt)) {
+		out_of_memory(pcb);
+		return NULL;
+	}
 	size += sizeof(*pt);
 
 	if (size > pcb->mblk_cur->unused) {
+		if (size > MBLK_SIZE - sizeof(Mblk_ctl)) {
+			pt = oversize_block(pcb, size);
+			if (pt == NULL) {
+				return NULL;
+			}
+			*pt++ = MBLK_ALLOCD;
+			return pt;
+		}
 		if (new_mblk(pcb) != Success) {
 			return NULL;
 		}
@@ -248,34 +288,20 @@ void* po_memalloc(Poco_cb* pcb, register unsigned long size)
 }
 
 /*****************************************************************************
- * return a chunk of memory from the current mblk, get a new mblk if needed.
- * from this routine's point of view, we can't be out of memory.  either
- * there is already memory available in the current mblk, or new_mblk() will
- * never return because of the longjmp in po_say_fatal.
- *
- * this routine can prolly be killed, unless it is determined that under
- * Watcom it is better to zero-out little blocks individually rather than
- * zapping each big mblk as it is allocated.
+ * return a chunk of memory from the compile arena.
+ ****************************************************************************/
+void* po_memalloc(Poco_cb* pcb, register unsigned long size)
+{
+	return take_memory(pcb, size);
+}
+
+/*****************************************************************************
+ * return a zeroed chunk of memory from the compile arena.  the arena's
+ * memory is always zeroed (see take_memory()), so this is po_memalloc().
  ****************************************************************************/
 void* po_memzalloc(Poco_cb* pcb, register size_t size)
 {
-	USHORT* pt;
-
-	size += sizeof(*pt);
-
-	if (size > pcb->mblk_cur->unused) {
-		if (new_mblk(pcb) != Success) {
-			return NULL;
-		}
-	}
-
-	pt = (USHORT*)(((char*)pcb->mblk_cur) + pcb->mblk_cur->used);
-	pcb->mblk_cur->used += size;
-	pcb->mblk_cur->unused -= size;
-
-	*pt++ = MBLK_ALLOCD;
-
-	return pt;
+	return take_memory(pcb, size);
 }
 
 /*****************************************************************************

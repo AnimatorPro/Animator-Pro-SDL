@@ -207,6 +207,23 @@ typedef struct poco_run_env {
 } Poco_run_env;
 
 /*----------------------------------------------------------------------------
+ * the recursive constructs whose nesting the compiler counts (see the
+ * PO_MAX_*_NESTING limits in poco_limits.h and po_enter_nesting()).
+ *--------------------------------------------------------------------------*/
+
+typedef enum po_nesting {
+	PO_NEST_STATEMENT,
+	PO_NEST_EXPRESSION,
+	PO_NEST_UNARY,
+	PO_NEST_CONDITIONAL,
+	PO_NEST_DECLARATOR,
+	PO_NEST_STRUCT,
+	PO_NEST_INITIALIZER,
+	PO_NEST_PP_EXPRESSION,
+	PO_NEST_COUNT
+} Po_nesting;
+
+/*----------------------------------------------------------------------------
  * the poco control block, used during compile...
  *--------------------------------------------------------------------------*/
 
@@ -217,7 +234,7 @@ typedef struct poco_cb {
 	const PocoBindingContract* libcontract;
 	uint32_t libflags;
 	Poco_lib* builtin_lib;
-	char* stack_bottom;
+	int nesting[PO_NEST_COUNT]; /* current depth of each counted construct */
 	PreprocessorState t;
 	Tstack* curtoken;
 	Tstack* free_tokens;
@@ -314,6 +331,8 @@ int po_hashfunc(UBYTE* s);
 void po_say_warning(Poco_cb* pcb, const char* fmt, ...);
 void po_say_fatal(Poco_cb* pcb, const char* fmt, ...);
 void po_say_internal(Poco_cb* pcb, const char* fmt, ...);
+bool po_enter_nesting(Poco_cb* pcb, Po_nesting kind);
+void po_leave_nesting(Poco_cb* pcb, Po_nesting kind);
 void po_expecting_got(Poco_cb* pcb, const char* expecting);
 void po_expecting_got_str(Poco_cb* pcb, const char* expecting, const char* got);
 bool po_need_token(Poco_cb* pcb);

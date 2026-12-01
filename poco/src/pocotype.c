@@ -705,6 +705,7 @@ bool po_get_base_type(Poco_cb* pcb, Poco_frame* pf, Type_info* ti)
 				case TYPE_UNION:
 				case TYPE_ENUM:
 					sif = po_get_struct(pcb, pf, type_token);
+					PO_CHECK_ABORT(pcb, false);
 					if (type_token == TYPE_ENUM) {
 						comp = TYPE_INT;
 					} else {
