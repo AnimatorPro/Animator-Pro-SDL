@@ -10,18 +10,9 @@
  **
  **/
 
-/* EnterMode() flags: the whole visit is one undo step, or (LIVE) tools
- * keep their own undo steps as on the Home screen. */
-#define MODE_UNDO_SESSION 0
-#define MODE_UNDO_LIVE 1
-
-/* What changed, as mode_refresh() is told. */
-#define DIRTY_FRAME 0x0001
-#define DIRTY_CMAP 0x0002
-#define DIRTY_PIXELS 0x0004
-#define DIRTY_INK 0x0008
-#define DIRTY_LAYOUT 0x0010
-#define DIRTY_OVERLAY 0x0020
+/* EnterMode()'s undo flags (MODE_UNDO_...) and the dirty bits
+ * mode_refresh() is given (MODE_DIRTY_...). */
+#include <mode.h>
 
 /* Menu bar items: the numbers in MODEDEMO.MU. */
 #define ITEM_CHECKED 101
@@ -121,7 +112,7 @@ void mode_menu(int id)
 	} else if (id == ITEM_QUIT) {
 		ExitMode(0);
 	}
-	ModeInvalidate(DIRTY_OVERLAY);
+	ModeInvalidate(MODE_DIRTY_OVERLAY);
 }
 
 void mode_button(int id)
@@ -131,7 +122,7 @@ void mode_button(int id)
 		toggled = !toggled;
 	else if (id == BUTTON_PUSH)
 		pushes = pushes + 1;
-	ModeInvalidate(DIRTY_OVERLAY);
+	ModeInvalidate(MODE_DIRTY_OVERLAY);
 }
 
 Boolean mode_key(int key, int mods)
@@ -141,7 +132,7 @@ Boolean mode_key(int key, int mods)
 	if (c != DEMO_KEY && c != DEMO_KEY - 'a' + 'A')
 		return 0;
 	keys = keys + 1;
-	ModeInvalidate(DIRTY_OVERLAY);
+	ModeInvalidate(MODE_DIRTY_OVERLAY);
 	return 1;
 }
 

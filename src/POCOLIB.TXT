@@ -430,7 +430,8 @@ ErrCode ModeUndoStep(void);
  *  are still there for the callbacks.  Sessions do not nest.  flags is the
  *  undo policy: 0 (MODE_UNDO_SESSION), the whole visit is one undo step; or
  *  1 (MODE_UNDO_LIVE), tools keep their own steps as on the Home screen and
- *  Undo and Redo work inside the mode.  Define the names in the script.
+ *  Undo and Redo work inside the mode.  #include <mode.h> for these names
+ *  and the dirty bits (MODE_DIRTY_FRAME ... MODE_DIRTY_OVERLAY, below).
  *
  *  The companion file is the script's path with the suffix .mu:
  *      Pull <name> { "Title",100 { "Item",101 " Checkable",102 ... } }
@@ -462,6 +463,9 @@ ErrCode ModeUndoStep(void);
  *                                          0x01 frame, 0x02 colour map,
  *                                          0x04 pixels, 0x08 ink or colour,
  *                                          0x10 layout, 0x20 overlays
+ *                                          (MODE_DIRTY_FRAME, _CMAP,
+ *                                          _PIXELS, _INK, _LAYOUT,
+ *                                          _OVERLAY in mode.h)
  *  One callback runs at a time.  Requesters (Qmenu, Qfile, ...) work inside
  *  one.  The abort key cancels the callback and the mode goes on; Escape
  *  while idle leaves the mode.  Any other error in a callback is reported

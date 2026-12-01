@@ -957,6 +957,33 @@ MU_TEST(error_text_is_animators_not_libpocos)
 	mu_check(strcmp(buf, "File is not correct type") == 0);
 }
 
+/* src/resource/mode.h names the host's flag and dirty-bit values. */
+MU_TEST(mode_h_names_the_hosts_flags_and_dirty_bits)
+{
+	char out[1024];
+	char text[2048];
+	char want[256];
+
+	mu_check(begin());
+	fixture_path(out, sizeof(out), "mode_h.txt");
+	snprintf(text, sizeof(text),
+			 "#include <mode.h>\n"
+			 "void main(void)\n{\n"
+			 "\tFILE *f = fopen(\"%s\", \"w\");\n"
+			 "\tfprintf(f, \"%%d %%d %%d %%d %%d %%d %%d %%d %%d\",\n"
+			 "\t\tMODE_UNDO_SESSION, MODE_UNDO_LIVE, MODE_DIRTY_FRAME,\n"
+			 "\t\tMODE_DIRTY_CMAP, MODE_DIRTY_PIXELS, MODE_DIRTY_INK,\n"
+			 "\t\tMODE_DIRTY_LAYOUT, MODE_DIRTY_OVERLAY, MODE_DIRTY_ALL);\n"
+			 "\tfclose(f);\n"
+			 "}\n",
+			 out);
+	mu_check(run_script("mode_h.poc", text) >= Success);
+	snprintf(want, sizeof(want), "%d %d %d %d %d %d %d %d %d", SMODE_UNDO_SESSION, SMODE_UNDO_LIVE,
+			 SMODE_DIRTY_FRAME, SMODE_DIRTY_CMAP, SMODE_DIRTY_PIXELS, SMODE_DIRTY_INK,
+			 SMODE_DIRTY_LAYOUT, SMODE_DIRTY_OVERLAY, SMODE_DIRTY_ALL);
+	mu_check(file_holds(out, want));
+}
+
 MU_TEST_SUITE(smode_session_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -983,6 +1010,7 @@ MU_TEST_SUITE(smode_session_suite)
 	MU_RUN_TEST(restarted_main_runtime_error_reports_its_reason_file_and_line);
 	MU_RUN_TEST(plain_main_runtime_error_reports_its_reason_file_and_line);
 	MU_RUN_TEST(error_text_is_animators_not_libpocos);
+	MU_RUN_TEST(mode_h_names_the_hosts_flags_and_dirty_bits);
 }
 
 int main(void)
