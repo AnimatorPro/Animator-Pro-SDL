@@ -1088,7 +1088,7 @@ static Errcode zoom_boxils(void* boxil_zdata, SHORT size)
 		vsize = vs.co_boxil_height;
 		hsize = size;
 	}
-	zoom_boxil_mask((Raster*)(bd->zdots), (Raster*)vb.pencel, hsize, vsize);
+	draw_boxil_preview((Raster*)(bd->zdots), hsize, vsize);
 	return (Success);
 }
 

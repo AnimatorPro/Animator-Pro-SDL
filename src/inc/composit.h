@@ -75,6 +75,11 @@ extern Errcode draw_slatmask(void* pvertical, SHORT size);
 
 extern void zoom_boxil_mask(struct raster* boxil_mask, struct raster* dest, Coor hsize, Coor vsize);
 
+/* The Boxilate size preview: boxil_mask (menu-colour dots) zoomed into the
+ * pencel in boxes of hsize by vsize, in menu colours over the picture.
+ * Erased by the caller. */
+extern void draw_boxil_preview(struct raster* boxil_mask, Coor hsize, Coor vsize);
+
 extern Errcode render_composite(bool preview);
 
 /* composmu.c */

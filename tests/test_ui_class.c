@@ -49,6 +49,7 @@
 #include "mask.h"
 #include "menus.h"
 #include "palmenu.h"
+#include "pentools.h"
 #include "picfile.h"
 #include "poly.h"
 #include "polyrub.h"
@@ -2456,6 +2457,35 @@ MU_TEST(slat_mask_preview_is_ui_class)
 	mu_check(ui_menu_in(0, 0, 10, 4) == 0);
 }
 
+/* composmu.c set_boxil_size: the Boxilate size preview, a checkerboard
+ * of menu grey and white zoomed into the pencel, is menu colours over the
+ * picture. */
+MU_TEST(boxil_size_preview_is_ui_class_in_menu_colours)
+{
+	Wndo* pen = PENWNDO;
+	Rcel* zdots = NULL;
+	int x, y;
+
+	mu_check(begin());
+	black_palette();
+	stripe_pencel();
+	mu_check(alloc_pencel(&zdots) >= Success);
+	if (zdots == NULL) {
+		return;
+	}
+	for (y = 0; y < zdots->height; y++) {
+		for (x = 0; x < zdots->width; x++) {
+			pj_put_dot(zdots, ((x + y) & 1) ? swhite : sgrey, x, y);
+		}
+	}
+	draw_boxil_preview((Raster*)zdots, 4, 4);
+	pj_rcel_free(zdots);
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+	mu_check(ui_menu_in(0, 0, pen->width, pen->height) == (long)pen->width * pen->height);
+	zoom_unundo();
+	mu_check(ui_menu_in(0, 0, pen->width, pen->height) == 0);
+}
+
 /*--------------------------------------------------------------*/
 /* The standard cursor sprite.                                  */
 /*--------------------------------------------------------------*/
@@ -3100,6 +3130,7 @@ MU_TEST_SUITE(ui_class_suite)
 	MU_RUN_TEST(mask_display_does_not_modify_the_picture_cmap);
 	MU_RUN_TEST(brush_cursor_image_is_ui_class_and_its_dot_pic);
 	MU_RUN_TEST(slat_mask_preview_is_ui_class);
+	MU_RUN_TEST(boxil_size_preview_is_ui_class_in_menu_colours);
 	MU_RUN_TEST(cursor_sprite_presents_over_menu_and_picture);
 	MU_RUN_TEST(cursor_sprite_visible_under_all_black_palette);
 	MU_RUN_TEST(cursor_writes_nothing_to_the_index_plane);

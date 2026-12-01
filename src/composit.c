@@ -1108,6 +1108,13 @@ void zoom_boxil_mask(Raster* boxil_mask, Raster* dest, Coor hsize, Coor vsize)
 	}
 }
 
+void draw_boxil_preview(Raster* boxil_mask, Coor hsize, Coor vsize)
+{
+	pj_class_push(PJ_CLASS_UI);
+	zoom_boxil_mask(boxil_mask, (Raster*)vb.pencel, hsize, vsize);
+	pj_class_pop();
+}
+
 static Errcode get_boxil_mask(int tscale0, int tscale1, Pframedat* pfd)
 {
 	ULONG boxils_needed;
