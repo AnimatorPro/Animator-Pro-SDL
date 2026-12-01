@@ -1,0 +1,30 @@
+cmake_minimum_required(VERSION 3.25 FATAL_ERROR)
+
+# The first Animator-native module on the generic descriptor ABI: no
+# LEGACY_POE, so it reaches Animator only through the host services it asks
+# for by name (the script mode's "ani.mode.view").
+include("${CMAKE_SOURCE_DIR}/src/ani_poco/AniPocoPoeLibrary.cmake")
+
+ani_add_poe_library(objpaint
+    SOURCES op_module.c
+)
+
+# The module through Animator's registered Poco adapter, headless: it loads
+# through the descriptor ABI, reads a pixel of a Screen argument and, with no
+# session open, registers nothing with the view service.
+install(TARGETS objpaint DESTINATION ${CMAKE_INSTALL_PREFIX}/tests)
+install(FILES OBJTEST.POC DESTINATION ${CMAKE_INSTALL_PREFIX}/tests)
+if(TARGET ani_poco_registration)
+    add_dependencies(ani_poco_registration objpaint)
+    add_test(
+        NAME poco_objpaint_load
+        COMMAND $<TARGET_FILE:ani_poco_registration>
+            ${CMAKE_INSTALL_PREFIX}/tests/OBJTEST.POC
+        WORKING_DIRECTORY ${CMAKE_INSTALL_PREFIX}
+    )
+    set_tests_properties(poco_objpaint_load PROPERTIES
+        TIMEOUT 15
+    )
+endif()
+
+add_subdirectory(test)

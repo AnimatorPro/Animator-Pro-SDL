@@ -1,0 +1,43 @@
+/* Headless test for objpaint.poe: the module loads through the descriptor
+ * ABI, answers its builtins, and with no script-mode session open asks for
+ * the view service and registers nothing.  Returns the number of failed
+ * checks. */
+
+#pragma poco library "objpaint.poe"
+
+int errors = 0;
+
+void check_int(int expected, int actual)
+{
+	if (expected != actual) {
+		errors += 1;
+	}
+}
+
+void test_ObjModuleVersion()
+{
+	check_int(1, ObjModuleVersion());
+}
+
+void test_ObjProbePixel()
+{
+	/* The headless runtime has no display, so no Screen can be allocated
+	 * here; test_smode_view probes a pixel drawn on the real pencel. */
+	check_int(-1, ObjProbePixel(NULL, 0, 0));
+}
+
+void test_ObjViewAttach_without_a_session()
+{
+	/* no session: no service, nothing registered, and the module goes on */
+	check_int(0, ObjViewAttach());
+	check_int(0, ObjViewAttach());
+	check_int(1, ObjModuleVersion());
+}
+
+int main()
+{
+	test_ObjModuleVersion();
+	test_ObjProbePixel();
+	test_ObjViewAttach_without_a_session();
+	return errors;
+}

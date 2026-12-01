@@ -1623,6 +1623,151 @@ MU_TEST(script_drawing_reaches_the_service_only_through_mode_invalidate)
 }
 
 /*----------------------------------------------------------------------------
+ * objpaint.poe: the real module on the service
+ *--------------------------------------------------------------------------*/
+
+#ifdef OBJPAINT_POE
+
+/* Loads the module, asks for the service from mode_enter, as objpaint's
+ * script does: initialize runs at load, before any session exists. */
+#define OBJPAINT_SCRIPT                                \
+	"#pragma poco library \"objpaint.poe\"\n"          \
+	"int start_layout, start_scale, version, probe, probe_null;\n" \
+	"int attached = -1;\n"                             \
+	"void mode_enter(void)\n{\n"                       \
+	"\tModeSetLayout(start_layout);\n"                 \
+	"\tModeSetTextureZoom(start_scale, 0, 0);\n"       \
+	"\tattached = ObjViewAttach();\n"                  \
+	"}\n"                                              \
+	"void mode_menu(int id)\n{\n}\n"                   \
+	"void main(void)\n{\n"                             \
+	"\tversion = ObjModuleVersion();\n"                \
+	"\tSetPixel(GetPicScreen(), 37, 3, 2);\n"          \
+	"\tprobe = ObjProbePixel(GetPicScreen(), 3, 2);\n" \
+	"\tprobe_null = ObjProbePixel(NULL, 0, 0);\n"      \
+	"\tstart_layout = 1;\n"                            \
+	"\tstart_scale = 2;\n"                             \
+	"\tEnterMode(\"view\", 0);\n"                      \
+	"}\n"
+
+/* Copy the built module beside the fixture script, where the script's
+ * #pragma poco library finds it. */
+static int copy_file(const char* from, const char* to)
+{
+	char buf[8192];
+	size_t n;
+	int err = 0;
+	FILE* in = fopen(from, "rb");
+	FILE* out;
+
+	if (in == NULL) {
+		return -1;
+	}
+	out = fopen(to, "wb");
+	if (out == NULL) {
+		fclose(in);
+		return -1;
+	}
+	while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+		if (fwrite(buf, 1, n, out) != n) {
+			err = -1;
+			break;
+		}
+	}
+	if (ferror(in)) {
+		err = -1;
+	}
+	fclose(in);
+	if (fclose(out) != 0) {
+		err = -1;
+	}
+	return err;
+}
+
+static Errcode run_objpaint_script(Session_body body)
+{
+	char path[1024];
+	char mu[1024];
+	char poe[1024];
+
+	session_body = body;
+	body_begin = Err_uninit;
+	smode_set_runner(run_body, NULL);
+	snprintf(path, sizeof(path), "%s/objpaint_view.poc", undo_fixture_dir());
+	snprintf(mu, sizeof(mu), "%s/objpaint_view.mu", undo_fixture_dir());
+	snprintf(poe, sizeof(poe), "%s/objpaint.poe", undo_fixture_dir());
+	if (copy_file(OBJPAINT_POE, poe) < 0 || write_file(path, OBJPAINT_SCRIPT) < 0 ||
+		write_file(mu, VIEW_MU) < 0) {
+		return Err_create;
+	}
+	return qrun_pocofile(path, false);
+}
+
+static struct {
+	int version, attached_at_main, attached, probe, probe_null, pencel_dot;
+	bool ok[8];
+	uint32_t px;
+} op_seen;
+
+static void body_objpaint(PocoActivation* activation)
+{
+	const AniModeViewOps* ops;
+	uint32_t* direct;
+	UBYTE* ref;
+	Wndo* w;
+
+	(void)activation;
+	op_seen.version = global_int("version");
+	op_seen.attached_at_main = global_int("attached");
+	op_seen.probe = global_int("probe");
+	op_seen.probe_null = global_int("probe_null");
+	op_seen.pencel_dot = (int)pj_get_dot(vb.pencel, 3, 2);
+	op_seen.ok[0] = smode_view_ops() == NULL;
+	if (begin_texture_session(2) < Success || texview() == NULL) {
+		return;
+	}
+	op_seen.attached = global_int("attached");
+	ops = smode_view_ops();
+	op_seen.ok[1] = ops != NULL;
+	op_seen.ok[2] = ops != NULL && ops->render != NULL && ops->render_index != NULL &&
+					ops->stroke_begin != NULL && ops->stroke_bake != NULL &&
+					ops->pick_index != NULL && ops->brush_footprint != NULL &&
+					ops->texture_changed != NULL && ops->frame_changed != NULL;
+	/* the drain after set_ops renders through the module's (stub) render */
+	smode_drain();
+	if (smode_view_buffers(SMODE_VIEW_TEXTURE, &direct, &ref) >= Success) {
+		w = texview();
+		op_seen.px = direct[(size_t)(w->height / 2) * w->width + w->width / 2];
+	}
+	smode_end();
+	op_seen.ok[3] = smode_view_ops() == NULL;
+}
+
+MU_TEST(objpaint_registers_view_ops_when_the_service_exists)
+{
+	/* also objpaint_reads_a_pixel_of_a_screen_argument: main probes the
+	 * pencel, a Screen the headless runtime cannot give it */
+	mu_check(begin());
+	memset(&op_seen, 0, sizeof(op_seen));
+	run_objpaint_script(body_objpaint);
+	mu_assert_int_eq(Success, body_begin);
+	mu_assert_int_eq(1, op_seen.version);
+	mu_assert_int_eq(37, op_seen.pencel_dot);
+	mu_assert_int_eq(37, op_seen.probe);
+	mu_assert_int_eq(-1, op_seen.probe_null);
+	mu_assert_int_eq(-1, op_seen.attached_at_main); /* nothing asked before the session */
+	mu_check(op_seen.ok[0]);
+	mu_assert_int_eq(1, op_seen.attached);
+	mu_check(op_seen.ok[1]);
+	mu_check(op_seen.ok[2]);
+	mu_check(op_seen.px == SMODE_SURROUND_RGB);
+	mu_check(op_seen.ok[3]);
+	mu_check(view_service() == NULL);
+}
+
+#endif /* OBJPAINT_POE */
+
+/*----------------------------------------------------------------------------
  * modedemo in its texture view
  *--------------------------------------------------------------------------*/
 
@@ -2630,6 +2775,9 @@ MU_TEST_SUITE(smode_view_suite)
 	MU_RUN_TEST(frame_seek_calls_frame_changed_before_mode_refresh);
 	MU_RUN_TEST(ops_are_unregistered_at_session_end);
 	MU_RUN_TEST(script_drawing_reaches_the_service_only_through_mode_invalidate);
+#ifdef OBJPAINT_POE
+	MU_RUN_TEST(objpaint_registers_view_ops_when_the_service_exists);
+#endif
 	MU_RUN_TEST(modedemo_line_box_circle_fill_paint_through_the_texture_view);
 	MU_RUN_TEST(modedemo_draw_stroke_through_the_view_is_one_undo_step);
 	MU_RUN_TEST(modedemo_glass_and_smear_inks_paint_through_the_view);

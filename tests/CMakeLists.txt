@@ -823,6 +823,13 @@ if (TARGET vpcore AND WITH_POCO)
 	target_compile_definitions(test_smode_view PRIVATE CLIB_MEMORY
 		MODEDEMO_DIR="${CMAKE_SOURCE_DIR}/src/resource")
 	target_link_libraries(test_smode_view PRIVATE vpcore ani_poco_adapter)
+	# objpaint.poe on the view service: the test copies the built module
+	# beside its fixture script.
+	if (TARGET objpaint)
+		target_compile_definitions(test_smode_view PRIVATE
+			OBJPAINT_POE="$<TARGET_FILE:objpaint>")
+		add_dependencies(test_smode_view objpaint)
+	endif()
 	add_test(NAME test_smode_view COMMAND test_smode_view
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(test_smode_view PROPERTIES TIMEOUT 120)
