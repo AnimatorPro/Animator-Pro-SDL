@@ -308,27 +308,121 @@ void reuse_input(void)
 	icb.reuse = 1;
 }
 
-/* One poll, the cursor left alone, for a single key: if the key read is
- * 'key' (compared as check_toggle_abort does, low byte) it is taken and
- * true returned.  Anything else the poll read, another key, a button or a
- * move, is left for the next poll (reuse_input), so a caller that only
- * looks for one key loses nobody else's input.  Input already held for
- * reuse is not polled over. */
+/* Input read by poll_take_key that was not the key asked for: held, in
+ * order, and handed out by _poll_input one per poll once hold_input_replay
+ * is off.  HELD_MAX samples at most; while full, further keys and button
+ * changes are dropped, and the next live poll reads the device as it is. */
+#define HELD_MAX 16
+
+typedef struct held_input {
+	ULONG buttons; /* MBPEN | MBRIGHT */
+	USHORT shift;  /* the shift bits _poll_input puts in the state's high word */
+	SHORT key;
+	SHORT sx, sy, pressure;
+} Held_input;
+
+static Held_input held[HELD_MAX];
+static int held_count;
+static bool held_paused;
+
+static void read_device(Held_input* h)
+{
+	Idriver* idr = (Idriver*)icb.idriver;
+
+	(*idr->lib->input)(idr);
+	idr_clip(idr, 0, 1);
+	h->buttons = idr->buttons & (MBPEN | MBRIGHT);
+	h->sx = ((idr->pos[0] - idr->min[0]) * icb.p[0]) / icb.q[0];
+	h->sy = ((idr->pos[1] - idr->min[1]) * icb.p[1]) / icb.q[1];
+	if (icb.reads_pressure) {
+		h->pressure = ((idr->pos[2] - idr->min[2]) * icb.p[2]) / icb.q[2];
+	} else {
+		h->pressure = PRESSURE_MAX;
+	}
+	/* intel word order: the caps bits go to the upper 16 of the state */
+	h->shift = (USHORT)(((KBRSHIFT | KBLSHIFT | KBRCTRL | KBRALT | KBSCRLOCK | KBNUMLOCK | KBCAPLOCK) >>
+						  16) &
+						 dos_key_shift());
+	if (!idr->does_keys) {
+		h->key = pj_key_is() ? (SHORT)pj_key_in() : 0;
+	} else {
+		h->key = (SHORT)idr->key_code;
+	}
+}
+
+/* The state, position and key of one sample, as _poll_input reads them. */
+static void load_sample(const Held_input* h)
+{
+	icb.state = h->buttons;
+	icb.sx = h->sx;
+	icb.sy = h->sy;
+	icb.pressure = h->pressure;
+	((USHORT*)&icb.state)[1] |= h->shift;
+	icb.inkey = h->key;
+	if (h->key != 0) {
+		icb.state |= KEYHIT;
+	}
+}
+
+/* One read of the input device for a single key, leaving the input state
+ * alone: if the key read is 'key' (low byte, as check_toggle_abort
+ * compares) it is taken and true returned.  A key or a button change that
+ * is not it is held for later (see Held_input); a read with neither, a
+ * move or nothing, holds nothing.  While a macro plays, the device's other
+ * input is not the program's and is dropped.  Held input goes through
+ * _poll_input when handed out, so a macro being recorded records it there,
+ * at the poll that hands it out, which is also where playback gives it. */
 bool poll_take_key(SHORT key)
 {
-	bool hit;
+	Held_input h;
+	ULONG last;
 
-	if (icb.reuse) {
-		return false;
-	}
-	icb.waithit = KEYHIT;
-	hit = _poll_input(0);
-	icb.waithit = 0;
-	if (hit && (UBYTE)icb.inkey == (UBYTE)key) {
+	read_device(&h);
+	if (h.key != 0 && (UBYTE)h.key == (UBYTE)key) {
 		return true;
 	}
-	reuse_input();
+#ifdef INPUT_MACROS
+	if (icb.macro_mode == USE_MACRO) {
+		return false;
+	}
+#endif /* INPUT_MACROS */
+	last = held_count > 0 ? held[held_count - 1].buttons : (icb.state & (MBPEN | MBRIGHT));
+	if (h.key == 0 && h.buttons == last) {
+		return false;
+	}
+	if (held_count < HELD_MAX) {
+		held[held_count++] = h;
+	}
 	return false;
+}
+
+/* While on, _poll_input does not hand out held input (a callback is
+ * running and anything it polls, a requester say, is not for whoever the
+ * held input is for). */
+void hold_input_replay(bool hold)
+{
+	held_paused = hold;
+}
+
+int held_input_count(void)
+{
+	return held_count;
+}
+
+/* The oldest held sample, if any is to be handed out. */
+static bool take_held(Held_input* h)
+{
+	int i;
+
+	if (held_count == 0 || held_paused) {
+		return false;
+	}
+	*h = held[0];
+	for (i = 1; i < held_count; ++i) {
+		held[i - 1] = held[i];
+	}
+	--held_count;
+	return true;
 }
 
 /***** _poll_input() recursion mechanism *******************************
@@ -392,6 +486,7 @@ bool _poll_input(bool do_cursor)
 {
 	bool ret;
 	Icb_savebuf recurs;
+	Held_input held_sample;
 
 	icb.push = &recurs; /* set to current stack frame */
 
@@ -421,6 +516,11 @@ bool _poll_input(bool do_cursor)
 		}
 	}
 #endif /* INPUT_MACROS */
+
+	if (take_held(&held_sample)) {
+		load_sample(&held_sample);
+		goto got_input;
+	}
 
 	(*icb.idriver->lib->input)(icb.idriver);
 	idr_clip((Idriver*)icb.idriver, 0, 1);

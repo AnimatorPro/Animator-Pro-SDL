@@ -136,6 +136,7 @@ static Smode_reporter session_reporter;
 static void* session_reporter_data;
 static Smode_abort_check session_abort_check;
 static void* session_abort_data;
+static bool (*session_abort_confirm)(void);
 static int chains_ignored;
 static char last_error[256];
 
@@ -232,6 +233,11 @@ void smode_set_abort_check(Smode_abort_check check, void* data)
 	session_abort_data = data;
 }
 
+void smode_set_abort_confirm(bool (*confirm)(void))
+{
+	session_abort_confirm = confirm;
+}
+
 const char* smode_last_error(void)
 {
 	return last_error;
@@ -266,9 +272,10 @@ bool smode_poll_abort_key(bool (*confirm)(void))
 
 /* Asked by the interpreter, during a callback, whether to cancel it.  A
  * callback that has run SMODE_ABORT_POLL_MS polls for Escape at that
- * interval.  Unlike po_check_abort (main's check, which any key or a right
- * click answers), nothing else the poll reads cancels or is lost: the mode
- * gets it once the callback returns. */
+ * interval for as long as it runs.  Unlike po_check_abort (main's check,
+ * which any key or a right click answers), nothing else the poll reads
+ * cancels or is lost: keys and clicks are held (poll_take_key) and the mode
+ * gets them, in order, once the callback returns. */
 static int session_cancel(void* data)
 {
 	long now;
@@ -282,7 +289,7 @@ static int session_cancel(void* data)
 		return 0;
 	}
 	session.abort_poll_at = now + SMODE_ABORT_POLL_MS;
-	return smode_poll_abort_key(NULL) ? 1 : 0;
+	return smode_poll_abort_key(session_abort_confirm) ? 1 : 0;
 }
 
 static bool shape_is(const PocoTypeShape* shape, uint32_t base)
@@ -405,6 +412,7 @@ static Errcode call_script(int which, const int* args, int argc, int* result)
 	undo_run_enter();
 	session.in_callback = true;
 	session.abort_poll_at = pj_clock_1000() + SMODE_ABORT_POLL_MS;
+	hold_input_replay(true);
 
 	status = poco_call_begin(act, callbacks[which].name, &call);
 	for (i = 0; i < argc && status == POCO_STATUS_OK; ++i) {
@@ -415,6 +423,7 @@ static Errcode call_script(int which, const int* args, int argc, int* result)
 	}
 	poco_call_end(call);
 
+	hold_input_replay(false);
 	session.in_callback = false;
 	undo_run_leave();
 	free_render_cashes();

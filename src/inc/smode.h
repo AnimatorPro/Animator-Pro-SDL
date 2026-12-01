@@ -93,10 +93,14 @@ void smode_set_abort_check(Smode_abort_check check, void* data);
 
 /* One poll for the abort key, Escape.  Escape is taken and confirm (NULL:
  * the Poco abort box and handler, po_confirm_abort) decides whether to
- * cancel.  Any other key, button or move the poll reads stays for the next
- * poll.  Nothing is polled while the script has turned aborting off
- * (SetAbort). */
+ * cancel.  Any other key or button change the poll reads is held and handed
+ * out by the polls after the callback (poll_take_key).  Nothing is polled
+ * while the script has turned aborting off (SetAbort). */
 bool smode_poll_abort_key(bool (*confirm)(void));
+
+/* What the default abort check asks once Escape is read; NULL (the
+ * default) is po_confirm_abort.  For tests. */
+void smode_set_abort_confirm(bool (*confirm)(void));
 
 /* Dirty bits: what changed since the script last refreshed.  Host events set
  * them; after each event they are handed to mode_refresh once. */
