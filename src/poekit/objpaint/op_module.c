@@ -9,13 +9,19 @@
  * ops when the session ends; cleanup withdraws them if a session is somehow
  * still open when the module goes away.
  *
+ * The builtins load a model (op_obj.c) and move its textures in and out of
+ * the FLIC's frames (op_texture.c): one frame per texture, all of one size.
+ *
  * The view ops are stubs for now: render fills the view with the surround,
  * the rest do nothing.  They are plain C and never call into Poco. */
 #include "op_module.h"
 
 #include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include "errcodes.h"
+#include "op_model.h"
 #include "rastcall.h"
 #include "smode.h"
 
@@ -23,7 +29,13 @@
 static struct {
 	const PocoModuleHost* host; /* valid from initialize until cleanup */
 	bool attached;              /* our ops were registered with the service */
+	OpModel model;              /* the loaded model, empty when there is none */
 } op_mod;
+
+struct OpModel* op_module_model(void)
+{
+	return &op_mod.model;
+}
 
 /*----------------------------------------------------------------------------
  * View ops (stubs)
@@ -178,10 +190,404 @@ static int obj_view_attach(void)
 	return 1;
 }
 
+/*----------------------------------------------------------------------------
+ * Model and texture builtins
+ *
+ * The model lives in the module from ObjLoad until ObjFree, the next ObjLoad
+ * or cleanup.  A frame is a Screen: an Rcel, pixels through the raster calls
+ * and its palette in cmap.  Writing a frame is like any drawing builtin: the
+ * script marks it dirty (PicDirtied, ModeInvalidate) and, inside a session,
+ * takes the undo step first (ModeUndoStep).
+ *--------------------------------------------------------------------------*/
+
+/* ObjPartCount / ObjPartName kinds */
+#define OBJ_PART_GROUP 0
+#define OBJ_PART_MATERIAL 1
+
+static OpModel* model(void)
+{
+	return &op_mod.model;
+}
+
+/* Copy s into buf of size bytes, cut short if need be. */
+static Errcode copy_out(const char* s, char* buf, int size)
+{
+	size_t n;
+
+	if (buf == NULL || size < 1) {
+		return Err_bad_input;
+	}
+	n = strlen(s);
+	if (n > (size_t)size - 1) {
+		n = (size_t)size - 1;
+	}
+	memcpy(buf, s, n);
+	buf[n] = '\0';
+	return Success;
+}
+
+static bool texture_ix_ok(int ix)
+{
+	return ix >= 0 && ix < model()->texture_count;
+}
+
+/* ErrCode ObjLoad(char *path);  The OBJ and its MTLs, replacing any model;
+ * then each texture's size from its file.  Err_no_file, Err_read,
+ * Err_too_big, Err_no_memory; Err_format for a model with no faces,
+ * Err_wrong_type for one with no UVs.  ObjWarning has the rest. */
+static int obj_load(char* path)
+{
+	OpModel* m = model();
+	Errcode err;
+
+	if (path == NULL) {
+		op_model_free(m);
+		return Err_bad_input;
+	}
+	err = op_model_load(m, path);
+	if (err < Success) {
+		return m->load_error == OP_LOAD_NO_UVS ? Err_wrong_type : err;
+	}
+	err = op_model_probe_textures(m);
+	if (err < Success) {
+		op_model_free(m);
+	}
+	return err;
+}
+
+/* void ObjFree(void); */
+static void obj_free(void)
+{
+	op_model_free(model());
+}
+
+/* int ObjWarningCount(void); */
+static int obj_warning_count(void)
+{
+	return op_model_warning_count(model());
+}
+
+/* ErrCode ObjWarning(int ix, char *buf, int size); */
+static int obj_warning(int ix, char* buf, int size)
+{
+	const char* w = op_model_warning(model(), ix);
+
+	if (buf == NULL || size < 1) {
+		return Err_bad_input;
+	}
+	if (w == NULL) {
+		buf[0] = '\0';
+		return Err_range;
+	}
+	return copy_out(w, buf, size);
+}
+
+/* int ObjPartCount(int kind);  -1 for an unknown kind. */
+static int obj_part_count(int kind)
+{
+	switch (kind) {
+		case OBJ_PART_GROUP:
+			return model()->part_count;
+		case OBJ_PART_MATERIAL:
+			return model()->material_count;
+		default:
+			return -1;
+	}
+}
+
+/* ErrCode ObjPartName(int kind, int ix, char *buf, int size); */
+static int obj_part_name(int kind, int ix, char* buf, int size)
+{
+	const OpModel* m = model();
+
+	if (buf == NULL || size < 1) {
+		return Err_bad_input;
+	}
+	buf[0] = '\0';
+	if (kind == OBJ_PART_GROUP && ix >= 0 && ix < m->part_count) {
+		return copy_out(m->parts[ix].name, buf, size);
+	}
+	if (kind == OBJ_PART_MATERIAL && ix >= 0 && ix < m->material_count) {
+		return copy_out(m->materials[ix].name, buf, size);
+	}
+	return Err_range;
+}
+
+/* int ObjTextureCount(void);  One FLIC frame per texture. */
+static int obj_texture_count(void)
+{
+	return model()->texture_count;
+}
+
+/* ErrCode ObjTextureInfo(int ix, char *path, int psize, int *slot, int *w,
+ *                        int *h);
+ * The texture's file ("" for a blank one), the slot of its first use and its
+ * size on disk, which is more than the texture size when it is cropped. */
+static int obj_texture_info(int ix, char* path, int psize, int* slot, int* w, int* h)
+{
+	const OpTexture* tex;
+	Errcode err;
+
+	if (path == NULL || psize < 1 || slot == NULL || w == NULL || h == NULL) {
+		return Err_bad_input;
+	}
+	if (!texture_ix_ok(ix)) {
+		path[0] = '\0';
+		return Err_range;
+	}
+	tex = &model()->textures[ix];
+	err = copy_out(tex->path != NULL ? tex->path : "", path, psize);
+	*slot = tex->slot;
+	*w = tex->orig_w;
+	*h = tex->orig_h;
+	return err;
+}
+
+/* int ObjTexturePlanSizes(int *w, int *h);
+ * The texture size, the least width and least height of the textures (0, 0
+ * with none), and how many textures are cropped to it.  The size is then
+ * fixed and the island map built at it. */
+static int obj_texture_plan_sizes(int* w, int* h)
+{
+	OpModel* m = model();
+	int cropped;
+	Errcode err;
+
+	if (w == NULL || h == NULL) {
+		return Err_bad_input;
+	}
+	cropped = op_model_plan_texture_sizes(m, w, h);
+	if (*w > 0 && *h > 0) {
+		err = op_model_settle_texture_size(m);
+		if (err < Success) {
+			return err;
+		}
+		*w = m->tex_w;
+		*h = m->tex_h;
+	}
+	return cropped;
+}
+
+/* Boolean ObjTextureIsCropped(int ix); */
+static int obj_texture_is_cropped(int ix)
+{
+	return op_model_texture_is_cropped(model(), ix) ? 1 : 0;
+}
+
+/* ErrCode ObjTextureAddFile(char *path);  A model with no textures: the
+ * image file becomes every material's map_Kd. */
+static int obj_texture_add_file(char* path)
+{
+	char msg[OP_IMAGE_MSG_SIZE];
+	OpModel* m = model();
+	Errcode err;
+
+	if (path == NULL) {
+		return Err_bad_input;
+	}
+	msg[0] = '\0';
+	err = op_model_add_texture(m, path, 0, 0, msg, sizeof(msg));
+	if (err < Success && msg[0] != '\0') {
+		op_model_warn(m, "%s", msg);
+	}
+	return err;
+}
+
+/* ErrCode ObjTextureAddBlank(int w, int h);  A model with no textures: a
+ * blank w x h texture becomes every material's map_Kd. */
+static int obj_texture_add_blank(int w, int h)
+{
+	return op_model_add_texture(model(), NULL, w, h, NULL, 0);
+}
+
+/* Screen size check: the frame must be the texture size. */
+static Errcode frame_fits(const Rcel* screen)
+{
+	const OpModel* m = model();
+
+	if (screen->width != m->tex_w || screen->height != m->tex_h) {
+		return Err_wrong_res;
+	}
+	return Success;
+}
+
+/* ErrCode ObjTextureImport(int ix, Screen *dest, int *cmap768, int flags);
+ * Decode texture ix, crop it to the texture size and reduce it to 256
+ * colours (flags: 1 key alpha to index 0, 2 dither), write the pixels into
+ * dest, keep a shadow copy, and return the palette as 768 ints for
+ * SetScreenColorMap.  dest must be the texture size (Err_wrong_res); a
+ * message about the file is added to the warnings. */
+static int obj_texture_import(int ix, void* dest, int* cmap768, int flags)
+{
+	char msg[OP_IMAGE_MSG_SIZE];
+	OpModel* m = model();
+	Rcel* screen = (Rcel*)dest;
+	OpIndexed out;
+	Errcode err;
+	int y, i;
+
+	if (screen == NULL || cmap768 == NULL) {
+		return Err_bad_input;
+	}
+	if (!texture_ix_ok(ix)) {
+		return Err_range;
+	}
+	err = op_model_settle_texture_size(m);
+	if (err >= Success) {
+		err = frame_fits(screen);
+	}
+	if (err < Success) {
+		return err;
+	}
+	op_indexed_init(&out);
+	msg[0] = '\0';
+	err = op_model_import_texture(m, ix, flags & (OP_IMPORT_ALPHA | OP_IMPORT_DITHER), &out, msg,
+								  sizeof(msg));
+	if (msg[0] != '\0') {
+		op_model_warn(m, "%s", msg);
+	}
+	if (err < Success) {
+		return err;
+	}
+	for (y = 0; y < out.h; y++) {
+		pj_put_hseg((Raster*)screen, out.pixels + (size_t)y * (size_t)out.w, 0, y, (Ucoor)out.w);
+	}
+	for (i = 0; i < 256; i++) {
+		cmap768[i * 3] = out.pal[i][0];
+		cmap768[i * 3 + 1] = out.pal[i][1];
+		cmap768[i * 3 + 2] = out.pal[i][2];
+	}
+	op_indexed_free(&out);
+	return Success;
+}
+
+/* ErrCode ObjTextureSync(int ix, Screen *src);  Refill texture ix's shadow
+ * copy and colours from a frame as painted (resuming a session). */
+static int obj_texture_sync(int ix, void* src)
+{
+	OpModel* m = model();
+	Rcel* screen = (Rcel*)src;
+	uint8_t pal[256][3];
+	uint8_t* px;
+	Errcode err;
+	int y, i;
+
+	if (screen == NULL || screen->cmap == NULL) {
+		return Err_bad_input;
+	}
+	if (!texture_ix_ok(ix)) {
+		return Err_range;
+	}
+	err = op_model_settle_texture_size(m);
+	if (err >= Success) {
+		err = frame_fits(screen);
+	}
+	if (err < Success) {
+		return err;
+	}
+	px = (uint8_t*)malloc((size_t)m->tex_w * (size_t)m->tex_h);
+	if (px == NULL) {
+		return Err_no_memory;
+	}
+	for (y = 0; y < m->tex_h; y++) {
+		pj_get_hseg((Raster*)screen, px + (size_t)y * (size_t)m->tex_w, 0, y, (Ucoor)m->tex_w);
+	}
+	memset(pal, 0, sizeof(pal));
+	for (i = 0; i < 256 && i < screen->cmap->num_colors; i++) {
+		pal[i][0] = screen->cmap->ctab[i].r;
+		pal[i][1] = screen->cmap->ctab[i].g;
+		pal[i][2] = screen->cmap->ctab[i].b;
+	}
+	err = op_model_sync_texture(m, ix, px, m->tex_w, m->tex_h, (const uint8_t (*)[3])pal);
+	free(px);
+	return err;
+}
+
+/* Boolean ObjTextureGetAlpha(int ix);  Index 0 is transparent. */
+static int obj_texture_get_alpha(int ix)
+{
+	return texture_ix_ok(ix) && model()->textures[ix].alpha ? 1 : 0;
+}
+
+/* void ObjTextureSetAlpha(int ix, Boolean on); */
+static void obj_texture_set_alpha(int ix, int on)
+{
+	if (texture_ix_ok(ix)) {
+		model()->textures[ix].alpha = on != 0;
+	}
+}
+
+/*----------------------------------------------------------------------------
+ * Pointer contracts: what each pointer argument must reach
+ *--------------------------------------------------------------------------*/
+
+#define NO_PARAM POCO_BINDING_PARAMETER_NONE
+#define WRITE POCO_POINTER_PERMISSION_WRITE
+#define BYTES POCO_BINDING_SPAN_BYTES
+
+/* A path read as a C string; a buffer of size bytes written, size being the
+ * argument after it; single ints and the 768-int palette written. */
+static const PocoBindingPointerContract path_spans[] = {
+	{0, POCO_POINTER_PERMISSION_READ, 1, POCO_BINDING_SPAN_C_STRING, 0, NO_PARAM, NO_PARAM,
+	 NO_PARAM},
+};
+static const PocoBindingPointerContract warning_spans[] = {
+	{1, WRITE, 1, BYTES, 1, 2, NO_PARAM, NO_PARAM},
+};
+static const PocoBindingPointerContract part_name_spans[] = {
+	{2, WRITE, 1, BYTES, 1, 3, NO_PARAM, NO_PARAM},
+};
+static const PocoBindingPointerContract info_spans[] = {
+	{1, WRITE, 1, BYTES, 1, 2, NO_PARAM, NO_PARAM},
+	{3, WRITE, 1, BYTES, sizeof(int), NO_PARAM, NO_PARAM, NO_PARAM},
+	{4, WRITE, 1, BYTES, sizeof(int), NO_PARAM, NO_PARAM, NO_PARAM},
+	{5, WRITE, 1, BYTES, sizeof(int), NO_PARAM, NO_PARAM, NO_PARAM},
+};
+static const PocoBindingPointerContract plan_spans[] = {
+	{0, WRITE, 1, BYTES, sizeof(int), NO_PARAM, NO_PARAM, NO_PARAM},
+	{1, WRITE, 1, BYTES, sizeof(int), NO_PARAM, NO_PARAM, NO_PARAM},
+};
+static const PocoBindingPointerContract import_spans[] = {
+	{2, WRITE, 1, BYTES, 768 * sizeof(int), NO_PARAM, NO_PARAM, NO_PARAM},
+};
+
+#define SPANS(a) (a), sizeof(a) / sizeof((a)[0])
+
+static const PocoBindingContract path_contract = {SPANS(path_spans), {0}};
+static const PocoBindingContract warning_contract = {SPANS(warning_spans), {0}};
+static const PocoBindingContract part_name_contract = {SPANS(part_name_spans), {0}};
+static const PocoBindingContract info_contract = {SPANS(info_spans), {0}};
+static const PocoBindingContract plan_contract = {SPANS(plan_spans), {0}};
+static const PocoBindingContract import_contract = {SPANS(import_spans), {0}};
+
 static const PocoBinding op_bindings[] = {
 	{"int     ObjModuleVersion(void);", (PocoNativeFunction)obj_module_version},
 	{"int     ObjProbePixel(Screen *s, int x, int y);", (PocoNativeFunction)obj_probe_pixel},
 	{"Boolean ObjViewAttach(void);", (PocoNativeFunction)obj_view_attach},
+	/* model */
+	{"ErrCode ObjLoad(char *path);", (PocoNativeFunction)obj_load, &path_contract},
+	{"void    ObjFree(void);", (PocoNativeFunction)obj_free},
+	{"int     ObjWarningCount(void);", (PocoNativeFunction)obj_warning_count},
+	{"ErrCode ObjWarning(int ix, char *buf, int size);", (PocoNativeFunction)obj_warning,
+	 &warning_contract},
+	{"int     ObjPartCount(int kind);", (PocoNativeFunction)obj_part_count},
+	{"ErrCode ObjPartName(int kind, int ix, char *buf, int size);",
+	 (PocoNativeFunction)obj_part_name, &part_name_contract},
+	/* textures */
+	{"int     ObjTextureCount(void);", (PocoNativeFunction)obj_texture_count},
+	{"ErrCode ObjTextureInfo(int ix, char *path, int psize, int *slot, int *w, int *h);",
+	 (PocoNativeFunction)obj_texture_info, &info_contract},
+	{"int     ObjTexturePlanSizes(int *w, int *h);", (PocoNativeFunction)obj_texture_plan_sizes,
+	 &plan_contract},
+	{"Boolean ObjTextureIsCropped(int ix);", (PocoNativeFunction)obj_texture_is_cropped},
+	{"ErrCode ObjTextureAddFile(char *path);", (PocoNativeFunction)obj_texture_add_file,
+	 &path_contract},
+	{"ErrCode ObjTextureAddBlank(int w, int h);", (PocoNativeFunction)obj_texture_add_blank},
+	{"ErrCode ObjTextureImport(int ix, Screen *dest, int *cmap768, int flags);",
+	 (PocoNativeFunction)obj_texture_import, &import_contract},
+	{"ErrCode ObjTextureSync(int ix, Screen *src);", (PocoNativeFunction)obj_texture_sync},
+	{"Boolean ObjTextureGetAlpha(int ix);", (PocoNativeFunction)obj_texture_get_alpha},
+	{"void    ObjTextureSetAlpha(int ix, Boolean on);", (PocoNativeFunction)obj_texture_set_alpha},
 };
 
 static const PocoLibrary op_library = {
@@ -217,6 +623,7 @@ static void op_cleanup(void* module_data)
 	}
 	op_mod.attached = false;
 	op_mod.host = NULL;
+	op_model_free(&op_mod.model);
 }
 
 static const PocoModuleDescriptor op_descriptor = {

@@ -17,6 +17,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "op_image.h"
 #include "op_math.h"
 #include "stdtypes.h"
 #include "errcodes.h"
@@ -159,6 +160,60 @@ int op_model_island_at(const OpModel* m, int x, int y);
  * orig_w and orig_h, which the caller has set from the files); returns how
  * many textures will be cropped. */
 int op_model_plan_texture_sizes(const OpModel* m, int* w, int* h);
+
+/*----------------------------------------------------------------------------
+ * Textures: sizes, the texture set of a model without maps, and the shadow
+ * copies (op_texture.c).  The FLIC frames themselves are written by the
+ * module's builtins; nothing here touches a raster.
+ *--------------------------------------------------------------------------*/
+
+/* The fill index and palette of a blank texture: a 6 x 6 x 6 colour cube in
+ * entries 0-215 (entry r * 36 + g * 6 + b; 0 is black, 215 white) and a grey
+ * ramp in 216-255.  Every pixel starts white. */
+#define OP_BLANK_FILL 215
+
+/* Set each texture's orig_w and orig_h from its file's header.  A texture
+ * whose file cannot be read as an image is dropped with a warning naming it
+ * and the reason; the material slots that used it become untextured and later
+ * textures move down one index.  Fails only for want of memory. */
+Errcode op_model_probe_textures(OpModel* m);
+
+/* The texture a material's slot uses, -1 when it has none (no map, a map
+ * file that was not found or could not be read) or the indices are out of
+ * range.  Such a material renders flat Kd and cannot be painted. */
+int op_model_material_texture(const OpModel* m, int material, int slot);
+
+/* Give a model that has no textures one texture, assigned to every
+ * material's map_Kd: the image file at path, its size read from the header,
+ * or, with path NULL, a blank texture of w x h.  Err_extant if the model
+ * already has textures, Err_range for a blank size outside 1 ..
+ * OP_MAX_TEX_SIDE, a header error (with msg) for an unreadable file. */
+Errcode op_model_add_texture(OpModel* m, const char* path, int w, int h, char* msg,
+							 size_t msg_size);
+
+/* Fix the one texture size: the plan (op_model_plan_texture_sizes) the first
+ * time, then the island map at that size.  Nothing to do once fixed; adding a
+ * texture unfixes it.  Err_not_found when no texture has a known size. */
+Errcode op_model_settle_texture_size(OpModel* m);
+
+/* The texture's file is larger than the texture size either way, so it is
+ * cropped on import.  The size is settled first. */
+bool op_model_texture_is_cropped(OpModel* m, int ix);
+
+/* Decode texture ix, crop it to the texture size and reduce it to indexed
+ * pixels (op_image_import), or make the blank one; out gets the frame and
+ * the texture's shadow copy, pal, rgb and alpha are set from it.  Alpha is
+ * keyed (OP_IMPORT_ALPHA) when flags ask for it or the image has
+ * transparency.  msg as for op_image_import; Err_range for a bad ix,
+ * Err_wrong_res when the file is now smaller than the texture size. */
+Errcode op_model_import_texture(OpModel* m, int ix, int flags, OpIndexed* out, char* msg,
+								size_t msg_size);
+
+/* Refill texture ix's shadow copy, pal and rgb from a frame as painted: w x h
+ * indices, rows top to bottom, and the frame's palette.  Err_wrong_res unless
+ * w x h is the texture size. */
+Errcode op_model_sync_texture(OpModel* m, int ix, const uint8_t* pixels, int w, int h,
+							  const uint8_t (*pal)[3]);
 
 /*----------------------------------------------------------------------------
  * Between the loader's parts (op_obj.c, op_mtl.c, op_island.c)

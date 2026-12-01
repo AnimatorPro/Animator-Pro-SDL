@@ -6,6 +6,7 @@ add_executable(objpaint_unit
     test_obj.c
     test_image.c
     test_quant.c
+    test_frames.c
     ../op_module.c
     ../op_file.c
     ../op_text.c
@@ -14,6 +15,7 @@ add_executable(objpaint_unit
     ../op_island.c
     ../op_image.c
     ../op_stb.c
+    ../op_texture.c
 )
 if(NOT MSVC)
     set_source_files_properties(../op_stb.c PROPERTIES COMPILE_OPTIONS "-fwrapv")
@@ -27,7 +29,7 @@ target_include_directories(objpaint_unit PRIVATE
 target_compile_definitions(objpaint_unit PRIVATE
     OBJPAINT_TEST_DIR="${CMAKE_CURRENT_BINARY_DIR}/objpaint_test_files"
 )
-target_link_libraries(objpaint_unit PRIVATE Poco::poco gfxlib raster)
+target_link_libraries(objpaint_unit PRIVATE Poco::poco gfxlib raster trdutil)
 if(UNIX)
     target_link_libraries(objpaint_unit PRIVATE m)
 endif()

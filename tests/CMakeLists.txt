@@ -836,6 +836,31 @@ if (TARGET vpcore AND WITH_POCO)
 endif()
 
 ###############################################################################
+# objpaint.poe: objpaint_smoke.poc turns a fixture model's two textures into
+# the flic's frames in the headless fixture, before any session.
+###############################################################################
+if (TARGET vpcore AND WITH_POCO AND TARGET objpaint)
+	add_executable(test_objpaint_smoke
+		test_objpaint_smoke.c
+		undo_fixture.c
+	)
+	target_include_directories(test_objpaint_smoke PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+		${CMAKE_SOURCE_DIR}/src/poekit/objpaint/test
+	)
+	target_compile_definitions(test_objpaint_smoke PRIVATE CLIB_MEMORY
+		OBJPAINT_POE="$<TARGET_FILE:objpaint>"
+		OBJPAINT_SMOKE_POC="${CMAKE_SOURCE_DIR}/src/poekit/objpaint/test/objpaint_smoke.poc")
+	target_link_libraries(test_objpaint_smoke PRIVATE vpcore ani_poco_adapter)
+	add_dependencies(test_objpaint_smoke objpaint)
+	add_test(NAME poco_objpaint_smoke COMMAND test_objpaint_smoke
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(poco_objpaint_smoke PROPERTIES TIMEOUT 120)
+endif()
+
+###############################################################################
 # Script modes: the true-colour view layer in the presentation loop.
 ###############################################################################
 if (TARGET vpcore AND WITH_POCO)

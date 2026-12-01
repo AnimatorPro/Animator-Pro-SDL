@@ -16,7 +16,7 @@ void check_int(int expected, int actual)
 
 void test_ObjModuleVersion()
 {
-	check_int(1, ObjModuleVersion());
+	check_int(2, ObjModuleVersion());
 }
 
 void test_ObjProbePixel()
@@ -31,7 +31,7 @@ void test_ObjViewAttach_without_a_session()
 	/* no session: no service, nothing registered, and the module goes on */
 	check_int(0, ObjViewAttach());
 	check_int(0, ObjViewAttach());
-	check_int(1, ObjModuleVersion());
+	check_int(2, ObjModuleVersion());
 }
 
 int main()
