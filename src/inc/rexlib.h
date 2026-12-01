@@ -185,11 +185,7 @@ void pj_rex_free(void** entry);
 
 Errcode pj_rexlib_load(char* name, USHORT type, Rexlib** prl, Libhead** hostlibs, char* id_string);
 
-#ifdef REXLIB_INTERNALS
 Errcode pj_rexlib_init(Rexlib* rl, void* data);
-#else
-Errcode pj_rexlib_init(Rexlib* rl, ...);
-#endif
 
 void pj_rexlib_free(Rexlib** prl);
 

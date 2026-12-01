@@ -20,7 +20,7 @@ static void mb_pathtext(Button* b, Pixel color, char* string)
 		x = cb.width - wid;
 	}
 
-	gftext(&cb, f, string, x, font_ycent_oset(f, cb.height), color, TM_MASK1);
+	gftext(&cb, f, string, x, font_ycent_oset(f, cb.height), color, TM_MASK1, 0);
 }
 
 void black_pathlabel(Button* b)

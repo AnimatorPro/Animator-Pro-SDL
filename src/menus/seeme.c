@@ -312,7 +312,7 @@ int mb_centext(Button* b, Pixel color, char* string)
 	pj_clipbox_make(&cb, rast, 0, b->y, rast->width, b->height);
 	txtwid = fstring_width(f, string);
 	gftext(&cb, f, string, b->x + (1 + b->width) / 2 - txtwid / 2, font_ycent_oset(f, b->height),
-		   color, TM_MASK1);
+		   color, TM_MASK1, 0);
 	return (txtwid);
 }
 
@@ -340,7 +340,7 @@ static void mb_leftext(Button* b, Pixel color, char* string)
 	}
 
 	gftext(b->root, f, string, b->x + (fchar_spacing(f, " ") >> 1) + 1,
-		   b->y + font_ycent_oset(f, b->height), color, TM_MASK1);
+		   b->y + font_ycent_oset(f, b->height), color, TM_MASK1, 0);
 }
 
 void black_ltext(Button* b)

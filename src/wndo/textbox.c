@@ -226,7 +226,7 @@ static void draw_oset_clicks(Tbox* tbox, SHORT xoset)
 		box_diag_corner(s->viscel, x, y, clicks->width, clicks->height, s->SGREY, s->bbevel);
 
 		gftext(s->viscel, s->mufont, clicks->text, x + clicks->tx, y + clicks->ty, s->SWHITE,
-			   TM_MASK1);
+			   TM_MASK1, 0);
 
 		clicks = clicks->next;
 	}

@@ -159,7 +159,7 @@ static Errcode blue_num1(void* dat, int ix, int intween, int scale, Autoarg* aa)
 
 	sprintf(buf, "%4d", ix + 1);
 	ypos = vb.pencel->width - fstring_width(vb.screen->mufont, "a9999");
-	gftext(vb.pencel, vb.screen->mufont, buf, ypos, 1, vs.inks[1], TM_MASK1);
+	gftext(vb.pencel, vb.screen->mufont, buf, ypos, 1, vs.inks[1], TM_MASK1, 0);
 	return (Success);
 }
 

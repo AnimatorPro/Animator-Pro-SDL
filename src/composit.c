@@ -99,7 +99,7 @@ static Errcode copy_fcel(Flicel* cel, Rcel* screen, Celcfit* cfit, int clearc)
 
 	if (cel->flags & FCEL_XFORMED) {
 		pld.dest = screen;
-		err = raster_transform(rc, screen, &cel->xf, putxlat_line, &pld, 0);
+		err = raster_transform(rc, screen, &cel->xf, putxlat_line, &pld, 0, NULL, NULL, NULL);
 	} else {
 		if (pld.xlat) {
 			xlatblit(rc, 0, 0, screen, rc->x, rc->y, rc->width, rc->height, pld.xlat);
@@ -419,7 +419,8 @@ static Errcode mask_move_cels(Pframedat* pfd)
 	pfd->dline = pfd->aline + width;
 
 	if (ccb.fcelb->flags & FCEL_XFORMED) {
-		err = raster_transform(ccb.fcelb->rc, pfd->dest, &ccb.fcelb->xf, put_celsline, pfd, 0);
+		err = raster_transform(ccb.fcelb->rc, pfd->dest, &ccb.fcelb->xf, put_celsline, pfd, 0, NULL,
+							   NULL, NULL);
 		goto OUT;
 	}
 

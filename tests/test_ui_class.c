@@ -2130,6 +2130,67 @@ MU_TEST(pull_down_is_ui_class_and_restores_the_classes_under_it)
 	mu_check(pj_class_current() == PJ_CLASS_PIC);
 }
 
+/* The coordinates box a rubber line shows across the top of the screen
+ * (ttextf): menu black text on menu white, all UI.  gftext once took its
+ * background colour as a variadic argument the callee read as a fixed one,
+ * which on arm64 gave a garbage background. */
+static Rectangle top_box;
+static long top_box_wrong;  /* not UI, or not menu white or black */
+static long top_box_white;
+
+static void probe_top_text(void)
+{
+	int x, y;
+
+	probe_runs++;
+	top_box_wrong = top_box_white = 0;
+	for (y = top_box.y; y < top_box.y + top_box.height; y++) {
+		for (x = top_box.x; x < top_box.x + top_box.width; x++) {
+			UBYTE ix = idx_at(x, y);
+
+			if (cls_at(x, y) != PJ_CLASS_UI ||
+				(ix != vb.screen->SWHITE && ix != vb.screen->SBLACK)) {
+				top_box_wrong++;
+			} else if (ix == vb.screen->SWHITE) {
+				top_box_white++;
+			}
+		}
+	}
+}
+
+MU_TEST(top_text_coordinates_box_is_menu_white_and_black)
+{
+	static const Input_step steps[] = {
+		{40, 30, 0, NULL},          {40, 30, 0, NULL},     {40, 30, 0, NULL},
+		{40, 30, 0, probe_top_text}, {40, 30, MBPEN, NULL},
+	};
+	Vfont* f;
+	Short_xy ends[2];
+	BYTE odcoor = vs.dcoor;
+	Errcode err;
+
+	mu_check(begin());
+	stripe_pencel();
+	f = vb.screen->mufont;
+	top_box.x = 0;
+	top_box.y = 0;
+	top_box.width = 54 * widest_char(f);
+	if (top_box.width > scr()->width) {
+		top_box.width = scr()->width;
+	}
+	top_box.height = font_cel_height(f);
+	vs.dcoor = 1;
+	reset_probe();
+	install_driver(5, 5, steps, (int)(sizeof(steps) / sizeof(steps[0])));
+	err = get_rub_axis(ends, swhite, sblack, PJ_CLASS_UI);
+	remove_driver();
+	vs.dcoor = odcoor;
+	mu_check(err >= Success);
+	mu_check(probe_runs == 1);
+	mu_check(top_box_white > 0);
+	mu_check(top_box_wrong == 0);
+}
+
 static int make_test_cel(int w, int h, Pixel color)
 {
 	Rcel* rc = NULL;
@@ -3032,6 +3093,7 @@ MU_TEST_SUITE(ui_class_suite)
 	MU_RUN_TEST(lasso_rubber_shape_is_ui_class_and_erases_clean);
 	MU_RUN_TEST(window_move_box_is_ui_class_and_the_window_lands_ui);
 	MU_RUN_TEST(pull_down_is_ui_class_and_restores_the_classes_under_it);
+	MU_RUN_TEST(top_text_coordinates_box_is_menu_white_and_black);
 	MU_RUN_TEST(cel_outline_is_ui_class_and_erases_clean);
 	MU_RUN_TEST(flic_border_is_ui_class);
 	MU_RUN_TEST(cut_cursor_lines_are_ui_class_and_erase_clean);
