@@ -1,0 +1,12 @@
+/* An in-line comment followed by more text than the comment's own length.
+ * The preprocessor replaces the comment by moving the rest of the line over
+ * it; the two overlap, which strcpy does not allow. */
+
+main()
+{
+	int a;
+
+	a = 1; /* x */ a = a + 2; a = a + 3; a = a + 4; a = a + 5;
+	if (a == 15) /**/ printf("inline_comment: all passed\n"); /* trailing */
+	else printf("FAIL inline_comment: a = %d\n", a);
+}

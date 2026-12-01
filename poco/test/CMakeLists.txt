@@ -121,6 +121,21 @@ set_tests_properties(poco_pos_loop_control PROPERTIES
     PASS_REGULAR_EXPRESSION "loop_control: all passed"
     FAIL_REGULAR_EXPRESSION "FAIL "
 )
+add_poco_pos_test(inline_comment "pos/inline_comment.poc")
+set_tests_properties(poco_pos_inline_comment PROPERTIES
+    PASS_REGULAR_EXPRESSION "inline_comment: all passed"
+    FAIL_REGULAR_EXPRESSION "FAIL "
+)
+# CRLF sources: a backslash before CRLF continues the line, and comments in a
+# continued #define stay comments (Animator's errcodes.h has both).
+add_test(
+    NAME poco_pp_line_endings
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPOCO_EXECUTABLE=$<TARGET_FILE:poco_cli>"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/pp_line_endings"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/pp_line_endings/verify-pp-line-endings.cmake"
+)
+set_tests_properties(poco_pp_line_endings PROPERTIES TIMEOUT 20)
 add_poco_pos_test(pointer_return "pos/pointer_return.poc")
 add_poco_pos_test(sprintf_variadic "pos/sprintf_variadic.poc")
 add_poco_pos_test(struct_nested "pos/struct_nested.poc")
