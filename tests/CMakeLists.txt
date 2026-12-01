@@ -895,6 +895,17 @@ if (TARGET vpcore AND WITH_POCO AND TARGET objpaint)
 	add_test(NAME poco_objpaint_export COMMAND test_objpaint_export
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(poco_objpaint_export PROPERTIES TIMEOUT 120)
+	# The same run under macOS's leak checker: the picture writers it drives
+	# (GIF's colour map) must leave nothing allocated.
+	if (APPLE)
+		find_program(MACOS_LEAKS leaks)
+		if (MACOS_LEAKS)
+			add_test(NAME poco_objpaint_export_leaks
+				COMMAND ${MACOS_LEAKS} --atExit -- $<TARGET_FILE:test_objpaint_export>
+				WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+			set_tests_properties(poco_objpaint_export_leaks PROPERTIES TIMEOUT 300)
+		endif()
+	endif()
 endif()
 
 ###############################################################################

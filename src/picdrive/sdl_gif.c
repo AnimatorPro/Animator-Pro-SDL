@@ -232,7 +232,8 @@ cleanup:
 		success = false;
 	}
 
-	// The color map is now owned by the GIF file, so we don't free it separately
+	// EGifPutScreenDesc made the GIF its own copy of the colour map
+	GifFreeMapObject(colorMap);
 	return success;
 }
 
