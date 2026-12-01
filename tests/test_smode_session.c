@@ -937,6 +937,45 @@ MU_TEST(restarted_main_runtime_error_reports_its_reason_file_and_line)
 	mu_check(strstr(error_file, "Stack trace") != NULL);
 }
 
+/* After ModeRestart the activation is reset, which drops the trace file a
+ * plain run's options set; a callback error there still writes its trace to
+ * the error file, the one the activation carries. */
+static int restart_sessions;
+
+static void body_restart_then_fail(PocoActivation* activation)
+{
+	int session = restart_sessions++;
+
+	seen.begin = smode_begin(activation);
+	seen.dispatch[session] = smode_dispatch_menu(session == 0 ? 5 : 1);
+	seen.end = smode_end();
+}
+
+MU_TEST(callback_runtime_error_after_a_restart_writes_its_trace_to_the_error_file)
+{
+	mu_check(begin());
+	reset_seen();
+	restart_sessions = 0;
+	mu_check(run_reporting("restartcb.poc",
+						   "void mode_enter(void)\n{\n}\n"
+						   "void mode_menu(int id)\n{\n"
+						   "\tint *p = NULL;\n"
+						   "\tif (id == 5) {\n\t\tModeRestart(\"again\");\n\t\treturn;\n\t}\n"
+						   "\t*p = id;\n"
+						   "}\n"
+						   "void main(void)\n{\n"
+						   "\tEnterMode(\"restartcb\", 0);\n"
+						   "}\n",
+						   body_restart_then_fail) >= Success);
+	mu_check(restart_sessions == 2);
+	mu_check(seen.dispatch[0] == Success);
+	mu_check(seen.dispatch[1] < Success);
+	mu_check(strstr(reported, "Trying to use a NULL pointer (in mode_menu)") != NULL);
+	mu_check(strstr(reported, "near line 11 of restartcb.poc") != NULL);
+	mu_check(strstr(error_file, "Stack trace") != NULL);
+	mu_check(strstr(error_file, "mode_menu(1)") != NULL);
+}
+
 /* A plain void main goes through poco_activation_run with run options. */
 MU_TEST(plain_main_runtime_error_reports_its_reason_file_and_line)
 {
@@ -1004,6 +1043,7 @@ MU_TEST_SUITE(smode_session_suite)
 	MU_RUN_TEST(argv_main_runtime_error_reports_its_reason_file_and_line);
 	MU_RUN_TEST(restarted_main_runtime_error_reports_its_reason_file_and_line);
 	MU_RUN_TEST(plain_main_runtime_error_reports_its_reason_file_and_line);
+	MU_RUN_TEST(callback_runtime_error_after_a_restart_writes_its_trace_to_the_error_file);
 	MU_RUN_TEST(mode_h_names_the_hosts_flags_and_dirty_bits);
 }
 
