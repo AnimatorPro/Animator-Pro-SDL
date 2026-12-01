@@ -2192,6 +2192,58 @@ MU_TEST(top_text_coordinates_box_is_menu_white_and_black)
 	mu_check(top_box_wrong == 0);
 }
 
+/* zoom_it, the full redraw of the zoom window, copies the pencel's UI
+ * pixels in UI class too: a mark drawn UI into the pencel is still UI in
+ * the zoom window after the redraw, and the picture round it PIC. */
+MU_TEST(full_zoom_redraw_keeps_pencel_ui_marks)
+{
+	Wndo* pen = PENWNDO;
+	Wndo* zw;
+	Rectangle* box;
+	int s, x, y, zx, zy;
+	long ui = 0, mismatched = 0;
+
+	mu_check(begin());
+	mu_check(distinct_palette());
+	stripe_pencel();
+	vs.zoom_open = 1;
+	init_zoom();
+	mu_check(vl.zoomwndo != NULL);
+	if (vl.zoomwndo == NULL) {
+		return;
+	}
+	zw = vl.zoomwndo;
+	box = zoom_box_rect_for_test();
+	s = vs.zoomscale;
+	vl.zrect.x = vl.zrect.y = 0;
+	zx = zw->x + box->x;
+	zy = zw->y + box->y;
+	mu_check(box->width >= 16 * s && box->height >= 10 * s);
+	/* A UI mark in the pencel only, as rub_wpoints draws before its
+	 * mirror. */
+	pj_class_push(PJ_CLASS_UI);
+	pj_set_rect(pen, 253, 3, 2, 5, 3);
+	pj_class_pop();
+	zoom_it();
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+	for (y = 0; y < 10; y++) {
+		for (x = 0; x < 16; x++) {
+			UBYTE c = cls_at(pen->x + x, pen->y + y);
+
+			if (c == PJ_CLASS_UI) {
+				ui++;
+			}
+			if (wrong_class(zx + x * s, zy + y * s, s, s, c) != 0 ||
+				idx_at(zx + x * s, zy + y * s) != idx_at(pen->x + x, pen->y + y)) {
+				mismatched++;
+			}
+		}
+	}
+	mu_check(ui == 15);
+	mu_check(mismatched == 0);
+	close_zwinmenu();
+}
+
 static int make_test_cel(int w, int h, Pixel color)
 {
 	Rcel* rc = NULL;
@@ -3117,6 +3169,7 @@ MU_TEST_SUITE(ui_class_suite)
 	MU_RUN_TEST(rubber_band_erase_restores_pic_class_and_index);
 	MU_RUN_TEST(marquee_in_zoom_window_is_ui_class_over_pic_pixels);
 	MU_RUN_TEST(poly_point_marks_in_zoom_window_are_ui_class);
+	MU_RUN_TEST(full_zoom_redraw_keeps_pencel_ui_marks);
 	MU_RUN_TEST(mirror_axis_rubber_line_is_ui_class_and_erases_clean);
 	MU_RUN_TEST(size_polys_rubber_circle_is_ui_class_and_erases_clean);
 	MU_RUN_TEST(tween_link_rubber_vertex_is_ui_class_and_erases_clean);

@@ -968,8 +968,14 @@ static void zoom_ui_runs(Raster* src, Coor sx, Coor sy, Coor zx, Coor zy, Coor w
 	Coor sh = (height + s - 1) / s;
 	Coor row, col, n, i, end;
 
-	if (sx < 0 || sy < 0 || sx + sw > (Coor)src->width || sy + sh > (Coor)src->height) {
+	if (sx < 0 || sy < 0) {
 		return;
+	}
+	if (sx + sw > (Coor)src->width) {
+		sw = (Coor)src->width - sx;
+	}
+	if (sy + sh > (Coor)src->height) {
+		sh = (Coor)src->height - sy;
 	}
 	for (row = 0; row < sh; row++) {
 		for (col = 0; col < sw; col += n) {
@@ -1136,6 +1142,8 @@ void zoom_it(void)
 		pj_zoomblit(vb.pencel, vl.zrect.x, vl.zrect.y, vl.zoomwndo, zoom_box.x, zoom_box.y,
 					zoom_box.width, zoom_box.height, vs.zoomscale, vs.zoomscale);
 		pj_class_pop();
+		zoom_ui_runs((Raster*)vb.pencel, vl.zrect.x, vl.zrect.y, 0, 0, zoom_box.width,
+					 zoom_box.height);
 	}
 }
 
