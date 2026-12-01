@@ -206,7 +206,8 @@ bool smode_keys(void);
  * the current pen tool on a pen-down; with Alt held, or paint off for the
  * view, the pen-down goes to mode_click instead.  The proxy view shows the
  * module's picture of the model: its window holds one fill index, so all
- * of it shows the picture, and every pen-down goes to mode_click.  Values
+ * of it shows the picture; a pen-down paints through the module's index
+ * image (smode_proxy_doit) or goes to mode_click.  Values
  * match mode.h's MODE_LAYOUT_*, MODE_VIEW_*, MODE_SHIFT ... and
  * MODE_BUTTON_*.
  *
@@ -330,6 +331,10 @@ void smode_views_refresh(void);
  * stroke). */
 #define SMODE_RENDER_CLEAN 0x0001
 
+/* stroke_bake's flags: Use Mask, Create Mask. */
+#define SMODE_BAKE_USE_MASK 0x0001
+#define SMODE_BAKE_MAKE_MASK 0x0002
+
 /* A view's true-colour target: XRGB8888, pitch in pixels. */
 typedef struct AniModeDirect {
 	uint32_t* pixels;
@@ -355,11 +360,22 @@ typedef struct AniModeViewOps {
 	 * the texture view's zoom and pan (NULL for the proxy view). */
 	void (*render)(void* ud, int view, int kind, const AniModeDirect* out, const AniModeTexXform* tx,
 				   unsigned flags);
-	/* The proxy view as indices of the active palette, from the last
-	 * render's buffers. */
+	/* 3D painting (smode_proxy_doit).  The rasters these ops get are the
+	 * size of render's out for the proxy view, and their coordinates are
+	 * out's: the view less the divider.
+	 *
+	 * render_index: the proxy view as indices of the active palette, from
+	 * the last render's buffers, into target; fill where nothing is. */
 	void (*render_index)(void* ud, int view, Rcel* target, Pixel fill);
+	/* A pen-down at x, y: set the paint mask's bits (cleared before the
+	 * call) where this stroke may not paint.  false: nothing is paintable
+	 * at x, y; the tool does not start and mode_click gets the pen-down. */
 	bool (*stroke_begin)(void* ud, int x, int y, Bitmap* paint_mask);
-	/* Returns the texels written. */
+	/* After a stroke: before is the index image the stroke started from,
+	 * after the view now; they differ only inside rect.  Write the change
+	 * into texture (the real pencel), honouring user_mask when flags has
+	 * SMODE_BAKE_USE_MASK and setting its bits when SMODE_BAKE_MAKE_MASK.
+	 * Returns the texels written. */
 	int (*stroke_bake)(void* ud, Rcel* before, Rcel* after, const Rectangle* rect, Rcel* texture,
 					   Bitmap* user_mask, unsigned flags);
 	/* The texel index under view point x, y; -1 for none. */
@@ -442,9 +458,25 @@ int smode_modifiers(void);
  * texture's rectangle does not paint. */
 int smode_texview_doit(void* wndo);
 
-/* The proxy view's doit: a pen-down goes to mode_click, x, y relative to
- * the view's window. */
+/* The proxy view's doit.  A pen-down goes to mode_click, x, y relative
+ * to the view's window, with Alt held, paint off for the view, no module
+ * ops for 3D painting (render_index, stroke_begin, stroke_bake), or an ink
+ * that reads the swap screen (Scrape).  Otherwise it runs the current pen
+ * tool on the module's index image (design 4.12.3): the picture is
+ * rendered clean, the index image goes into the view's window, and for
+ * the tool's run the window is the pencel, with a view-sized undof (whose
+ * pixels are the view's ref meanwhile) and the stroke's paint mask as the
+ * mask; the tool's own undo pushes are dropped.  Each stroke is baked into
+ * the real pencel as one UNDO_FRAME step, at the next tti_input or when
+ * the tool returns; a stroke that changes no index, or whose bake writes
+ * no texel, leaves no step.  A pen-down stroke_begin refuses ends the tool
+ * and goes to mode_click.  The swap is held only while the tool runs:
+ * bakes, callbacks, frame changes and requesters after it see the real
+ * pencel. */
 int smode_proxy_doit(void* wndo);
+
+/* Is a proxy view stroke armed (its tool running)? */
+bool smode_proxy_stroke_armed(void);
 
 /* Session glue: smode_views_begin() as the session opens (layout NONE,
  * scale 1 at 0,0, texture paint on); smode_views_end() closes the views

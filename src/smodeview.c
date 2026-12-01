@@ -7,8 +7,11 @@
  * underneath, its pixels in the view's backing store.
  *
  * The proxy view shows the module's picture of the model.  Idle, its window
- * and ref hold one fill index, so all of it shows the picture; a pen-down
- * in it goes to mode_click.  In the split layout its first two columns are
+ * and ref hold one fill index, so all of it shows the picture.  A pen-down
+ * in it runs the pen tool on the module's index image, with the window
+ * swapped in as the pencel until the tool returns, and bakes each stroke
+ * into the real pencel (smode_proxy_doit); or, with Alt, paint off or no
+ * module to paint through, it goes to mode_click.  In the split layout its first two columns are
  * the divider, which the host draws; the module renders right of them.
  * While it is open a wait task re-renders it during a stroke in the texture
  * view, so the paint shows on the model as it goes on.  Idle over it, the
@@ -25,14 +28,21 @@
 #include "ani_poco_services.h"
 #include "brush.h"
 #include "errcodes.h"
+#include "fli.h"
+#include "inks.h"
 #include "input.h"
 #include "jimk.h"
+#include "mask.h"
 #include "memory.h"
 #include "pentools.h"
 #include "present.h"
 #include "rastcurs.h"
+#include "redo.h"
+#include "render.h"
 #include "smode.h"
 #include "tagrast.h"
+#include "undo_redo/undo_redo.h"
+#include "vpsubs.h"
 #include "wndo.h"
 #include "zoom.h"
 
@@ -217,7 +227,7 @@ static void render_builtin(int view)
 }
 
 /* The module's renderer, through the service's render op. */
-static void render_module(int view)
+static void render_module(int view, unsigned flags)
 {
 	View_picture* p = &views.pic[view];
 	Wndo* w = views.w[view];
@@ -254,7 +264,7 @@ static void render_module(int view)
 		tx.tex_h = vb.pencel->height;
 		txp = &tx;
 	}
-	svc.ops->render(svc.ud, view, view, &out, txp, 0);
+	svc.ops->render(svc.ud, view, view, &out, txp, flags);
 	if (view == SMODE_VIEW_PROXY) {
 		proxy_pic++;
 	}
@@ -302,7 +312,7 @@ Errcode smode_view_refresh(int view)
 		pj_get_hseg(w, p->ref + (size_t)y * w->width, 0, (Coor)y, w->width);
 	}
 	if (module_renders()) {
-		render_module(view);
+		render_module(view, 0);
 	} else {
 		render_builtin(view);
 	}
@@ -491,7 +501,8 @@ bool smode_views_live_refresh(long now)
 	Rectangle r;
 
 	if (views.w[SMODE_VIEW_PROXY] == NULL || views.pic[SMODE_VIEW_PROXY].direct == NULL ||
-		!module_renders() || svc.frame || now - views.live_last < SMODE_LIVE_REFRESH_MS) {
+		!module_renders() || svc.frame || smode_proxy_stroke_armed() ||
+		now - views.live_last < SMODE_LIVE_REFRESH_MS) {
 		return false;
 	}
 	if (zoom_view_take_dirty(&r)) {
@@ -502,7 +513,7 @@ bool smode_views_live_refresh(long now)
 	}
 	report_texture();
 	/* The proxy's window and ref hold the fill: only the picture changes. */
-	render_module(SMODE_VIEW_PROXY);
+	render_module(SMODE_VIEW_PROXY, 0);
 	draw_divider(SMODE_VIEW_PROXY);
 	views.stale[SMODE_VIEW_PROXY] = false;
 	views.live_last = now;
@@ -1047,16 +1058,434 @@ static void click_to_script(int view, Wndo* w, int mods)
 	}
 }
 
+/*----------------------------------------------------------------------------
+ * 3D painting: the pencel swap and the stroke hooks (design 4.12.3)
+ *
+ * From a pen-down in the proxy view until its tool returns, the view's
+ * window is the pencel and holds the module's index image.  The stroke
+ * hooks in tti_input bake each stroke into the real pencel as it ends:
+ * the swap is undone for the bake and done again after it.
+ *--------------------------------------------------------------------------*/
+
+/* What the swap replaces, as it was. */
+typedef struct {
+	Rcel* pencel;
+	Rcel* undof;
+	Bitmap* mask;
+	BYTE use_mask, make_mask, multi, zoom_open;
+	Wndo* zoomwndo; /* the marquees draw into it whatever zoom_open says */
+	Rendata rdta;   /* the render clip and gradient rectangle */
+	/* scaled to the pencel's size by reres_settings: restored, not
+	 * recomputed, so nothing rounds */
+	SHORT flidiag_scale, rgr, zwinw, zwinh;
+	Short_xy flicent, rgc, quickcent, zwincent;
+	Rectangle grid, expand_pos;
+	Rectangle twin; /* the Text tool leaves its box here */
+	/* pti_input marks the frame dirty; only a bake that writes should */
+	char dirty_frame;
+	long dirty_strokes;
+} Pencel_swap;
+
+static struct {
+	bool armed;   /* the tool is running */
+	bool swapped; /* the window is the pencel now */
+	bool refused; /* stroke_begin refused a pen-down */
+	Wndo* w;
+	int off;       /* the divider: the module's x is the window's less off */
+	int mw, mh;    /* the module's picture's size */
+	Rcel* vundof;  /* view-sized undof; its pixels are the view's ref */
+	Bitmap* vmask; /* view-sized paint mask (bit set = protected) */
+	Rcel* before;  /* module-sized: the index image the stroke started on */
+	Rcel* after;   /* module-sized: the view at the flush */
+	Bitmap* mmask; /* module-sized: what stroke_begin fills */
+	Pencel_swap saved;
+} paint;
+
+bool smode_proxy_stroke_armed(void)
+{
+	return paint.armed;
+}
+
+static bool paint_ops(void)
+{
+	return module_renders() && svc.ops->render_index != NULL && svc.ops->stroke_begin != NULL &&
+		   svc.ops->stroke_bake != NULL;
+}
+
+static UBYTE* rcel_pixels(Rcel* r)
+{
+	return ((Bytemap*)r)->bm.bp[0];
+}
+
+static void free_paint_buffers(void)
+{
+	if (paint.vundof != NULL) {
+		pj_rcel_free(paint.vundof);
+	}
+	if (paint.before != NULL) {
+		pj_rcel_free(paint.before);
+	}
+	if (paint.after != NULL) {
+		pj_rcel_free(paint.after);
+	}
+	if (paint.vmask != NULL) {
+		free_mask(paint.vmask);
+	}
+	if (paint.mmask != NULL) {
+		free_mask(paint.mmask);
+	}
+	paint.vundof = paint.before = paint.after = NULL;
+	paint.vmask = paint.mmask = NULL;
+}
+
+static Errcode alloc_paint_buffers(Wndo* w)
+{
+	Errcode err;
+
+	paint.w = w;
+	paint.off = views.divider;
+	paint.mw = w->width - views.divider;
+	paint.mh = w->height;
+	if ((err = valloc_ramcel(&paint.vundof, w->width, w->height)) < Success ||
+		(err = valloc_ramcel(&paint.before, (SHORT)paint.mw, (USHORT)paint.mh)) < Success ||
+		(err = valloc_ramcel(&paint.after, (SHORT)paint.mw, (USHORT)paint.mh)) < Success ||
+		(err = alloc_mask(&paint.vmask, w->width, w->height)) < Success ||
+		(err = alloc_mask(&paint.mmask, (USHORT)paint.mw, (USHORT)paint.mh)) < Success) {
+		free_paint_buffers();
+		return err;
+	}
+	pj_clear_rast(paint.mmask);
+	/* the active palette: what the indices are colours of */
+	pj_cmap_copy(vb.pencel->cmap, paint.vundof->cmap);
+	pj_cmap_copy(vb.pencel->cmap, paint.before->cmap);
+	pj_cmap_copy(vb.pencel->cmap, paint.after->cmap);
+	return Success;
+}
+
+/* The picture without wires, then the index image the module makes from
+ * it into the window (right of the divider), into before and into the
+ * view-sized undof.  With the real pencel in. */
+static void load_index_image(void)
+{
+	Wndo* w = paint.w;
+
+	render_module(SMODE_VIEW_PROXY, SMODE_RENDER_CLEAN);
+	draw_divider(SMODE_VIEW_PROXY);
+	pj_set_rast(paint.before, PROXY_FILL);
+	svc.ops->render_index(svc.ud, SMODE_VIEW_PROXY, paint.before, PROXY_FILL);
+	pj_class_push(PJ_CLASS_PIC);
+	if (paint.off > 0) {
+		pj_set_rect(w, PROXY_FILL, 0, 0, (Ucoor)paint.off, (Ucoor)w->height);
+	}
+	pj_blitrect(paint.before, 0, 0, w, (Coor)paint.off, 0, (Coor)paint.mw, (Coor)paint.mh);
+	pj_class_pop();
+	pj_blitrect(w, 0, 0, paint.vundof, 0, 0, w->width, w->height);
+}
+
+static void swap_in(void)
+{
+	Pencel_swap* s = &paint.saved;
+
+	s->pencel = vb.pencel;
+	s->undof = undof;
+	s->mask = mask_rast;
+	s->use_mask = vs.use_mask;
+	s->make_mask = vs.make_mask;
+	s->multi = vs.multi;
+	s->zoom_open = vs.zoom_open;
+	s->zoomwndo = vl.zoomwndo;
+	s->rdta = rdta;
+	s->flidiag_scale = vl.flidiag_scale;
+	s->rgr = vl.rgr;
+	s->zwinw = vl.zwinw;
+	s->zwinh = vl.zwinh;
+	s->flicent = vl.flicent;
+	s->rgc = vl.rgc;
+	s->quickcent = vl.quickcent;
+	s->zwincent = vl.zwincent;
+	s->grid = vl.grid;
+	s->expand_pos = vl.expand_pos;
+	s->twin = vs.twin;
+	s->dirty_frame = dirty_frame;
+	s->dirty_strokes = dirty_strokes;
+
+	vb.pencel = (Rcel*)paint.w;
+	undof = paint.vundof;
+	mask_rast = paint.vmask;
+	vs.use_mask = 1;
+	vs.make_mask = 0;
+	vs.multi = 0;
+	vs.zoom_open = 0;
+	vl.zoomwndo = NULL;
+	set_render_clip(NULL);
+	reres_settings(); /* R Grad's centre and the grid: the view's */
+	/* the tools' own undo pushes would snapshot the window into the
+	 * pencel's history */
+	undo_modal_enter();
+	paint.swapped = true;
+}
+
+static void swap_out(void)
+{
+	Pencel_swap* s = &paint.saved;
+
+	if (!paint.swapped) {
+		return;
+	}
+	undo_modal_leave();
+	vb.pencel = s->pencel;
+	undof = s->undof;
+	mask_rast = s->mask;
+	vs.use_mask = s->use_mask;
+	vs.make_mask = s->make_mask;
+	vs.multi = s->multi;
+	vs.zoom_open = s->zoom_open;
+	vl.zoomwndo = s->zoomwndo;
+	rdta = s->rdta;
+	vl.flidiag_scale = s->flidiag_scale;
+	vl.rgr = s->rgr;
+	vl.zwinw = s->zwinw;
+	vl.zwinh = s->zwinh;
+	vl.flicent = s->flicent;
+	vl.rgc = s->rgc;
+	vl.quickcent = s->quickcent;
+	vl.zwincent = s->zwincent;
+	vl.grid = s->grid;
+	vl.expand_pos = s->expand_pos;
+	vs.twin = s->twin;
+	dirty_frame = s->dirty_frame;
+	dirty_strokes = s->dirty_strokes;
+	paint.swapped = false;
+}
+
+/* Read the view into after and find where it differs from before.  A
+ * protected pixel is put back: Move, Text and the like blit past the mask,
+ * and what the bake is given is only what may be painted. */
+static bool stroke_changes(Rectangle* r)
+{
+	const UBYTE* b = rcel_pixels(paint.before);
+	UBYTE* a;
+	int x, y, x0 = paint.mw, y0 = paint.mh, x1 = -1, y1 = -1;
+	bool put_back = false;
+
+	pj_blitrect(paint.w, (Coor)paint.off, 0, paint.after, 0, 0, (Coor)paint.mw, (Coor)paint.mh);
+	a = rcel_pixels(paint.after);
+	for (y = 0; y < paint.mh; y++, a += paint.mw, b += paint.mw) {
+		bool row = false;
+
+		if (memcmp(a, b, (size_t)paint.mw) == 0) {
+			continue;
+		}
+		for (x = 0; x < paint.mw; x++) {
+			if (a[x] == b[x]) {
+				continue;
+			}
+			if (pj_get_dot(paint.mmask, x, y) != 0) {
+				a[x] = b[x];
+				put_back = true;
+				continue;
+			}
+			row = true;
+			if (x < x0) {
+				x0 = x;
+			}
+			if (x > x1) {
+				x1 = x;
+			}
+		}
+		if (row) {
+			if (y < y0) {
+				y0 = y;
+			}
+			y1 = y;
+		}
+	}
+	if (put_back) {
+		pj_class_push(PJ_CLASS_PIC);
+		pj_blitrect(paint.after, 0, 0, paint.w, (Coor)paint.off, 0, (Coor)paint.mw, (Coor)paint.mh);
+		pj_class_pop();
+	}
+	if (x1 < 0) {
+		return false;
+	}
+	r->x = (SHORT)x0;
+	r->y = (SHORT)y0;
+	r->width = (USHORT)(x1 - x0 + 1);
+	r->height = (USHORT)(y1 - y0 + 1);
+	return true;
+}
+
+/* The stroke's change into the real pencel, as one UNDO_FRAME step unless
+ * no texel changed.  With the real pencel in. */
+static void bake(const Rectangle* r)
+{
+	unsigned flags = 0;
+	Bitmap* user_mask = NULL;
+	bool pushed;
+	int written;
+
+	if (vs.use_mask) {
+		flags |= SMODE_BAKE_USE_MASK;
+	}
+	if (vs.make_mask) {
+		flags |= SMODE_BAKE_MAKE_MASK;
+	}
+	if (flags != 0) {
+		user_mask = mask_rast;
+	}
+	pushed = undo_begin(UNDO_FRAME) == Success;
+	written =
+		svc.ops->stroke_bake(svc.ud, paint.before, paint.after, r, vb.pencel, user_mask, flags);
+	if (written <= 0) {
+		if (pushed) {
+			undo_pop();
+		}
+		return;
+	}
+	dirties();
+	/* the module re-renders from the new texels; the texture view shows
+	 * them now */
+	smode_texture_changed(NULL);
+	report_texture();
+	if (views.attached) {
+		mirror_redraw_begin();
+		zoom_it();
+		mirror_redraw_end();
+		smode_view_refresh(SMODE_VIEW_TEXTURE);
+	}
+}
+
+/* pentool_stroke_flush: at every tti_input, bake what the stroke before
+ * changed. */
+static void stroke_flush(void)
+{
+	Rectangle r;
+	Rendata inner;
+
+	if (!paint.swapped || !stroke_changes(&r)) {
+		return;
+	}
+	/* the tool's clip and gradient carry on after the bake */
+	inner = rdta;
+	swap_out();
+	bake(&r);
+	load_index_image();
+	swap_in();
+	rdta = inner;
+}
+
+/* pentool_stroke_begin: the module's paint mask for a pen-down at window
+ * point x, y, or a refusal. */
+static bool stroke_begin(SHORT x, SHORT y)
+{
+	int mx = x - paint.off;
+	int vx, vy;
+
+	if (!paint.swapped) {
+		return true;
+	}
+	pj_clear_rast(paint.mmask);
+	if (mx < 0 || mx >= paint.mw || y < 0 || y >= paint.mh ||
+		!svc.ops->stroke_begin(svc.ud, mx, y, paint.mmask)) {
+		paint.refused = true;
+		return false;
+	}
+	/* the divider is never painted */
+	pj_clear_rast(paint.vmask);
+	for (vy = 0; vy < paint.mh; vy++) {
+		for (vx = 0; vx < paint.off; vx++) {
+			pj_put_dot(paint.vmask, 1, vx, vy);
+		}
+		for (vx = 0; vx < paint.mw; vx++) {
+			if (pj_get_dot(paint.mmask, vx, vy) != 0) {
+				pj_put_dot(paint.vmask, 1, vx + paint.off, vy);
+			}
+		}
+	}
+	return true;
+}
+
+/* Can a pen-down in the proxy view w paint? */
+static bool proxy_paints(const Wndo* w)
+{
+	return views.paint[SMODE_VIEW_PROXY] && paint_ops() && vl.ptool != NULL &&
+		   vl.ptool->doptool != NULL && views.pic[SMODE_VIEW_PROXY].direct != NULL &&
+		   w->width > views.divider &&
+		   /* the swap screen is the pencel's size, not the view's */
+		   !(vl.ink != NULL && (vl.ink->needs & INK_NEEDS_ALT)) && !paint.armed;
+}
+
+/* Run the current pen tool on the proxy view's index image. */
+static void proxy_stroke(Wndo* w)
+{
+	View_picture* p = &views.pic[SMODE_VIEW_PROXY];
+	Pentool* pt = vl.ptool;
+	Errcode err;
+	bool refused;
+
+	memset(&paint, 0, sizeof(paint));
+	if ((err = alloc_paint_buffers(w)) < Success) {
+		softerr(err, "!%s", "tool_fail", pt->ot.name);
+		return;
+	}
+	load_index_image();
+	/* painted pixels show through the palette; a rubber band's erase
+	 * brings the picture back */
+	p->pv.ref = rcel_pixels(paint.vundof);
+	swap_in();
+	paint.armed = true;
+	pentool_stroke_flush = stroke_flush;
+	pentool_stroke_begin = stroke_begin;
+	smode_set_in_tool(true);
+	err = pt->doptool(pt, w);
+	stroke_flush(); /* the last stroke */
+	pentool_stroke_flush = NULL;
+	pentool_stroke_begin = NULL;
+	paint.armed = false;
+	swap_out();
+	/* the Repeat record is in view coordinates */
+	clear_redo();
+	smode_set_in_tool(false);
+	refused = paint.refused;
+
+	/* idle again: the fill, all picture */
+	p->pv.ref = p->ref;
+	pj_class_push(PJ_CLASS_PIC);
+	pj_set_rast(w, PROXY_FILL);
+	pj_class_pop();
+	memset(p->ref, PROXY_FILL, (size_t)w->width * w->height);
+	free_paint_buffers();
+	memset(&paint, 0, sizeof(paint));
+	views.stale[SMODE_VIEW_PROXY] = true;
+	if (err < Success && err != Err_abort) {
+		softerr(err, "!%s", "tool_fail", pt->ot.name);
+	}
+	smode_invalidate(SMODE_DIRTY_PIXELS);
+	if (refused) {
+		/* the refused pen-down is mode_click's, not the menu loop's */
+		icb.reuse = 0;
+		click_to_script(SMODE_VIEW_PROXY, w, smode_modifiers());
+	} else {
+		smode_drain();
+	}
+}
+
 int smode_proxy_doit(void* wndo)
 {
 	Wndo* w = wndo;
+	int mods;
 
 	if (w == NULL || w != views.w[SMODE_VIEW_PROXY]) {
 		return 0;
 	}
-	/* no ring while the script has the pen: a navigation drag */
+	/* no ring while the pen is down: a stroke or a navigation drag */
 	ring_clear();
-	click_to_script(SMODE_VIEW_PROXY, w, smode_modifiers());
+	mods = smode_modifiers();
+	if ((mods & SMODE_ALT) || !proxy_paints(w)) {
+		click_to_script(SMODE_VIEW_PROXY, w, mods);
+		return 1;
+	}
+	proxy_stroke(w);
 	return 1;
 }
 

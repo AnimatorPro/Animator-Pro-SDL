@@ -847,6 +847,27 @@ if (TARGET vpcore AND WITH_POCO)
 endif()
 
 ###############################################################################
+# Painting in a script mode's proxy view (design 4.12.3): the pencel swap,
+# the stroke hooks in tti_input and the bake, against a fake ops table.
+###############################################################################
+if (TARGET vpcore AND WITH_POCO)
+	add_executable(test_smode_paint
+		test_smode_paint.c
+		undo_fixture.c
+	)
+	target_include_directories(test_smode_paint PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_smode_paint PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_smode_paint PRIVATE vpcore ani_poco_adapter)
+	add_test(NAME test_smode_paint COMMAND test_smode_paint
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_smode_paint PROPERTIES TIMEOUT 120)
+endif()
+
+###############################################################################
 # objpaint.poe: objpaint_smoke.poc turns a fixture model's two textures into
 # the flic's frames in the headless fixture, before any session.
 ###############################################################################
