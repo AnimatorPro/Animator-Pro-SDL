@@ -58,6 +58,7 @@
 #include "rastcurs.h"
 #include "rastext.h"
 #include "rcel.h"
+#include "softmenu.h"
 #include "tagrast.h"
 #include "vpsubs.h"
 #include "wndo.h"
@@ -126,8 +127,9 @@ static void snap_take(Snap* s)
 	memcpy(s->cls, class_plane(), n);
 }
 
-/* Pixels outside skip (when not NULL) whose index or class differs from s. */
-static long snap_diff(const Snap* s, const Rectangle* skip)
+/* Pixels inside only (when not NULL) and outside skip (when not NULL)
+ * whose index or class differs from s. */
+static long snap_diff_in(const Snap* s, const Rectangle* only, const Rectangle* skip)
 {
 	Raster* r = scr();
 	LONG bpr = r->hw.bm.bpr;
@@ -138,7 +140,7 @@ static long snap_diff(const Snap* s, const Rectangle* skip)
 		for (x = 0; x < r->width; x++) {
 			size_t o = (size_t)y * bpr + x;
 
-			if (skip != NULL && in_rect(x, y, skip)) {
+			if ((only != NULL && !in_rect(x, y, only)) || (skip != NULL && in_rect(x, y, skip))) {
 				continue;
 			}
 			if (s->idx[o] != r->hw.bm.bp[0][o] || s->cls[o] != class_plane()[o]) {
@@ -147,6 +149,12 @@ static long snap_diff(const Snap* s, const Rectangle* skip)
 		}
 	}
 	return n;
+}
+
+/* Pixels outside skip (when not NULL) whose index or class differs from s. */
+static long snap_diff(const Snap* s, const Rectangle* skip)
+{
+	return snap_diff_in(s, NULL, skip);
 }
 
 static void snap_free(Snap* s)
@@ -332,6 +340,7 @@ static Menuhdr thumb_test_menu = MENU_INIT0(80, 60, 10, 10, 0, PANELMENU, NULL, 
 
 static void remove_driver(void);
 static void tcurs_end(void);
+static Menuhdr test_pull; /* the "home" pull-down, loaded by a test */
 
 /* Runs after every test, also one that failed part way, so that a failure
  * leaves no window open and no scope pushed for the tests after it. */
@@ -363,6 +372,13 @@ static void teardown(void)
 	}
 	if (vl.zoomwndo != NULL) {
 		close_zwinmenu();
+	}
+	if (test_pull.mw != NULL) {
+		close_menu(&test_pull);
+	}
+	if (test_pull.mbs != NULL) {
+		smu_free_pull(&test_pull);
+		memset(&test_pull, 0, sizeof(test_pull));
 	}
 	menu_a.x = 20;
 	menu_a.y = 20;
@@ -1837,6 +1853,283 @@ MU_TEST(poly_point_marks_in_zoom_window_are_ui_class)
 	close_zwinmenu();
 }
 
+/* The interactive rubber lines of the sites that draw in menu colours over
+ * the picture, driven by scripted input: while they show, the screen holds
+ * UI pixels and every one is a menu colour; when they end, the picture is
+ * back as it was, index and class. */
+/* Screen pixels in area (the whole screen when NULL) and outside skip
+ * (when not NULL) that are UI class, and among them those whose index is
+ * not a menu colour. */
+static void screen_ui(const Rectangle* area, const Rectangle* skip, long* ui, long* bad)
+{
+	Raster* r = scr();
+	int x, y;
+
+	*ui = *bad = 0;
+	for (y = 0; y < r->height; y++) {
+		for (x = 0; x < r->width; x++) {
+			if ((area != NULL && !in_rect(x, y, area)) || (skip != NULL && in_rect(x, y, skip)) ||
+				cls_at(x, y) != PJ_CLASS_UI) {
+				continue;
+			}
+			(*ui)++;
+			if (!is_menu_index(idx_at(x, y))) {
+				(*bad)++;
+			}
+		}
+	}
+}
+
+static const Rectangle* probe_area; /* NULL: the whole screen */
+static Rectangle pencel_area;
+
+/* The pencel's screen rectangle: the rubber lines' own pixels, not the
+ * top-text window with their coordinates. */
+static const Rectangle* pencel_rect(void)
+{
+	pencel_area.x = PENWNDO->x;
+	pencel_area.y = PENWNDO->y;
+	pencel_area.width = PENWNDO->width;
+	pencel_area.height = PENWNDO->height;
+	return &pencel_area;
+}
+
+static void probe_screen(void)
+{
+	probe_runs++;
+	screen_ui(probe_area, NULL, &probe_ui, &probe_bad);
+}
+
+static const Input_step rub_steps[] = {
+	{40, 30, 0, NULL},        {40, 30, 0, NULL},      {40, 30, 0, NULL},
+	{40, 30, 0, probe_screen}, {40, 30, MBPEN, NULL},
+};
+
+static void begin_rub(Snap* before, SHORT x, SHORT y)
+{
+	stripe_pencel();
+	snap_take(before);
+	reset_probe();
+	probe_area = pencel_rect();
+	install_driver(x, y, rub_steps, (int)(sizeof(rub_steps) / sizeof(rub_steps[0])));
+}
+
+/* celpull.c qmirror_cel */
+MU_TEST(mirror_axis_rubber_line_is_ui_class_and_erases_clean)
+{
+	Short_xy ends[2];
+	Snap before;
+	Errcode err;
+
+	mu_check(begin());
+	begin_rub(&before, 5, 5);
+	err = get_rub_axis(ends, swhite, sblack, PJ_CLASS_UI);
+	remove_driver();
+	mu_check(err >= Success);
+	mu_check(probe_runs == 1);
+	mu_check(probe_ui > 0);
+	mu_check(probe_bad == 0);
+	/* The axis runs to the window's edges; this fixture's pencel is smaller
+	 * than the screen, so only the pencel is compared. */
+	mu_check(snap_diff_in(&before, pencel_rect(), NULL) == 0);
+	snap_free(&before);
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+}
+
+/* polyrub.c rub_sz_polys */
+MU_TEST(size_polys_rubber_circle_is_ui_class_and_erases_clean)
+{
+	Short_xy cent;
+	SHORT diam;
+	Snap before;
+	Errcode err;
+
+	mu_check(begin());
+	begin_rub(&before, 30, 24); /* a circle inside the pencel */
+	err = get_rub_circle(&cent, &diam, vb.screen->SWHITE, PJ_CLASS_UI);
+	remove_driver();
+	mu_check(err >= Success);
+	mu_check(probe_runs == 1);
+	mu_check(probe_ui > 0);
+	mu_check(probe_bad == 0);
+	mu_check(snap_diff(&before, NULL) == 0);
+	snap_free(&before);
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+}
+
+/* tween.c tti_link */
+MU_TEST(tween_link_rubber_vertex_is_ui_class_and_erases_clean)
+{
+	Short_xy p0, p1;
+	Snap before;
+	Errcode err;
+
+	mu_check(begin());
+	begin_rub(&before, 5, 5);
+	p0.x = 5;
+	p0.y = 5;
+	err = rubba_vertex(&p0, &p1, &p0, NULL, vb.screen->SBRIGHT, PJ_CLASS_UI);
+	remove_driver();
+	mu_check(err >= Success);
+	mu_check(probe_runs == 1);
+	mu_check(probe_ui > 0);
+	mu_check(probe_bad == 0);
+	mu_check(snap_diff(&before, NULL) == 0);
+	snap_free(&before);
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+}
+
+/* flicel.c lasso_cel: the outline drawn while the pen is down. */
+MU_TEST(lasso_rubber_shape_is_ui_class_and_erases_clean)
+{
+	static const Input_step lasso_steps[] = {
+		{5, 5, MBPEN, NULL},   {20, 10, MBPEN, NULL},        {40, 30, MBPEN, NULL},
+		{10, 30, MBPEN, NULL}, {10, 30, MBPEN, probe_screen}, {10, 30, 0, NULL},
+	};
+	Poly shape;
+	Snap before;
+	Errcode err;
+
+	mu_check(begin());
+	stripe_pencel();
+	snap_take(&before);
+	reset_probe();
+	probe_area = pencel_rect();
+	clear_struct(&shape);
+	install_driver(5, 5, lasso_steps, (int)(sizeof(lasso_steps) / sizeof(lasso_steps[0])));
+	err = get_rub_shape(&shape, swhite, sblack, PJ_CLASS_UI);
+	remove_driver();
+	mu_check(err >= Success);
+	mu_check(shape.pt_count >= 3);
+	free_polypoints(&shape);
+	mu_check(probe_runs == 1);
+	mu_check(probe_ui > 0);
+	mu_check(probe_bad == 0);
+	mu_check(snap_diff(&before, NULL) == 0);
+	snap_free(&before);
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+}
+
+/* wndo.c marqmove_wndo: the box that follows the mouse while a window is
+ * moved (pocouser.c's drag box is drawn the same way). */
+MU_TEST(window_move_box_is_ui_class_and_the_window_lands_ui)
+{
+	Rectangle was, now;
+	Snap before;
+	long ui, bad;
+	bool moved;
+
+	mu_check(begin());
+	stripe_pencel();
+	mu_check(open_menu(vb.screen, &menu_a, NULL, NULL) >= 0);
+	was = rect_of(&menu_a);
+	snap_take(&before);
+	reset_probe();
+	probe_area = NULL;
+	install_driver(5, 5, rub_steps, (int)(sizeof(rub_steps) / sizeof(rub_steps[0])));
+	moved = marqmove_wndo(&menu_a.mw->w, NULL);
+	remove_driver();
+	mu_check(moved);
+	mu_check(probe_runs == 1);
+	/* The window is hidden while its box moves: the box is the only UI. */
+	mu_check(probe_ui > 0);
+	mu_check(probe_bad == 0);
+	now = rect_of(&menu_a);
+	mu_check(now.x != was.x || now.y != was.y);
+	mu_check(menu_class_errors(&menu_a) == 0);
+	screen_ui(NULL, &now, &ui, &bad);
+	mu_check(ui == 0);
+	snap_free(&before);
+	close_menu(&menu_a);
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+}
+
+/* pull.c: a pull-down is drawn straight on the screen in a UI scope over a
+ * tagged save-under; closing it gives back the classes under it. */
+static Rectangle pull_drop;
+static long pull_drop_wrong;
+static long pull_drop_pic_under;
+
+static void probe_pull(void)
+{
+	probe_runs++;
+	pull_drop_wrong = wrong_class(pull_drop.x, pull_drop.y, pull_drop.width, pull_drop.height,
+								  PJ_CLASS_UI);
+	screen_ui(&pull_drop, NULL, &probe_ui, &probe_bad);
+}
+
+MU_TEST(pull_down_is_ui_class_and_restores_the_classes_under_it)
+{
+	Input_step steps[6];
+	Pull *bar, *drop, *leaf;
+	Snap before;
+	int bx, by, lx, ly, ox, oy, i, ret;
+	Errcode err;
+
+	mu_check(begin());
+	draw_picture();
+	err = load_soft_pull(&test_pull, 0, "home", 0, NULL, NULL);
+	mu_check(err >= Success);
+	if (err < Success) {
+		return;
+	}
+	scale_pull(&test_pull, 0);
+	mu_check(open_menu(vb.screen, &test_pull, NULL, NULL) >= 0);
+	bar = test_pull.mbs;
+	drop = bar->children;
+	mu_check(drop != NULL && drop->children != NULL);
+	if (drop == NULL || drop->children == NULL) {
+		return;
+	}
+	leaf = drop->children;
+	bx = test_pull.x + bar->x + bar->width / 2;
+	by = test_pull.y + bar->y + bar->height / 2;
+	pull_drop.x = test_pull.x + bar->x + drop->x;
+	pull_drop.y = test_pull.y + bar->y + drop->y;
+	pull_drop.width = drop->width;
+	pull_drop.height = drop->height;
+	lx = pull_drop.x + leaf->x + leaf->width / 2;
+	ly = pull_drop.y + leaf->y + leaf->height / 2;
+	/* The picture under the drop: PIC stripes and a UI band. */
+	pull_drop_pic_under = wrong_class(pull_drop.x, pull_drop.y, pull_drop.width,
+									  pull_drop.height, PJ_CLASS_UI);
+	mu_check(pull_drop_pic_under > 0);
+	snap_take(&before);
+
+	/* Screen coordinates: the driver adds the pencel's offset, and the
+	 * pull reads the mouse with none, from the position it starts at. */
+	ox = PENWNDO->x;
+	oy = PENWNDO->y;
+	for (i = 0; i < 6; i++) {
+		steps[i].buttons = 0;
+		steps[i].probe = NULL;
+	}
+	steps[0].x = steps[1].x = (SHORT)(bx - ox);
+	steps[0].y = steps[1].y = (SHORT)(by - oy);
+	steps[2].x = steps[3].x = (SHORT)(lx - ox);
+	steps[2].y = steps[3].y = (SHORT)(ly - oy);
+	steps[3].probe = probe_pull;
+	/* Off the drop and the bar: the pull closes. */
+	steps[4].x = steps[5].x = (SHORT)(scr()->width - 2 - ox);
+	steps[4].y = steps[5].y = (SHORT)(scr()->height - 2 - oy);
+	reset_probe();
+	probe_area = NULL;
+	install_driver(steps[0].x, steps[0].y, steps, 6);
+	icb.mset.oset.x = icb.mset.oset.y = 0;
+	icb.mx = (SHORT)bx;
+	icb.my = (SHORT)by;
+	ret = menu_dopull(&test_pull);
+	remove_driver();
+	mu_check(ret == Err_not_found);
+	mu_check(probe_runs == 1);
+	mu_check(pull_drop_wrong == 0); /* the drop and its highlight are UI */
+	mu_check(probe_ui > 0);         /* the highlighted bar title */
+	mu_check(probe_bad == 0);
+	mu_check(snap_diff(&before, NULL) == 0);
+	snap_free(&before);
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+}
+
 static int make_test_cel(int w, int h, Pixel color)
 {
 	Rcel* rc = NULL;
@@ -2733,6 +3026,12 @@ MU_TEST_SUITE(ui_class_suite)
 	MU_RUN_TEST(rubber_band_erase_restores_pic_class_and_index);
 	MU_RUN_TEST(marquee_in_zoom_window_is_ui_class_over_pic_pixels);
 	MU_RUN_TEST(poly_point_marks_in_zoom_window_are_ui_class);
+	MU_RUN_TEST(mirror_axis_rubber_line_is_ui_class_and_erases_clean);
+	MU_RUN_TEST(size_polys_rubber_circle_is_ui_class_and_erases_clean);
+	MU_RUN_TEST(tween_link_rubber_vertex_is_ui_class_and_erases_clean);
+	MU_RUN_TEST(lasso_rubber_shape_is_ui_class_and_erases_clean);
+	MU_RUN_TEST(window_move_box_is_ui_class_and_the_window_lands_ui);
+	MU_RUN_TEST(pull_down_is_ui_class_and_restores_the_classes_under_it);
 	MU_RUN_TEST(cel_outline_is_ui_class_and_erases_clean);
 	MU_RUN_TEST(flic_border_is_ui_class);
 	MU_RUN_TEST(cut_cursor_lines_are_ui_class_and_erase_clean);
