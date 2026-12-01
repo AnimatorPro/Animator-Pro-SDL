@@ -34,6 +34,7 @@
 #include "vsetfile.h"
 
 #include "input.h"
+#include "u8file.h"
 #include "undo_fixture.h"
 
 extern void cleanup_all(Errcode err);
@@ -395,7 +396,7 @@ unsigned long undo_fixture_file_sum(const char* path)
 {
 	char real[PATH_MAX];
 	unsigned long sum = 5381;
-	FILE* f = fopen(pj_real_path(path, real, sizeof(real)), "rb");
+	FILE* f = pj_fopen_utf8(pj_real_path(path, real, sizeof(real)), "rb"); /* UTF-8 */
 	int c;
 
 	if (f == NULL) {
@@ -421,7 +422,7 @@ unsigned long undo_fixture_flic_sum_untimed(const char* path)
 {
 	char real[PATH_MAX];
 	unsigned long sum = 5381;
-	FILE* f = fopen(pj_real_path(path, real, sizeof(real)), "rb");
+	FILE* f = pj_fopen_utf8(pj_real_path(path, real, sizeof(real)), "rb"); /* UTF-8 */
 	long pos = 0;
 	int c;
 

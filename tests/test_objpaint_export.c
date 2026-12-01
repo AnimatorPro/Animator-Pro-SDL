@@ -25,6 +25,7 @@
 #include "op_fixture.h"
 #include "picdrive.h"
 #include "qpoco.h"
+#include "u8file.h"
 #include "undo_fixture.h"
 #include "undo_redo/undo_redo.h"
 
@@ -72,13 +73,13 @@ static int copy_file(const char* from, const char* to, const char* prefix)
 	char buf[8192];
 	size_t n;
 	int err = 0;
-	FILE* in = fopen(from, "rb");
+	FILE* in = pj_fopen_utf8(from, "rb");
 	FILE* out;
 
 	if (in == NULL) {
 		return -1;
 	}
-	out = fopen(to, "wb");
+	out = pj_fopen_utf8(to, "wb");
 	if (out == NULL) {
 		fclose(in);
 		return -1;
@@ -102,10 +103,26 @@ static int copy_file(const char* from, const char* to, const char* prefix)
 	return err;
 }
 
+/* Everything here that opens or makes a file takes a UTF-8 path
+ * (pj_fopen_utf8, pj_mkdir_utf8), since some tests use non-ASCII names.  On
+ * macOS and Linux fopen takes UTF-8 already, so those tests only show the
+ * non-ASCII paths are right on Windows: run them there (n-gate-05). */
+
+/* Does path (UTF-8) exist as a readable file? */
+static bool exists_utf8(const char* path)
+{
+	FILE* f = pj_fopen_utf8(path, "rb");
+
+	if (f != NULL) {
+		fclose(f);
+	}
+	return f != NULL;
+}
+
 /* The whole of a file, malloc'd and NUL-terminated; NULL if unreadable. */
 static unsigned char* slurp(const char* path, size_t* size)
 {
-	FILE* f = fopen(path, "rb");
+	FILE* f = pj_fopen_utf8(path, "rb");
 	unsigned char* data;
 	long n;
 
@@ -666,7 +683,7 @@ MU_TEST(export_to_a_directory_with_a_non_ascii_name_leaves_the_originals)
 	mu_check(op_fixture_bmp(at("b.bmp"), 6, 9) == 0);
 	mu_check(op_fixture_model(undo_fixture_dir(), "a.tga", "b.bmp") == 0);
 	snprintf(dest, sizeof(dest), "%s", at("out \xc3\xa9"));
-	mu_check(pj_make_dir(dest) >= Success);
+	mu_assert_int_eq(0, pj_mkdir_utf8(dest));
 	mtl_sum = undo_fixture_file_sum(at("quad.mtl"));
 	obj_sum = undo_fixture_file_sum(at("quad.obj"));
 	bmp_sum = undo_fixture_file_sum(at("b.bmp"));
@@ -691,7 +708,12 @@ MU_TEST(export_to_a_directory_with_a_non_ascii_name_leaves_the_originals)
 	mu_check(undo_fixture_file_sum(at("quad.mtl")) == mtl_sum);
 	mu_check(undo_fixture_file_sum(at("quad.obj")) == obj_sum);
 	mu_check(undo_fixture_file_sum(at("b.bmp")) == bmp_sum);
-	mu_check(no_temporaries(dest));
+	/* no temporary is left (named, not listed: listing a directory is not
+	 * UTF-8 on Windows) */
+	mu_check(!exists_utf8(at("out \xc3\xa9/a.objpaint-tmp.png")));
+	mu_check(!exists_utf8(at("out \xc3\xa9/b.objpaint-tmp.bmp")));
+	mu_check(!exists_utf8(at("out \xc3\xa9/quad.mtl.objpaint-tmp")));
+	mu_check(!exists_utf8(at("out \xc3\xa9/quad.obj.objpaint-tmp")));
 }
 
 MU_TEST(export_into_an_unwritable_directory_fails_and_writes_nothing)
@@ -805,6 +827,12 @@ MU_TEST(failed_picture_write_is_reported_only_by_the_script)
 /* The PNG, GIF and PCX writers open UTF-8 paths (pj_fopen_utf8): a script's
  * PicSave to a name with non-ASCII characters writes the picture, and the
  * GIF, written through giflib's callback, decodes to the screen's indices. */
+/* giflib's reader callback: the FILE* is the GIF's user data. */
+static int gif_read_file(GifFileType* gif, GifByteType* data, int size)
+{
+	return (int)fread(data, 1, (size_t)size, (FILE*)gif->UserData);
+}
+
 MU_TEST(picture_writers_write_to_utf8_names)
 {
 	static const char* const exts[] = {"gif", "pcx", "png"};
@@ -814,7 +842,8 @@ MU_TEST(picture_writers_write_to_utf8_names)
 	unsigned char* data;
 	size_t n;
 	int i, x, y, err = 0, bad = 0;
-	GifFileType* gif;
+	GifFileType* gif = NULL;
+	FILE* gif_file;
 	Png png;
 
 	mu_check(start() == 0);
@@ -853,7 +882,11 @@ MU_TEST(picture_writers_write_to_utf8_names)
 	}
 
 	snprintf(path, sizeof(path), "%s/pic \xc3\xa9.gif", undo_fixture_dir());
-	gif = DGifOpenFileName(path, &err);
+	gif_file = pj_fopen_utf8(path, "rb");
+	mu_check(gif_file != NULL);
+	if (gif_file != NULL) {
+		gif = DGifOpen(gif_file, gif_read_file, &err);
+	}
 	mu_check(gif != NULL);
 	if (gif != NULL) {
 		mu_assert_int_eq(GIF_OK, DGifSlurp(gif));
@@ -869,6 +902,9 @@ MU_TEST(picture_writers_write_to_utf8_names)
 		}
 		mu_assert_int_eq(0, bad);
 		DGifCloseFile(gif, &err);
+	}
+	if (gif_file != NULL) {
+		fclose(gif_file);
 	}
 
 	snprintf(path, sizeof(path), "%s/pic \xc3\xa9.png", undo_fixture_dir());
