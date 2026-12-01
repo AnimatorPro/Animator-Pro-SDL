@@ -96,6 +96,7 @@ static const AniPocoLibrarySource animator_libraries[] = {
 	{&po_tween_lib, sizeof(AniPocoLegacyBinding)},
 	{&po_flicplay_lib, sizeof(AniPocoLegacyBinding)},
 	{&po_picdrive_lib, sizeof(Lib_proto)},
+	{&po_smode_lib, sizeof(Lib_proto)},
 };
 
 static void get_animator_binding(const AniPocoLibrarySource* source, int index,

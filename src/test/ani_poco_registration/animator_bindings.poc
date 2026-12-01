@@ -37,6 +37,7 @@ int main()
 		TweenClearLinks();
 		FlicClose(FlicOpen(""));
 		PicDriverUnload();
+		InMode();
 
 		/* char** parameter bindings */
 		Qmenu(menu_choices, 3, "Header");

@@ -24,6 +24,7 @@ set(ANI_POCO_ADAPTER_SOURCES
 	"${CMAKE_CURRENT_LIST_DIR}/../pocotwee.c"
 	"${CMAKE_CURRENT_LIST_DIR}/../pocouser.c"
 	"${CMAKE_CURRENT_LIST_DIR}/../pocopicdrive.c"
+	"${CMAKE_CURRENT_LIST_DIR}/../pocosmode.c"
 	"${CMAKE_CURRENT_LIST_DIR}/../packcmap.c"
 	"${CMAKE_CURRENT_LIST_DIR}/../qpoco.c"
 	"${CMAKE_CURRENT_LIST_DIR}/../qpocoed.c"

@@ -30,6 +30,7 @@
       {"library": "Tween", "script_prototype_table": "src/pocotwee.c:po_libtween (PolibTween)", "native_target": "Poco_lib po_tween_lib", "host_scope": "Animator host", "status": "active"},
       {"library": "Flic Playback", "script_prototype_table": "src/pocoflic.c:po_libflicplay (PolibFlicPlay)", "native_target": "Poco_lib po_flicplay_lib", "host_scope": "Animator host", "status": "active"},
       {"library": "Picture Driver", "script_prototype_table": "src/pocopicdrive.c:po_picdrive_protos", "native_target": "Poco_lib po_picdrive_lib", "host_scope": "Animator host", "status": "active"},
+      {"library": "Script Mode", "script_prototype_table": "src/pocosmode.c:po_smode_protos", "native_target": "Poco_lib po_smode_lib", "host_scope": "Animator host", "status": "active"},
       {"library": "(C Standard) FILE", "script_prototype_table": "poco/src/safefile.c:filelib", "native_target": "Poco_lib po_FILE_lib", "host_scope": "shared host-neutral core", "status": "active"},
       {"library": "(C standard) String", "script_prototype_table": "poco/src/strlib.c:lib", "native_target": "Poco_lib po_str_lib", "host_scope": "shared host-neutral core", "status": "active"},
       {"library": "(C Standard) Memory Manager", "script_prototype_table": "poco/src/safefile.c:memlib", "native_target": "Poco_lib po_mem_lib", "host_scope": "shared host-neutral core", "status": "active"},

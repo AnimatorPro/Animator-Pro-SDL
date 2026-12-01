@@ -15,6 +15,7 @@
 #include "render.h"
 #include "resource.h"
 #include "commonst.h"
+#include "smode.h"
 #include "softmenu.h"
 #include "xfile.h"
 #include "undo_redo/undo_redo.h"
@@ -308,13 +309,9 @@ static void qedit_note_changes(long line, int cpos)
 	}
 }
 
-/*****************************************************************************
- *
- ****************************************************************************/
-static Errcode execute_poco(PocoVm* vm, PocoProgram* program, AniPocoDiagnosticState* diagnostic)
+/* The bracket every interactive run of script code sits in. */
+static void* enter_run_bracket(void)
 {
-	PocoRunOptions options = {0};
-	PocoStatus status;
 	void* ocurs;
 
 	po_tur_home();
@@ -323,17 +320,119 @@ static Errcode execute_poco(PocoVm* vm, PocoProgram* program, AniPocoDiagnosticS
 	builtin_err = Success;
 	po_init_abort_control(true, NULL);
 	ocurs = set_pen_cursor(&plain_ptool_cursor);
-	options.cancel_callback = check_adapter_abort;
-	options.trace_file = resolved_poco_err_name();
 	undo_run_enter();
-	status = poco_vm_run(vm, program, &options, NULL);
+	return ocurs;
+}
+
+static void leave_run_bracket(void* ocurs)
+{
 	undo_run_leave();
 	cleanup_toptext();
 	cleanup_poco_tween();
 	free_render_cashes();
 	set_pen_cursor(ocurs); /* restore old cursor */
 	show_mouse();          /* make cursor visible for sure */
-	return animator_status(status, diagnostic);
+}
+
+/* Does the program's main take (int argc, char **argv)? */
+static bool main_takes_argv(PocoActivation* activation)
+{
+	PocoFunctionSignature signature;
+
+	return poco_activation_function_signature(activation, "main", &signature) ==
+			   POCO_STATUS_OK &&
+		   signature.parameter_count == 2;
+}
+
+/* Global init plus main(argc, argv).  Used where main declares
+ * (int argc, char **argv), which poco_activation_run cannot pass, and for
+ * ModeRestart's main(2, {script, arg}). */
+static PocoStatus run_main_with_args(PocoActivation* activation, int argc, char** argv)
+{
+	PocoStatus status;
+
+	status = poco_activation_set_cancel_callback(activation, check_adapter_abort, NULL);
+	if (status == POCO_STATUS_OK) {
+		status = poco_activation_init(activation);
+	}
+	if (status == POCO_STATUS_OK) {
+		status = poco_activation_run_main(activation, argc, argv, NULL);
+	}
+	poco_activation_set_cancel_callback(activation, NULL, NULL);
+	return status;
+}
+
+/*****************************************************************************
+ * Run a compiled program interactively.  main runs in an activation whose
+ * libraries live as long as it does, so that if main asks for a script mode
+ * (EnterMode) the session sees everything main left behind.  A program that
+ * asks for no mode releases the activation as soon as main returns, which
+ * cleans up its libraries exactly where a one-shot run would.
+ * *session_ran is set if a session opened.
+ ****************************************************************************/
+static Errcode execute_poco(PocoVm* vm, PocoProgram* program, AniPocoDiagnosticState* diagnostic,
+							const char* script_path, bool* session_ran)
+{
+	PocoRunOptions options = {0};
+	PocoActivation* activation = NULL;
+	PocoStatus status;
+	Errcode err;
+	void* ocurs;
+	bool restart;
+	char restart_arg[PATH_SIZE];
+	char* argv[2];
+
+	(void)vm;
+	*session_ran = false;
+	smode_run_reset();
+	status = poco_activation_acquire(program, &activation);
+	if (status == POCO_STATUS_OK) {
+		status = poco_activation_set_library_scope(activation, POCO_LIBRARY_SCOPE_ACTIVATION);
+	}
+	if (status != POCO_STATUS_OK) {
+		poco_activation_release(activation);
+		return animator_status(status, diagnostic);
+	}
+
+	argv[0] = (char*)script_path;
+	ocurs = enter_run_bracket();
+	if (main_takes_argv(activation)) {
+		status = run_main_with_args(activation, 1, argv);
+	} else {
+		options.cancel_callback = check_adapter_abort;
+		options.trace_file = resolved_poco_err_name();
+		status = poco_activation_run(activation, &options, NULL);
+	}
+
+	for (;;) {
+		if (status != POCO_STATUS_OK || !smode_requested()) {
+			/* No mode, or main failed: done, as a one-shot run is. */
+			poco_activation_release(activation);
+			smode_run_reset();
+			leave_run_bracket(ocurs);
+			return animator_status(status, diagnostic);
+		}
+		leave_run_bracket(ocurs);
+
+		*session_ran = true;
+		err = smode_run_session(activation, &restart, restart_arg, sizeof(restart_arg));
+		if (err < Success || !restart) {
+			/* Library cleanup can touch the flic; keep it inside the run. */
+			undo_run_enter();
+			poco_activation_release(activation);
+			undo_run_leave();
+			return err;
+		}
+
+		/* ModeRestart(arg): main(2, {script, arg}) on a fresh activation state. */
+		smode_run_reset();
+		argv[1] = restart_arg;
+		ocurs = enter_run_bracket();
+		status = poco_activation_reset(activation);
+		if (status == POCO_STATUS_OK) {
+			status = run_main_with_args(activation, 2, argv);
+		}
+	}
 }
 
 static Errcode execute_stripped_poco(PocoVm* vm, PocoProgram* program,
@@ -396,6 +495,16 @@ void poco_undo_after_barrier(void)
 	undo_run_enter();
 }
 
+/* A program that ran a script mode does not chain: the mode was its
+ * interactive life, and what it chained to would run with the mode gone. */
+static void ignore_chain_after_session(bool session_ran)
+{
+	if (session_ran && po_chainto_program_path[0] != '\0') {
+		smode_report_chain_ignored(po_chainto_program_path);
+		po_chainto_program_path[0] = '\0';
+	}
+}
+
 /*****************************************************************************
  * compile, (and if successfull) run a poco program.
  ****************************************************************************/
@@ -408,6 +517,7 @@ Errcode qrun_poco(char* sourcename, bool edit_err)
 	PocoProgram* program;
 	AniPocoDiagnosticState diagnostic;
 	bool undo_taken = false;
+	bool session_ran = false;
 
 CHAIN_ANOTHER_PROGRAM:                  // loop point for chaining programs
 	po_chainto_program_path[0] = '\0';  // start with no chainto program
@@ -424,7 +534,7 @@ CHAIN_ANOTHER_PROGRAM:                  // loop point for chaining programs
 			undo_taken = true;
 		}
 		phase = "poco_run";
-		err = execute_poco(vm, program, &diagnostic);
+		err = execute_poco(vm, program, &diagnostic, sourcename, &session_ran);
 	}
 
 	if (err < Success) {
@@ -443,6 +553,7 @@ CHAIN_ANOTHER_PROGRAM:                  // loop point for chaining programs
 	poco_program_destroy(program);
 	poco_vm_destroy(vm);
 
+	ignore_chain_after_session(session_ran);
 	if (po_chainto_program_path[0] != '\0') {
 		strcpy(chainbuf, po_chainto_program_path);
 		sourcename = chainbuf;
@@ -478,8 +589,7 @@ Errcode do_cl_poco(char* name)
 	Errcode err = Success;
 	char chainbuf[PATH_SIZE];
 	bool undo_taken = false;
-
-	(void)name;
+	bool session_ran = false;
 
 CHAIN_ANOTHER_PROGRAM:
 
@@ -492,7 +602,7 @@ CHAIN_ANOTHER_PROGRAM:
 			}
 			undo_taken = true;
 		}
-		err = execute_poco(cl_vm, cl_program, &cl_diagnostic);
+		err = execute_poco(cl_vm, cl_program, &cl_diagnostic, name, &session_ran);
 		if (err < Success) {
 			po_chainto_program_path[0] = '\0';  // blast chain prog on error
 			if (err != Err_in_err_file && err != Err_early_exit) {
@@ -503,8 +613,10 @@ CHAIN_ANOTHER_PROGRAM:
 		poco_vm_destroy(cl_vm);
 		cl_program = NULL;
 		cl_vm = NULL;
+		ignore_chain_after_session(session_ran);
 		if (po_chainto_program_path[0] != '\0') {
 			strcpy(chainbuf, po_chainto_program_path);
+			name = chainbuf;
 			if ((err = compile_cl_poco(chainbuf)) >= Success) {
 				goto CHAIN_ANOTHER_PROGRAM;
 			}

@@ -672,3 +672,24 @@ if (TARGET vpcore AND WITH_POCO AND TARGET colorutl)
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(test_ui_legacy_scripts PROPERTIES TIMEOUT 120)
 endif()
+
+###############################################################################
+# Script mode: the interactive run path keeps the activation alive for a
+# session started by EnterMode(), and restarts main for ModeRestart().
+###############################################################################
+if (TARGET vpcore AND WITH_POCO)
+	add_executable(test_smode_session
+		test_smode_session.c
+		undo_fixture.c
+	)
+	target_include_directories(test_smode_session PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_smode_session PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_smode_session PRIVATE vpcore ani_poco_adapter)
+	add_test(NAME test_smode_session COMMAND test_smode_session
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_smode_session PROPERTIES TIMEOUT 60)
+endif()

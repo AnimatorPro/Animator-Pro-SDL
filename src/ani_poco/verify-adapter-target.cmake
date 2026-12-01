@@ -29,7 +29,7 @@ foreach(binding_source
 	pocoa3d.c pocoalt.c pocoblit.c pococel.c pococolo.c pocodos.c
 	pocodraw.c pocofile.c pocoflic.c pocofunc.c pocogvar.c pocolibs.c
 	pocomode.c pocoqnum.c pocotext.c pocotime.c pocotur.c
-	pocotwee.c pocouser.c pocopicdrive.c packcmap.c qpoco.c qpocoed.c)
+	pocotwee.c pocouser.c pocopicdrive.c pocosmode.c packcmap.c qpoco.c qpocoed.c)
 	string(FIND "${adapter_cmake}" "${binding_source}" adapter_source_index)
 	if(adapter_source_index EQUAL -1)
 		message(FATAL_ERROR

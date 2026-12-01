@@ -73,6 +73,7 @@ extern Poco_lib po_title_lib;
 extern Poco_lib po_tween_lib;
 extern Poco_lib po_flicplay_lib;
 extern Poco_lib po_picdrive_lib;
+extern Poco_lib po_smode_lib;
 
 /* ndef PUBLIC_CODE */ #endif
 

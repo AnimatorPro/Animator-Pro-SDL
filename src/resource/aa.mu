@@ -1614,6 +1614,10 @@ Text load_flic2 {"Load flic 2 to merge with ![1]"}
 
 Text pick_entry {"Please select entry or \"![1]\"."}
 Text no_err_file { "Can't find Poco error file, oops..." }
+Text smode_chain_ignored {
+	"PocoChainTo is ignored after a script mode.\n"
+	"Not run: ![1]"
+}
 Text cant_find {
 	"Sorry Animator Pro can't find:\n"
 	"![1]\n",

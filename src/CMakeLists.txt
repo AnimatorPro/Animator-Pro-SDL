@@ -227,6 +227,11 @@ set(PJMAIN_SRC_FILES
 	zoom.c
 	)
 
+# Script modes need a live Poco activation.
+if (WITH_POCO)
+	list(APPEND PJMAIN_SRC_FILES smode.c)
+endif()
+
 if (WITH_ANI)
 	# Everything except main() lives in a static library so tests can link
 	# the application's code without the program entry point.
@@ -242,6 +247,9 @@ if (WITH_ANI)
 	)
 	if (UNIX)
 		target_link_libraries(vpcore PUBLIC m)
+	endif()
+	if (WITH_POCO)
+		target_link_libraries(vpcore PUBLIC Poco::poco)
 	endif()
 
 	add_executable(
