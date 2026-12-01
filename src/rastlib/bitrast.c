@@ -114,7 +114,9 @@ static void _bim_get_hseg(Raster* bitmap, Pixel* pixbuf, Coor x, Coor y, Ucoor w
 			*pixbuf++ = 0;
 		}
 
-		if ((bit1 >>= 1) == 0) {
+		/* the next byte only if a pixel of it is wanted: a segment ending at
+		 * the end of a byte must not read past the bitmap */
+		if ((bit1 >>= 1) == 0 && width > 0) {
 			bit1 = 0x80;
 			byte = *mbytes++;
 		}
