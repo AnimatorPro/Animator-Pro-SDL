@@ -21,6 +21,7 @@
 #include "wildlist.h"
 #include "scroller.h"
 #include "poco_array.h"
+#include "qpoco.h"
 
 /* Must follow every header that still declares the old global. */
 #include "ani_builtin_err.h"
@@ -458,6 +459,46 @@ static bool po_drag_box(int* x, int* y, int* w, int* h)
 }
 
 /*****************************************************************************
+ * The requester hook: tests answer Qtext, Qchoice, Qquestion and Qfile
+ * without input (qpoco.h).
+ ****************************************************************************/
+
+static struct {
+	Po_requester_hook hook;
+	void* data;
+} requester_hook;
+
+void po_set_requester_hook(Po_requester_hook hook, void* data)
+{
+	requester_hook.hook = hook;
+	requester_hook.data = data;
+}
+
+/* The hook's answer to a requester of kind with text fmt/args, or -1 to
+ * show the requester. */
+static int ask_hook(int kind, char* fmt, va_list args, char** buttons, int count, char* path,
+					int path_size)
+{
+	char text[2048];
+	Po_request req;
+	va_list copy;
+
+	if (requester_hook.hook == NULL) {
+		return -1;
+	}
+	va_copy(copy, args);
+	vsnprintf(text, sizeof(text), fmt, copy);
+	va_end(copy);
+	req.kind = kind;
+	req.text = text;
+	req.buttons = buttons;
+	req.count = count;
+	req.path = path;
+	req.path_size = path_size;
+	return requester_hook.hook(&req, requester_hook.data);
+}
+
+/*****************************************************************************
  * int printf(char *format, ...)
  ****************************************************************************/
 static int po_ttextf(char* fmt, ...)
@@ -513,6 +554,10 @@ static void po_TextBox(char* fmt, ...)
 	if (fmt == NULL) {
 		fmt = "";
 	}
+	if (ask_hook(PO_REQ_TEXT, fmt, args, NULL, 0, NULL, 0) >= 0) {
+		va_end(args);
+		return;
+	}
 	mouse_was_on = show_mouse();
 	varg_continu_box(NULL, fmt, args, NULL);
 	if (!mouse_was_on) {
@@ -533,6 +578,14 @@ static int po_YesNo(char* question, ...)
 	va_start(args, question);
 	if (question == NULL) {
 		question = "";
+	}
+	{
+		int answer = ask_hook(PO_REQ_QUESTION, question, args, NULL, 0, NULL, 0);
+
+		if (answer >= 0) {
+			va_end(args);
+			return answer != 0;
+		}
 	}
 	mouse_was_on = show_mouse();
 	rv = varg_yes_no_box(NULL, question, args);
@@ -613,6 +666,11 @@ static Errcode po_ChoiceBox(char** pchoices, int ccount, char* fmt, ...)
 	if (fmt == NULL) {
 		fmt = "";
 	}
+	rv = ask_hook(PO_REQ_CHOICE, fmt, args, choices, ccount, NULL, 0);
+	if (rv >= 0) {
+		va_end(args);
+		return rv;
+	}
 	mouse_was_on = show_mouse();
 	rv = tboxf_choice(icb.input_screen, NULL, fmt, args, choices, NULL);
 	if (!mouse_was_on) {
@@ -673,6 +731,29 @@ static bool po_FileMenu(char* suffix, char* button, char* inpath, char* outpath,
 		strcpy(filter_name, "All files");
 	}
 	mode = qfile_dialog_mode(button);
+
+	if (requester_hook.hook != NULL) {
+		char chosen[PATH_SIZE];
+		char* buttons[1];
+		Po_request req;
+		int answer;
+
+		snprintf(chosen, sizeof(chosen), "%s", inpath);
+		buttons[0] = button;
+		req.kind = PO_REQ_FILE;
+		req.text = prompt;
+		req.buttons = buttons;
+		req.count = 1;
+		req.path = chosen;
+		req.path_size = (int)sizeof(chosen);
+		answer = requester_hook.hook(&req, requester_hook.data);
+		if (answer >= 0) {
+			if (answer != 0) {
+				strcpy(outpath, chosen);
+			}
+			return answer != 0;
+		}
+	}
 
 	mouse_was_on = show_mouse();
 	picked = pj_dialog_file(mode, prompt, button, filter_name, patterns, inpath);

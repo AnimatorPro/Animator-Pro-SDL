@@ -9,6 +9,7 @@
 #include "op_view.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -64,6 +65,108 @@ double op_view_get_option(const OpView* v, int option)
 		default:
 			return -1.0;
 	}
+}
+
+/*----------------------------------------------------------------------------
+ * State string
+ *--------------------------------------------------------------------------*/
+
+Errcode op_view_get_state(const OpView* v, char* buf, int size)
+{
+	char s[OP_STATE_SIZE];
+	int n;
+
+	if (buf == NULL || size < 1) {
+		return Err_bad_input;
+	}
+	buf[0] = '\0';
+	n = snprintf(s, sizeof(s), "wire=%d wire_rgb=%06lx dot_rgb=%06lx surround_rgb=%06lx",
+				 v->wire ? 1 : 0, (unsigned long)v->wire_rgb, (unsigned long)v->dot_rgb,
+				 (unsigned long)v->surround_rgb);
+	if (n < 0 || n >= size) {
+		return Err_too_big;
+	}
+	memcpy(buf, s, (size_t)n + 1);
+	return Success;
+}
+
+/* The value of one word: decimal (base 10) or hex (base 16), all of it. */
+static bool state_number(const char* s, size_t n, int base, unsigned long* out)
+{
+	char tmp[16];
+	char* end;
+
+	if (n == 0 || n >= sizeof(tmp)) {
+		return false;
+	}
+	memcpy(tmp, s, n);
+	tmp[n] = '\0';
+	if (tmp[0] == '-' || tmp[0] == '+') {
+		return false;
+	}
+	*out = strtoul(tmp, &end, base);
+	return *end == '\0';
+}
+
+Errcode op_view_set_state(OpView* v, const char* state)
+{
+	static const struct {
+		const char* key;
+		int option;
+	} keys[] = {
+		{"wire", OBJ_OPT_WIRE},
+		{"wire_rgb", OBJ_OPT_WIRE_RGB},
+		{"dot_rgb", OBJ_OPT_DOT_RGB},
+		{"surround_rgb", OBJ_OPT_SURROUND_RGB},
+	};
+	OpView next;
+	const char* p = state;
+
+	if (state == NULL) {
+		return Err_bad_input;
+	}
+	next = *v;
+	while (*p != '\0') {
+		const char* word;
+		const char* eq;
+		size_t klen, vlen, i;
+
+		while (*p == ' ' || *p == '\t') {
+			++p;
+		}
+		word = p;
+		while (*p != '\0' && *p != ' ' && *p != '\t') {
+			++p;
+		}
+		if (p == word) {
+			break;
+		}
+		eq = memchr(word, '=', (size_t)(p - word));
+		if (eq == NULL) {
+			continue;
+		}
+		klen = (size_t)(eq - word);
+		vlen = (size_t)(p - eq - 1);
+		for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+			unsigned long value;
+
+			if (strlen(keys[i].key) != klen || memcmp(keys[i].key, word, klen) != 0) {
+				continue;
+			}
+			if (keys[i].option == OBJ_OPT_WIRE) {
+				if (!state_number(eq + 1, vlen, 10, &value) || value > 1) {
+					return Err_bad_input;
+				}
+			} else if (!state_number(eq + 1, vlen, 16, &value)) {
+				return Err_bad_input;
+			}
+			if (op_view_set_option(&next, keys[i].option, (double)value) < Success) {
+				return Err_bad_input;
+			}
+		}
+	}
+	*v = next;
+	return Success;
 }
 
 /*----------------------------------------------------------------------------

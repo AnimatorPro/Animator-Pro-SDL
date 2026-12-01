@@ -1792,7 +1792,7 @@ MU_TEST(objpaint_registers_view_ops_when_the_service_exists)
 	memset(&op_seen, 0, sizeof(op_seen));
 	run_objpaint_script(body_objpaint);
 	mu_assert_int_eq(Success, body_begin);
-	mu_assert_int_eq(4, op_seen.version);
+	mu_assert_int_eq(5, op_seen.version);
 	mu_assert_int_eq(37, op_seen.pencel_dot);
 	mu_assert_int_eq(37, op_seen.probe);
 	mu_assert_int_eq(-1, op_seen.probe_null);

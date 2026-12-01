@@ -20,6 +20,25 @@ void poco_undo_after_barrier(void);
 void go_pgmn(void);
 Errcode quse_poco();
 
+/* from pocouser.c: a hook the requesters ask first, for tests.  kind is
+ * PO_REQ_*; text is the formatted header (the prompt for a file); buttons
+ * and count are Qchoice's buttons (Qfile's: its button); path (path_size
+ * bytes) is Qfile's starting path, and the answer goes there.  The hook
+ * returns -1 to show the requester as usual, else the answer: Qchoice's
+ * button (1 up, 0 cancelled), Qquestion's 1 yes / 0 no, Qfile's 1 chosen /
+ * 0 cancelled; for Qtext any answer closes it. */
+enum { PO_REQ_TEXT, PO_REQ_CHOICE, PO_REQ_QUESTION, PO_REQ_FILE };
+typedef struct po_request {
+	int kind;
+	const char* text;
+	char** buttons;
+	int count;
+	char* path;
+	int path_size;
+} Po_request;
+typedef int (*Po_requester_hook)(const Po_request* req, void* data);
+void po_set_requester_hook(Po_requester_hook hook, void* data);
+
 /* from qpocoed.c */
 bool qedit_poco(long line, int cpos);
 

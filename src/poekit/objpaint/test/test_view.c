@@ -728,6 +728,30 @@ MU_TEST(frame_changed_switches_active_texture_and_rebuilds_rgb)
 	mu_check(pix(bx + 1, by + 1) == OP_SURROUND_RGB);
 }
 
+MU_TEST(view_state_string_round_trips_and_skips_unknown_words)
+{
+	char buf[OP_STATE_SIZE];
+	OpView other;
+
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_WIRE, 0.0));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_WIRE_RGB, (double)0x123456));
+	mu_assert_int_eq(Success, op_view_get_state(&view, buf, sizeof(buf)));
+	mu_assert_string_eq("wire=0 wire_rgb=123456 dot_rgb=ff0000 surround_rgb=303030", buf);
+	op_view_init(&other);
+	mu_assert_int_eq(Success, op_view_set_state(&other, buf));
+	mu_check(op_view_get_option(&other, OBJ_OPT_WIRE) == 0.0);
+	mu_check(op_view_get_option(&other, OBJ_OPT_WIRE_RGB) == (double)0x123456);
+	/* words of a later version are skipped */
+	mu_assert_int_eq(Success, op_view_set_state(&other, "camera=1,2,3 wire=1"));
+	mu_check(op_view_get_option(&other, OBJ_OPT_WIRE) == 1.0);
+	/* a bad value changes nothing */
+	mu_assert_int_eq(Err_bad_input, op_view_set_state(&other, "wire=0 dot_rgb=zz"));
+	mu_check(op_view_get_option(&other, OBJ_OPT_WIRE) == 1.0);
+	mu_assert_int_eq(Err_bad_input, op_view_set_state(&other, "wire=2"));
+	mu_assert_int_eq(Err_bad_input, op_view_set_state(&other, "surround_rgb=1000000"));
+	mu_assert_int_eq(Err_too_big, op_view_get_state(&view, buf, 10));
+}
+
 MU_TEST_SUITE(view_unit_suite)
 {
 	MU_SUITE_CONFIGURE(&view_setup, &view_teardown);
@@ -736,6 +760,7 @@ MU_TEST_SUITE(view_unit_suite)
 	MU_RUN_TEST(vertex_dots_appear_only_at_zoom_4_and_above);
 	MU_RUN_TEST(render_clean_draws_no_wire_or_dots);
 	MU_RUN_TEST(view_options_have_the_design_defaults_and_refuse_bad_values);
+	MU_RUN_TEST(view_state_string_round_trips_and_skips_unknown_words);
 }
 
 MU_TEST_SUITE(view_ops_suite)

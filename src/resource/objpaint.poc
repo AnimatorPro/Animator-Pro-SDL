@@ -1,0 +1,1025 @@
+/**
+ **
+ **  OBJPAINT.POC - paint the textures of a Wavefront OBJ model.
+ **
+ **  Run it from the Poco menu.  It asks for an OBJ model (or, if the flic
+ **  still holds the textures of the model painted last time, offers to
+ **  continue painting it), turns the model's textures into the flic's
+ **  frames, one frame per texture, and opens the OBJ painter: a mode of its
+ **  own whose menus are in the companion file OBJPAINT.MU.
+ **
+ **  The texture view shows the current frame's texture with the model's UV
+ **  layout over it.  Every tool paints in it.  Alt+Shift drag pans,
+ **  Alt+Ctrl drag left or right zooms, F goes back to scale 1, W turns the
+ **  wireframe on and off.  Texture > Next and Previous step through the
+ **  textures; Model > Export Textures writes them back to their files.
+ **
+ **  Between runs the painter keeps its state in the permanent global
+ **  variables $objpaint.*: the model, its textures (one variable each), the
+ **  texture size, the current frame, the layout and the view options.  The
+ **  pixels stay in the flic.
+ **
+ **  The objpaint.poe module does the work on the model; this script only
+ **  asks, and moves textures in and out of frames.
+ **
+ **/
+
+#pragma poco library "objpaint.poe"
+
+/* EnterMode()'s undo flags, the dirty bits and the layouts. */
+#include <mode.h>
+
+/* export_plan() and export_textures(). */
+#include "objpaint_export.poc"
+
+/* Menu bar items: the numbers in OBJPAINT.MU. */
+#define ITEM_LOAD 101
+#define ITEM_RELOAD 102
+#define ITEM_EXPORT_ALL 103
+#define ITEM_EXPORT_CURRENT 104
+#define ITEM_SAVE_FLIC 105
+#define ITEM_QUIT 106
+#define ITEM_WIREFRAME 201
+#define ITEM_NEXT 301
+#define ITEM_PREVIOUS 302
+#define ITEM_ALPHA 303
+#define ITEM_PALETTE 304
+
+/* Panel buttons. */
+#define BUTTON_PREVIOUS 1
+#define BUTTON_NEXT 2
+#define BUTTON_WIRE 3
+
+/* The keys the mode handles. */
+#define FIT_KEY 'f'
+#define WIRE_KEY 'w'
+
+/* ObjSetOption's wireframe option (op_view.h). */
+#define OBJ_OPT_WIRE 0
+
+/* Error codes (errcodes.h cannot be included by a script). */
+#define ERR_ABORT (-12)
+#define ERR_FORMAT (-4)
+#define ERR_WRONG_TYPE (-19)
+
+/* What main was asked to do by ModeRestart() from inside the mode, rather
+ * than a model's path.  '|' is in no path a user picks. */
+#define RESTART_SAVE "|save|"
+#define RESTART_RELOAD "|reload|"
+
+/* resume()'s answers. */
+#define RESUMED 1
+#define NO_RESUME 0  /* nothing to resume, or the user said no */
+#define MISMATCH (-1) /* the flic is no longer the saved textures */
+
+/* The texture view's zoom steps, and how far to drag for one step. */
+#define SCALE_COUNT 8
+#define ZOOM_STEP_PIXELS 32
+
+#define PATH_SIZE 1024
+#define TEXT_SIZE 512
+#define LIST_SIZE 8192
+#define STATE_SIZE 256
+
+int scales[SCALE_COUNT] = {1, 2, 3, 4, 6, 8, 12, 16};
+
+char script_path[PATH_SIZE]; /* argv[0] */
+char obj_path[PATH_SIZE];    /* the model being painted */
+char status[TEXT_SIZE];
+
+/* Buttons of the requesters, filled from OBJPAINT.MU. */
+char *buttons[3];
+char button_text[3 * 64];
+
+/* The user's settings that ResizeReset puts back to their defaults. */
+Boolean user_write_alpha;
+int user_color;
+char user_ink[64];
+int user_ink_strength;
+Boolean user_dither;
+Boolean user_filled;
+int user_brush_size;
+Boolean user_two_color_on;
+int user_two_color;
+Boolean user_cycle_draw;
+
+/*----------------------------------------------------------------------------
+ * Messages
+ *--------------------------------------------------------------------------*/
+
+/* The text of key in "NameString objpaint_text" of OBJPAINT.MU, read from
+ * the file: ModeString() only works once the mode has started.  Its
+ * length, or -1. */
+int mu_file_text(char *key, char *buf, int size)
+{
+	char path[PATH_SIZE];
+	char line[TEXT_SIZE + 128];
+	FILE *f;
+	int dot, i, start, end, keylen;
+	Boolean in_text = FALSE;
+	int found = -1;
+
+	strcpy(path, script_path);
+	dot = export_ext_at(path);
+	if (dot >= 0)
+		path[dot] = 0;
+	strcat(path, ".mu");
+	f = fopen(path, "r");
+	if (f == NULL)
+		return -1;
+	keylen = strlen(key);
+	while (found < 0 && fgets(line, sizeof(line), f) != NULL) {
+		i = 0;
+		while (line[i] == ' ' || line[i] == '\t')
+			i = i + 1;
+		if (!in_text) {
+			if (strncmp(line + i, "NameString", 10) == 0 &&
+				strstr(line + i, "objpaint_text") != NULL)
+				in_text = TRUE;
+			continue;
+		}
+		if (line[i] == '}')
+			break;
+		if (strncmp(line + i, key, keylen) != 0)
+			continue;
+		if (line[i + keylen] != ' ' && line[i + keylen] != '\t')
+			continue;
+		start = -1;
+		end = -1;
+		for (i = i + keylen; line[i] != 0; i++) {
+			if (line[i] == '"') {
+				if (start < 0)
+					start = i + 1;
+				else
+					end = i;
+			}
+		}
+		if (start < 0 || end < start)
+			continue;
+		if (end - start > size - 1)
+			end = start + size - 1;
+		for (i = start; i < end; i++)
+			buf[i - start] = line[i];
+		buf[end - start] = 0;
+		found = end - start;
+	}
+	fclose(f);
+	return found;
+}
+
+/* The message key in buf (TEXT_SIZE bytes); the key itself if it is
+ * missing. */
+void text(char *key, char *buf)
+{
+	int n;
+
+	if (InMode())
+		n = ModeString(key, buf, TEXT_SIZE);
+	else
+		n = mu_file_text(key, buf, TEXT_SIZE);
+	if (n < 0)
+		strcpy(buf, key);
+}
+
+/* buttons[ix] is message key. */
+void set_button(int ix, char *key)
+{
+	char t[TEXT_SIZE];
+
+	text(key, t);
+	strncpy(button_text + 64 * ix, t, 63);
+	button_text[64 * ix + 63] = 0;
+	buttons[ix] = button_text + 64 * ix;
+}
+
+/* The file name at the end of path. */
+char *base_name(char *path)
+{
+	int i;
+	int start = 0;
+
+	for (i = 0; path[i] != 0; i++) {
+		if (path[i] == '/' || path[i] == '\\')
+			start = i + 1;
+	}
+	return path + start;
+}
+
+/* Report an error with the message key: "...%s...%d..." of path, err. */
+void report(char *key, char *path, int err)
+{
+	char fmt[TEXT_SIZE];
+	char msg[TEXT_SIZE + PATH_SIZE];
+
+	text(key, fmt);
+	sprintf(msg, fmt, path, err);
+	Qtext("%s", msg);
+}
+
+/*----------------------------------------------------------------------------
+ * Saved state: $objpaint.* global variables
+ *--------------------------------------------------------------------------*/
+
+/* The integer variable name, def if it is not set. */
+int get_int_var(char *name, int def)
+{
+	char value[64];
+
+	if (GlobalVarGet(name, value) < 0)
+		return def;
+	return atoi(value);
+}
+
+void set_int_var(char *name, int value)
+{
+	char buf[64];
+
+	sprintf(buf, "%d", value);
+	GlobalVarSet(name, buf);
+}
+
+/* The index just past the n-th space of s (n from 1), -1 if there is none. */
+int after_space(char *s, int n)
+{
+	int i;
+
+	for (i = 0; s[i] != 0; i++) {
+		if (s[i] == ' ') {
+			n = n - 1;
+			if (n == 0)
+				return i + 1;
+		}
+	}
+	return -1;
+}
+
+/* Texture ix's variable, "slot alpha cropped orig_w orig_h path": its
+ * fields, FALSE if it is not there. */
+Boolean get_texture_var(int ix, int *alpha, char *path)
+{
+	char name[64];
+	char value[PATH_SIZE + 64];
+	int at;
+
+	sprintf(name, "$objpaint.tex.%d", ix);
+	if (GlobalVarGet(name, value) < 0)
+		return FALSE;
+	at = after_space(value, 1);
+	if (at < 0)
+		return FALSE;
+	*alpha = atoi(value + at);
+	at = after_space(value, 5);
+	if (at < 0)
+		return FALSE;
+	strcpy(path, value + at);
+	return TRUE;
+}
+
+/* Write everything the next run needs to continue. */
+void write_state(void)
+{
+	char name[64];
+	char value[PATH_SIZE + 64];
+	char path[PATH_SIZE];
+	char state[STATE_SIZE];
+	int n = ObjTextureCount();
+	int i, slot, w, h, cropped;
+
+	GlobalVarSet("$objpaint.obj", obj_path);
+	set_int_var("$objpaint.count", n);
+	GetSize(&w, &h);
+	sprintf(value, "%d %d", w, h);
+	GlobalVarSet("$objpaint.size", value);
+	for (i = 0; i < n; i++) {
+		if (ObjTextureInfo(i, path, PATH_SIZE, &slot, &w, &h) < 0)
+			strcpy(path, "");
+		cropped = 0;
+		if (ObjTextureIsCropped(i))
+			cropped = 1;
+		/* the original size is kept for a cropped texture only */
+		if (!cropped) {
+			w = 0;
+			h = 0;
+		}
+		sprintf(name, "$objpaint.tex.%d", i);
+		sprintf(value, "%d %d %d %d %d %s", slot, ObjTextureGetAlpha(i), cropped, w, h, path);
+		GlobalVarSet(name, value);
+	}
+	/* the variables of a model with more textures go */
+	for (;;) {
+		sprintf(name, "$objpaint.tex.%d", i);
+		if (GlobalVarDelete(name) < 0)
+			break;
+		i = i + 1;
+	}
+	set_int_var("$objpaint.frame", GetFrame());
+	if (InMode())
+		set_int_var("$objpaint.layout", ModeGetLayout());
+	if (ObjGetState(state, sizeof(state)) >= 0)
+		GlobalVarSet("$objpaint.state", state);
+}
+
+/*----------------------------------------------------------------------------
+ * The user's settings across ResizeReset
+ *--------------------------------------------------------------------------*/
+
+void save_user_settings(void)
+{
+	user_write_alpha = GetPicWriteAlpha();
+	user_color = GetColor();
+	GetInk(user_ink);
+	user_ink_strength = GetInkStrength();
+	user_dither = GetInkDither();
+	user_filled = GetFilled();
+	user_brush_size = GetBrushSize();
+	user_two_color_on = GetTwoColorOn();
+	user_two_color = GetTwoColor();
+	user_cycle_draw = GetCycleDraw();
+}
+
+void restore_user_settings(void)
+{
+	SetPicWriteAlpha(user_write_alpha);
+	SetColor(user_color);
+	SetInk(user_ink);
+	SetInkStrength(user_ink_strength);
+	SetInkDither(user_dither);
+	SetFilled(user_filled);
+	SetBrushSize(user_brush_size);
+	SetTwoColorOn(user_two_color_on);
+	SetTwoColor(user_two_color);
+	SetCycleDraw(user_cycle_draw);
+}
+
+/*----------------------------------------------------------------------------
+ * Loading
+ *--------------------------------------------------------------------------*/
+
+/* Show the model's load warnings, if there are any. */
+void show_warnings(void)
+{
+	char fmt[TEXT_SIZE];
+	char list[LIST_SIZE];
+	char line[TEXT_SIZE];
+	int n = ObjWarningCount();
+	int i;
+
+	if (n <= 0)
+		return;
+	text("warnings", fmt);
+	sprintf(list, fmt, base_name(obj_path));
+	for (i = 0; i < n; i++) {
+		if (ObjWarning(i, line, sizeof(line)) >= 0) {
+			if (strlen(list) + strlen(line) + 2 >= LIST_SIZE)
+				break;
+			strcat(list, "\n");
+			strcat(list, line);
+		}
+	}
+	Qtext("%s", list);
+}
+
+/* A model naming no texture: an image file or a blank texture for all its
+ * materials.  FALSE if the user cancelled. */
+Boolean add_first_texture(void)
+{
+	char fmt[TEXT_SIZE];
+	char msg[TEXT_SIZE + PATH_SIZE];
+	char prompt[TEXT_SIZE];
+	char path[PATH_SIZE];
+	int w = 256;
+	int h = 256;
+	int choice, err;
+
+	text("no_textures", fmt);
+	sprintf(msg, fmt, base_name(obj_path));
+	set_button(0, "image_file");
+	set_button(1, "blank");
+	set_button(2, "cancel");
+	choice = Qchoice(buttons, 3, "%s", msg);
+	if (choice == 1) {
+		text("pick_image", prompt);
+		set_button(0, "open");
+		if (!Qfile(".*", buttons[0], "", path, FALSE, prompt))
+			return FALSE;
+		err = ObjTextureAddFile(path);
+	} else if (choice == 2) {
+		text("blank_width", prompt);
+		if (!Qnumber(&w, 1, 4096, prompt))
+			return FALSE;
+		text("blank_height", prompt);
+		if (!Qnumber(&h, 1, 4096, prompt))
+			return FALSE;
+		err = ObjTextureAddBlank(w, h);
+	} else {
+		return FALSE;
+	}
+	if (err < 0) {
+		report("load_failed", path, err);
+		return FALSE;
+	}
+	return TRUE;
+}
+
+/* The crop warning, when textures will be cropped to w x h: TRUE to go
+ * on. */
+Boolean crop_ok(int w, int h)
+{
+	char fmt[TEXT_SIZE];
+	char line[TEXT_SIZE + PATH_SIZE];
+	char list[LIST_SIZE];
+	char path[PATH_SIZE];
+	int i, slot, ow, oh;
+
+	text("crop_head", fmt);
+	sprintf(list, fmt, w, h);
+	text("crop_line", fmt);
+	for (i = 0; i < ObjTextureCount(); i++) {
+		if (ObjTextureIsCropped(i) && ObjTextureInfo(i, path, PATH_SIZE, &slot, &ow, &oh) >= 0) {
+			sprintf(line, fmt, base_name(path), ow, oh, w, h);
+			if (strlen(list) + strlen(line) + 2 >= LIST_SIZE - TEXT_SIZE)
+				break;
+			strcat(list, "\n");
+			strcat(list, line);
+		}
+	}
+	text("crop_tail", line);
+	strcat(list, "\n\n");
+	strcat(list, line);
+	set_button(0, "continue");
+	set_button(1, "cancel");
+	return Qchoice(buttons, 2, "%s", list) == 1;
+}
+
+/* Load the model at path, then, unless the user cancels, make the flic its
+ * textures: one frame each, at the texture size.  confirm: ask before
+ * replacing the flic.  0 when the flic holds the textures; ERR_ABORT if the
+ * user cancelled before the flic was touched; another error if the load
+ * failed. */
+int load_model(char *path, Boolean confirm)
+{
+	char fmt[TEXT_SIZE];
+	char msg[TEXT_SIZE + PATH_SIZE];
+	char tex[PATH_SIZE];
+	int cmap[768];
+	int err, n, w, h, i, slot, tw, th;
+	int cropped;
+
+	/* path may be obj_path itself */
+	strcpy(tex, path);
+	strcpy(obj_path, tex);
+	path = obj_path;
+	err = ObjLoad(path);
+	if (err == ERR_WRONG_TYPE) {
+		report("no_uvs", base_name(path), err);
+		return err;
+	}
+	if (err == ERR_FORMAT) {
+		report("no_faces", base_name(path), err);
+		return err;
+	}
+	if (err < 0) {
+		report("load_failed", path, err);
+		return err;
+	}
+	show_warnings();
+	if (ObjTextureCount() == 0 && !add_first_texture()) {
+		ObjFree();
+		return ERR_ABORT;
+	}
+	n = ObjTextureCount();
+	cropped = ObjTexturePlanSizes(&w, &h);
+	if (cropped < 0 || w <= 0 || h <= 0) {
+		report("load_failed", path, cropped);
+		ObjFree();
+		return cropped;
+	}
+	if (cropped > 0 && !crop_ok(w, h)) {
+		ObjFree();
+		return ERR_ABORT;
+	}
+	if (confirm) {
+		text("replace", fmt);
+		sprintf(msg, fmt, n, base_name(path), w, h);
+		if (!Qquestion("%s", msg)) {
+			ObjFree();
+			return ERR_ABORT;
+		}
+	}
+
+	/* ResizeReset puts every setting back to its default: keep the user's */
+	save_user_settings();
+	err = ResizeReset(w, h);
+	restore_user_settings();
+	if (err < 0) {
+		report("load_failed", path, err);
+		return err;
+	}
+	err = SetFrameCount(n);
+	if (err < 0) {
+		report("load_failed", path, err);
+		return err;
+	}
+	for (i = 0; i < n; i++) {
+		SetFrame(i);
+		err = ObjTextureImport(i, GetPicScreen(), cmap, 0);
+		if (err < 0) {
+			ObjTextureInfo(i, tex, PATH_SIZE, &slot, &tw, &th);
+			report("import_failed", tex, err);
+		} else {
+			SetScreenColorMap(GetPicScreen(), cmap);
+		}
+		PicDirtied();
+	}
+	SetFrame(0);
+	write_state();
+	return 0;
+}
+
+/* The saved model, if the flic still holds its textures: ask to continue
+ * (unless ask is FALSE), then load it and fill the module's copies of the
+ * textures from the frames as painted.  RESUMED, NO_RESUME (nothing saved,
+ * or the user said no), or MISMATCH (the flic or the model changed: load it
+ * afresh).  The saved model's path is left in obj_path. */
+int resume(Boolean ask)
+{
+	char fmt[TEXT_SIZE];
+	char msg[TEXT_SIZE + PATH_SIZE];
+	char size[64];
+	char path[PATH_SIZE];
+	int count, w, h, fw, fh, i, alpha, err, at;
+
+	obj_path[0] = 0;
+	if (GlobalVarGet("$objpaint.obj", obj_path) < 0 || obj_path[0] == 0)
+		return NO_RESUME;
+	if (!ObjFileExists(obj_path))
+		return NO_RESUME;
+	count = get_int_var("$objpaint.count", 0);
+	if (GlobalVarGet("$objpaint.size", size) < 0)
+		return MISMATCH;
+	w = atoi(size);
+	at = after_space(size, 1);
+	if (at < 0)
+		return MISMATCH;
+	h = atoi(size + at);
+	GetSize(&fw, &fh);
+	if (count <= 0 || count != GetFrameCount() || w != fw || h != fh)
+		return MISMATCH;
+	if (ask) {
+		text("resume", fmt);
+		sprintf(msg, fmt, base_name(obj_path));
+		if (!Qquestion("%s", msg))
+			return NO_RESUME;
+	}
+	err = ObjLoad(obj_path);
+	if (err < 0)
+		return MISMATCH;
+	/* a model with no maps had its texture picked or made blank */
+	if (ObjTextureCount() == 0 && get_texture_var(0, &alpha, path)) {
+		if (path[0] == 0)
+			ObjTextureAddBlank(w, h);
+		else
+			ObjTextureAddFile(path);
+	}
+	ObjTexturePlanSizes(&fw, &fh);
+	if (ObjTextureCount() != count || fw != w || fh != h)
+		return MISMATCH;
+	for (i = 0; i < count; i++) {
+		if (get_texture_var(i, &alpha, path))
+			ObjTextureSetAlpha(i, alpha);
+		SetFrame(i);
+		err = ObjTextureSync(i, GetPicScreen());
+		if (err < 0)
+			return MISMATCH;
+	}
+	i = get_int_var("$objpaint.frame", 0);
+	if (i < 0 || i >= count)
+		i = 0;
+	SetFrame(i);
+	return RESUMED;
+}
+
+/* Ask for a model and load it.  0, or an error / ERR_ABORT. */
+int pick_and_load(void)
+{
+	char prompt[TEXT_SIZE];
+	char path[PATH_SIZE];
+
+	text("pick_model", prompt);
+	set_button(0, "open");
+	if (!Qfile(".obj", buttons[0], obj_path, path, FALSE, prompt))
+		return ERR_ABORT;
+	return load_model(path, TRUE);
+}
+
+/* Save the flic, asked for by Model > Save Flic (the mode cannot). */
+void save_flic(void)
+{
+	char path[PATH_SIZE];
+	int err;
+
+	if (GlobalVarGet("objpaint.save_to", path) < 0)
+		return;
+	GlobalVarDelete("objpaint.save_to");
+	err = SaveFlic(path);
+	if (err < 0)
+		report("save_failed", path, err);
+}
+
+int main(int argc, char **argv)
+{
+	int err = ERR_ABORT;
+	int r;
+
+	strcpy(script_path, argv[0]);
+	status[0] = 0;
+	if (argc == 2 && strcmp(argv[1], RESTART_SAVE) == 0) {
+		save_flic();
+		if (resume(FALSE) == RESUMED)
+			err = 0;
+	} else if (argc == 2 && strcmp(argv[1], RESTART_RELOAD) == 0) {
+		if (GlobalVarGet("$objpaint.obj", obj_path) >= 0)
+			err = load_model(obj_path, FALSE);
+	} else if (argc == 2) {
+		err = load_model(argv[1], TRUE);
+		/* cancelled before the flic changed: back to the model it holds */
+		if (err == ERR_ABORT && resume(FALSE) == RESUMED)
+			err = 0;
+	} else {
+		r = resume(TRUE);
+		if (r == RESUMED)
+			err = 0;
+		else if (r == MISMATCH)
+			err = load_model(obj_path, TRUE);
+		else
+			err = pick_and_load();
+	}
+	if (err < 0)
+		return 0;
+	write_state();
+	EnterMode("objpaint", MODE_UNDO_LIVE);
+	return 0;
+}
+
+/*----------------------------------------------------------------------------
+ * The texture view
+ *--------------------------------------------------------------------------*/
+
+/* The source that centres a picture size pixels long in a view view_size
+ * pixels long at scale: 0 when the picture fits. */
+int centred_source(int size, int view_size, int scale)
+{
+	int shown = view_size / scale;
+
+	if (view_size <= 0 || shown >= size)
+		return 0;
+	return (size - shown) / 2;
+}
+
+/* The picture pixel at the middle of the view along one axis. */
+int middle_texel(int source, int size, int view_size, int scale)
+{
+	int shown = view_size / scale;
+
+	if (shown > size)
+		shown = size;
+	return source + shown / 2;
+}
+
+/* Scale 1, the texture centred in the view. */
+void fit_view(void)
+{
+	int vx, vy, vw, vh, width, height;
+
+	ModeGetViewRect(MODE_VIEW_TEXTURE, &vx, &vy, &vw, &vh);
+	GetSize(&width, &height);
+	ModeSetTextureZoom(1, centred_source(width, vw, 1), centred_source(height, vh, 1));
+}
+
+/* Alt+Shift drag: the texture follows the cursor until the pen is up. */
+void pan_drag(int start_x, int start_y)
+{
+	int scale, src_x, src_y, x, y, left, right, key;
+	int last_x = start_x;
+	int last_y = start_y;
+
+	ModeGetTextureZoom(&scale, &src_x, &src_y);
+	for (;;) {
+		PhysicalPollInput(&x, &y, &left, &right, &key);
+		if (!left)
+			break;
+		if (x != last_x || y != last_y) {
+			ModeSetTextureZoom(scale, src_x - (x - start_x) / scale, src_y - (y - start_y) / scale);
+			last_x = x;
+			last_y = y;
+		}
+	}
+}
+
+/* The step of scales[] nearest below scale. */
+int scale_step(int scale)
+{
+	int i = SCALE_COUNT - 1;
+
+	while (i > 0 && scales[i] > scale)
+		i = i - 1;
+	return i;
+}
+
+/* Alt+Ctrl drag: one zoom step per ZOOM_STEP_PIXELS across, right in and
+ * left out, about the view's centre. */
+void zoom_drag(int view, int start_x)
+{
+	int scale, src_x, src_y, x, y, left, right, key;
+	int vx, vy, vw, vh, width, height, mid_x, mid_y, first, step;
+	int last_step;
+
+	ModeGetTextureZoom(&scale, &src_x, &src_y);
+	ModeGetViewRect(view, &vx, &vy, &vw, &vh);
+	GetSize(&width, &height);
+	mid_x = middle_texel(src_x, width, vw, scale);
+	mid_y = middle_texel(src_y, height, vh, scale);
+	first = scale_step(scale);
+	last_step = first;
+	for (;;) {
+		PhysicalPollInput(&x, &y, &left, &right, &key);
+		if (!left)
+			break;
+		step = first + (x - start_x) / ZOOM_STEP_PIXELS;
+		if (step < 0)
+			step = 0;
+		if (step > SCALE_COUNT - 1)
+			step = SCALE_COUNT - 1;
+		if (step != last_step) {
+			scale = scales[step];
+			ModeSetTextureZoom(scale, mid_x - vw / scale / 2, mid_y - vh / scale / 2);
+			last_step = step;
+		}
+	}
+}
+
+/*----------------------------------------------------------------------------
+ * The mode
+ *--------------------------------------------------------------------------*/
+
+/* The Texture menu's alpha check mark and the status line, for the
+ * current frame's texture. */
+void show_texture(void)
+{
+	char fmt[TEXT_SIZE];
+	char path[PATH_SIZE];
+	char name[TEXT_SIZE];
+	int frame = GetFrame();
+	int slot, w, h;
+
+	ModeSetChecked(ITEM_ALPHA, ObjTextureGetAlpha(frame));
+	if (ObjTextureInfo(frame, path, PATH_SIZE, &slot, &w, &h) < 0 || path[0] == 0)
+		text("blank_name", name);
+	else
+		strcpy(name, base_name(path));
+	text("status", fmt);
+	sprintf(status, fmt, base_name(obj_path), frame + 1, ObjTextureCount(), name);
+	ModeStatus(status);
+}
+
+void show_wireframe(void)
+{
+	Boolean on = ObjGetOption(OBJ_OPT_WIRE) != 0.0;
+
+	ModeSetChecked(ITEM_WIREFRAME, on);
+	ModeSetButton(BUTTON_WIRE, on);
+}
+
+void set_wireframe(Boolean on)
+{
+	if (on)
+		ObjSetOption(OBJ_OPT_WIRE, 1.0);
+	else
+		ObjSetOption(OBJ_OPT_WIRE, 0.0);
+	show_wireframe();
+	ModeInvalidate(MODE_DIRTY_OVERLAY);
+}
+
+/* Step to the next texture (by 1) or the previous one (by -1). */
+void step_texture(int by)
+{
+	int n = ObjTextureCount();
+
+	if (n <= 0)
+		return;
+	SetFrame((GetFrame() + by + n) % n);
+	ModeInvalidate(MODE_DIRTY_FRAME);
+	show_texture();
+}
+
+void toggle_alpha(void)
+{
+	int frame = GetFrame();
+
+	ObjTextureSetAlpha(frame, !ObjTextureGetAlpha(frame));
+	show_texture();
+	ModeInvalidate(MODE_DIRTY_OVERLAY);
+}
+
+/* Model > Export Textures (only < 0) or Export Current (only the frame). */
+void export_menu(int only)
+{
+	char head[TEXT_SIZE];
+	char fmt[TEXT_SIZE];
+	char cropped_note[TEXT_SIZE];
+	char replaced_note[TEXT_SIZE];
+	char dir[PATH_SIZE];
+	char path[PATH_SIZE];
+	char list[LIST_SIZE];
+	int choice, err, i, cut;
+
+	text("export_to", head);
+	set_button(0, "originals");
+	set_button(1, "folder");
+	set_button(2, "cancel");
+	choice = Qchoice(buttons, 3, "%s", head);
+	if (choice == 1) {
+		dir[0] = 0;
+	} else if (choice == 2) {
+		text("pick_folder", head);
+		set_button(0, "save_here");
+		if (!Qfile(".*", buttons[0], "", path, FALSE, head))
+			return;
+		/* the folder of the name chosen */
+		cut = 0;
+		for (i = 0; path[i] != 0; i++) {
+			if (path[i] == '/' || path[i] == '\\')
+				cut = i;
+		}
+		strcpy(dir, path);
+		dir[cut] = 0;
+	} else {
+		return;
+	}
+	text("cropped_note", cropped_note);
+	text("replaced_note", replaced_note);
+	err = export_plan(dir, only, cropped_note, replaced_note, list, sizeof(list));
+	if (err < 0) {
+		text("export_failed", fmt);
+		sprintf(head, fmt, err);
+		Qtext("%s", head);
+		return;
+	}
+	text("export_head", head);
+	if (!Qquestion("%s\n\n%s", head, list))
+		return;
+	err = export_textures(dir, only);
+	if (err < 0) {
+		text("export_failed", fmt);
+		sprintf(head, fmt, err);
+		Qtext("%s", head);
+		return;
+	}
+	write_state();
+	text("exported", fmt);
+	i = 1;
+	if (only < 0)
+		i = ObjTextureCount();
+	sprintf(status, fmt, i);
+	ModeStatus(status);
+}
+
+void load_other_model(void)
+{
+	char prompt[TEXT_SIZE];
+	char path[PATH_SIZE];
+
+	text("pick_model", prompt);
+	set_button(0, "open");
+	if (Qfile(".obj", buttons[0], obj_path, path, FALSE, prompt))
+		ModeRestart(path);
+}
+
+void reload_textures(void)
+{
+	char msg[TEXT_SIZE];
+
+	text("reload", msg);
+	if (Qquestion("%s", msg))
+		ModeRestart(RESTART_RELOAD);
+}
+
+void ask_save_flic(void)
+{
+	char prompt[TEXT_SIZE];
+	char path[PATH_SIZE];
+
+	text("save_flic", prompt);
+	set_button(0, "save");
+	if (Qfile(".flc", buttons[0], "", path, TRUE, prompt)) {
+		GlobalVarSet("objpaint.save_to", path);
+		ModeRestart(RESTART_SAVE);
+	}
+}
+
+void pick_color(void)
+{
+	int c = Qcolor();
+
+	if (c >= 0)
+		SetColor(c);
+	ModeInvalidate(MODE_DIRTY_INK | MODE_DIRTY_CMAP);
+}
+
+void mode_enter(void)
+{
+	char state[STATE_SIZE];
+	int layout = get_int_var("$objpaint.layout", MODE_LAYOUT_TEXTURE);
+
+	ObjViewAttach();
+	if (GlobalVarGet("$objpaint.state", state) >= 0)
+		ObjSetState(state);
+	if (layout != MODE_LAYOUT_NONE && layout != MODE_LAYOUT_TEXTURE)
+		layout = MODE_LAYOUT_TEXTURE;
+	ModeSetLayout(layout);
+	fit_view();
+	show_wireframe();
+	show_texture();
+	ModeInvalidate(MODE_DIRTY_ALL);
+}
+
+void mode_exit(void)
+{
+	write_state();
+}
+
+void mode_menu(int id)
+{
+	if (id == ITEM_LOAD)
+		load_other_model();
+	else if (id == ITEM_RELOAD)
+		reload_textures();
+	else if (id == ITEM_EXPORT_ALL)
+		export_menu(-1);
+	else if (id == ITEM_EXPORT_CURRENT)
+		export_menu(GetFrame());
+	else if (id == ITEM_SAVE_FLIC)
+		ask_save_flic();
+	else if (id == ITEM_QUIT)
+		ExitMode(0);
+	else if (id == ITEM_WIREFRAME)
+		set_wireframe(ObjGetOption(OBJ_OPT_WIRE) == 0.0);
+	else if (id == ITEM_NEXT)
+		step_texture(1);
+	else if (id == ITEM_PREVIOUS)
+		step_texture(-1);
+	else if (id == ITEM_ALPHA)
+		toggle_alpha();
+	else if (id == ITEM_PALETTE)
+		pick_color();
+}
+
+void mode_button(int id)
+{
+	if (id == BUTTON_PREVIOUS)
+		step_texture(-1);
+	else if (id == BUTTON_NEXT)
+		step_texture(1);
+	else if (id == BUTTON_WIRE)
+		set_wireframe(ObjGetOption(OBJ_OPT_WIRE) == 0.0);
+}
+
+Boolean mode_key(int key, int mods)
+{
+	int c = key & 0xff;
+
+	if (c == FIT_KEY || c == FIT_KEY - 'a' + 'A') {
+		fit_view();
+		return 1;
+	}
+	if (c == WIRE_KEY || c == WIRE_KEY - 'a' + 'A') {
+		set_wireframe(ObjGetOption(OBJ_OPT_WIRE) == 0.0);
+		return 1;
+	}
+	return 0;
+}
+
+/* A pen-down in the view with Alt held: Alt+Shift pans, Alt+Ctrl zooms. */
+Boolean mode_click(int view, int x, int y, int buttons_down, int mods)
+{
+	int vx, vy, vw, vh;
+
+	if (view != MODE_VIEW_TEXTURE || (buttons_down & MODE_BUTTON_PEN) == 0)
+		return 0;
+	ModeGetViewRect(view, &vx, &vy, &vw, &vh);
+	if ((mods & MODE_ALT) != 0 && (mods & MODE_SHIFT) != 0) {
+		pan_drag(vx + x, vy + y);
+		return 1;
+	}
+	if ((mods & MODE_ALT) != 0 && (mods & MODE_CTRL) != 0) {
+		zoom_drag(view, vx + x);
+		return 1;
+	}
+	return 0;
+}
+
+void mode_refresh(int dirty)
+{
+	if ((dirty & MODE_DIRTY_FRAME) != 0)
+		show_texture();
+}

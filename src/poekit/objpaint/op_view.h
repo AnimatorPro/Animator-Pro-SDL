@@ -54,6 +54,16 @@ Errcode op_view_set_option(OpView* v, int option, double value);
 /* -1 for an unknown option. */
 double op_view_get_option(const OpView* v, int option);
 
+/* ObjGetState / ObjSetState: the view options as one line of
+ * "key=value" words, "wire=1 wire_rgb=dcdcdc dot_rgb=ff0000
+ * surround_rgb=303030" (colours in hex), for the script to keep between
+ * runs.  Setting takes the words it knows and skips the others, so a state
+ * written by a later version still loads; a known word with a bad value is
+ * Err_bad_input and then nothing changes. */
+#define OP_STATE_SIZE 256
+Errcode op_view_get_state(const OpView* v, char* buf, int size);
+Errcode op_view_set_state(OpView* v, const char* state);
+
 /* texture_changed: remember that src changed inside rect (pencel
  * coordinates). */
 void op_view_texture_changed(OpView* v, Rcel* src, const Rectangle* rect);

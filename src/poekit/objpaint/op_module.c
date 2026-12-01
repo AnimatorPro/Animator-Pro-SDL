@@ -628,6 +628,20 @@ static double obj_get_option(int option)
 	return op_view_get_option(&op_mod.view, option);
 }
 
+/* ErrCode ObjGetState(char *buf, int size);  The view options as one
+ * string (op_view_get_state) for the script to keep between runs. */
+static int obj_get_state(char* buf, int size)
+{
+	return op_view_get_state(&op_mod.view, buf, size);
+}
+
+/* ErrCode ObjSetState(char *state);  What ObjGetState gave; unknown words
+ * are skipped, a bad value changes nothing (Err_bad_input). */
+static int obj_set_state(char* state)
+{
+	return op_view_set_state(&op_mod.view, state);
+}
+
 /*----------------------------------------------------------------------------
  * Pointer contracts: what each pointer argument must reach
  *--------------------------------------------------------------------------*/
@@ -678,6 +692,9 @@ static const PocoBindingPointerContract targets_spans[] = {
 	 NO_PARAM},
 	{1, WRITE, 1, BYTES, 1, 2, NO_PARAM, NO_PARAM},
 };
+static const PocoBindingPointerContract state_buf_spans[] = {
+	{0, WRITE, 1, BYTES, 1, 1, NO_PARAM, NO_PARAM},
+};
 static const PocoBindingPointerContract import_spans[] = {
 	{2, WRITE, 1, BYTES, 768 * sizeof(int), NO_PARAM, NO_PARAM, NO_PARAM},
 };
@@ -694,6 +711,7 @@ static const PocoBindingContract ix_path_contract = {SPANS(ix_path_spans), {0}};
 static const PocoBindingContract two_path_contract = {SPANS(two_path_spans), {0}};
 static const PocoBindingContract export_name_contract = {SPANS(export_name_spans), {0}};
 static const PocoBindingContract targets_contract = {SPANS(targets_spans), {0}};
+static const PocoBindingContract state_buf_contract = {SPANS(state_buf_spans), {0}};
 
 static const PocoBinding op_bindings[] = {
 	{"int     ObjModuleVersion(void);", (PocoNativeFunction)obj_module_version},
@@ -738,6 +756,10 @@ static const PocoBinding op_bindings[] = {
 	/* view */
 	{"void    ObjSetOption(int option, double value);", (PocoNativeFunction)obj_set_option},
 	{"double  ObjGetOption(int option);", (PocoNativeFunction)obj_get_option},
+	/* persistence */
+	{"ErrCode ObjGetState(char *buf, int size);", (PocoNativeFunction)obj_get_state,
+	 &state_buf_contract},
+	{"ErrCode ObjSetState(char *state);", (PocoNativeFunction)obj_set_state, &path_contract},
 };
 
 static const PocoLibrary op_library = {

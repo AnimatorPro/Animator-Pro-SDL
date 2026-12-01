@@ -905,3 +905,34 @@ if (TARGET vpcore AND WITH_POCO)
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(test_smode_direct PROPERTIES TIMEOUT 120)
 endif()
+
+###############################################################################
+# objpaint.poc, the OBJ painter, with the real objpaint.poe: loading the
+# fixture model into frames, the crop warning, the saved state and resume,
+# the Model, View and Texture menus, a stroke through the view exported.
+###############################################################################
+if (TARGET vpcore AND WITH_POCO AND TARGET objpaint)
+	add_executable(test_objpaint_2d
+		test_objpaint_2d.c
+		golden_frame.c
+		undo_fixture.c
+	)
+	target_include_directories(test_objpaint_2d PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/thirdparty/stb
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+		${CMAKE_SOURCE_DIR}/src/poekit/objpaint/test
+	)
+	target_compile_definitions(test_objpaint_2d PRIVATE CLIB_MEMORY
+		OBJPAINT_POE="$<TARGET_FILE:objpaint>"
+		OBJPAINT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint.poc"
+		OBJPAINT_MU="${CMAKE_SOURCE_DIR}/src/resource/objpaint.mu"
+		OBJPAINT_EXPORT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint_export.poc"
+		OBJPAINT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/objpaint")
+	target_link_libraries(test_objpaint_2d PRIVATE vpcore ani_poco_adapter miniz)
+	add_dependencies(test_objpaint_2d objpaint)
+	add_test(NAME poco_objpaint_2d COMMAND test_objpaint_2d
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(poco_objpaint_2d PROPERTIES TIMEOUT 120)
+endif()
