@@ -450,10 +450,10 @@ void smode_drain(void)
 	if (session.exit_requested) {
 		session.closing = true;
 	}
-	if (!session.closing && (session.dirty & ~SMODE_DIRTY_INK) != 0) {
-		/* the views' pictures and refs follow the frame, its colours and
-		 * the windows' pixels (after a tool, an undo, a frame change) */
-		smode_views_refresh();
+	if (!session.closing) {
+		/* the native view service hears what changed, then the views
+		 * re-render, all before mode_refresh */
+		smode_views_drain(session.dirty);
 	}
 	if (!session.closing && session.dirty != 0) {
 		/* Bits set by mode_refresh itself wait for the next drain. */
@@ -863,6 +863,8 @@ static bool live_undo_keys(void)
 	} else {
 		return false;
 	}
+	/* the undo restored the frame: the module re-reads all of it */
+	smode_texture_changed(NULL);
 	host_event(SMODE_DIRTY_PIXELS | SMODE_DIRTY_CMAP);
 	return true;
 }

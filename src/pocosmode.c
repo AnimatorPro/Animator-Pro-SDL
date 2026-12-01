@@ -115,10 +115,15 @@ static void po_mode_restart(char* arg)
 /*****************************************************************************
  * void ModeInvalidate(int dirty)
  *	Queue SMODE_DIRTY_* bits; mode_refresh gets them once the current event
- *	is over.
+ *	is over.  The host sets no bits for a script's own drawing: this is how
+ *	a script says it changed the pixels or the colour map.  Where it drew is
+ *	not known, so the native view service hears of the whole pencel.
  ****************************************************************************/
 static void po_mode_invalidate(int dirty)
 {
+	if ((unsigned)dirty & SMODE_DIRTY_PIXELS) {
+		smode_texture_changed(NULL);
+	}
 	smode_invalidate((unsigned)dirty);
 }
 

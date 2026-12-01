@@ -15,6 +15,12 @@
 
 #ifdef WITH_POCO
 
+#include "cmap.h"
+#include "raster.h"
+#include "rcel.h"
+#include "rectang.h"
+#include "vertices.h"
+
 struct PocoActivation;
 struct cmap;
 
@@ -261,6 +267,106 @@ Errcode smode_view_buffers(int view, uint32_t** direct, UBYTE** ref);
 #define SMODE_SURROUND_RGB 0x303030u
 Errcode smode_view_refresh(int view);
 void smode_views_refresh(void);
+
+/* The native view service (design 4.13): the C channel between the views
+ * and a native module.  While a session is open the host registers an
+ * AniModeViewService as "ani.mode.view", ABI SMODE_VIEW_SERVICE_ABI, in the
+ * module service registry (ani_poco_services.h); a module that kept its
+ * PocoModuleHost asks for it with host->get_service once the session is
+ * open (from a builtin its mode_enter calls), and registers its ops with
+ * set_ops.  The session withdraws the service and forgets the ops at its
+ * end.
+ *
+ * With ops registered a view's picture comes from ops->render instead of the
+ * built-in renderer.  After every event the drain (smode_drain) first calls
+ * texture_changed with the pencel rectangle changed since the last drain:
+ * what the texture view's zoom mirror saw, or the whole pencel after an
+ * undo, a redo, a frame change, ModeInvalidate(MODE_DIRTY_PIXELS) or
+ * smode_texture_changed(NULL); then frame_changed on SMODE_DIRTY_FRAME or
+ * _CMAP; then it re-renders the views, then mode_refresh.  Right after
+ * set_ops the next drain reports the whole pencel and the frame.
+ *
+ * Ops are plain C calls, made at any time (inside a callback too) and never
+ * into Poco.  No op is handed display colours to interpret, and none reads
+ * direct back.  stroke_begin, stroke_bake, render_index, pick_index and
+ * brush_footprint are declared here and called by the 3D painting work. */
+#define SMODE_VIEW_SERVICE_NAME "ani.mode.view"
+#define SMODE_VIEW_SERVICE_ABI 1u
+
+/* render's flags: no wireframe or vertex dots (the picture during a 3D
+ * stroke). */
+#define SMODE_RENDER_CLEAN 0x0001
+
+/* A view's true-colour target: XRGB8888, pitch in pixels. */
+typedef struct AniModeDirect {
+	uint32_t* pixels;
+	int pitch;
+	int width, height;
+} AniModeDirect;
+
+/* The texture view's zoom and pan: texel (src_x, src_y) is drawn scale by
+ * scale at view point (box_x, box_y), and the texture fills the view
+ * rectangle box_x, box_y, box_w, box_h (all of the view, or the texture
+ * centred in it where it is smaller); tex_w, tex_h is the texture's size.
+ * Outside the box is the surround. */
+typedef struct AniModeTexXform {
+	int scale;
+	int src_x, src_y;
+	int box_x, box_y, box_w, box_h;
+	int tex_w, tex_h;
+} AniModeTexXform;
+
+/* Implemented by the module.  ud is what set_ops was given. */
+typedef struct AniModeViewOps {
+	/* The picture.  kind is SMODE_VIEW_TEXTURE or SMODE_VIEW_PROXY; tx is
+	 * the texture view's zoom and pan (NULL for the proxy view). */
+	void (*render)(void* ud, int view, int kind, const AniModeDirect* out, const AniModeTexXform* tx,
+				   unsigned flags);
+	/* The proxy view as indices of the active palette, from the last
+	 * render's buffers. */
+	void (*render_index)(void* ud, int view, Rcel* target, Pixel fill);
+	bool (*stroke_begin)(void* ud, int x, int y, Bitmap* paint_mask);
+	/* Returns the texels written. */
+	int (*stroke_bake)(void* ud, Rcel* before, Rcel* after, const Rectangle* rect, Rcel* texture,
+					   Bitmap* user_mask, unsigned flags);
+	/* The texel index under view point x, y; -1 for none. */
+	int (*pick_index)(void* ud, int view, int x, int y);
+	/* The outline of the pixels a brush stamped at x, y would paint, as
+	 * view coordinates.  brush is one byte per pixel, as Rbrush holds it.
+	 * Returns the count. */
+	int (*brush_footprint)(void* ud, int view, int x, int y, const UBYTE* brush, int bw, int bh,
+						   int cx, int cy, Short_xy* out, int capacity);
+	/* texture (the pencel) changed inside rect, pencel coordinates. */
+	void (*texture_changed)(void* ud, Rcel* texture, const Rectangle* rect);
+	/* The current frame or its colour map changed. */
+	void (*frame_changed)(void* ud, int frame_ix, const Cmap* cmap);
+} AniModeViewOps;
+
+/* Implemented by the host. */
+typedef struct AniModeViewService {
+	uint32_t abi_version; /* SMODE_VIEW_SERVICE_ABI */
+	/* Register ops (copied by pointer: keep it alive) and ud; NULL ops to
+	 * unregister.  Err_uninit outside a session. */
+	Errcode (*set_ops)(const AniModeViewOps* ops, void* ud);
+	/* smode_view_rect: all zero if the view is not open. */
+	void (*get_view_rect)(int view, Rectangle* out);
+} AniModeViewService;
+
+/* The service table the session registers. */
+const AniModeViewService* smode_view_service(void);
+
+/* The ops registered now, NULL for none. */
+const AniModeViewOps* smode_view_ops(void);
+
+/* Tell the next drain that the pencel changed inside rect (pencel
+ * coordinates), or all of it for NULL: what a host-initiated write the
+ * zoom mirror does not see (undo, redo, a bake) calls. */
+void smode_texture_changed(const Rectangle* rect);
+
+/* The drain's view work (smode_drain, before mode_refresh): tell the
+ * service what changed since the last drain, given the dirty bits about to
+ * be handed out, then re-render the views if anything did. */
+void smode_views_drain(unsigned dirty);
 
 /* GetModifiers(): SMODE_SHIFT | SMODE_CTRL | SMODE_ALT of the current
  * input. */

@@ -2,7 +2,8 @@
  * Host services Animator offers to generic Poco native modules.
  *
  * A module asks for a service by name and ABI version through
- * PocoModuleHost.get_service during its initialize.  Animator answers from
+ * PocoModuleHost.get_service, during its initialize or later through the
+ * host it kept.  Animator answers from
  * this registry: a service is visible only while registered, and only to a
  * request for exactly the ABI version it was registered with.
  */

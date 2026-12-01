@@ -530,6 +530,12 @@ Animator answers from a small registry in `src/ani_poco/ani_poco_services.h`:
 `ani_poco_register_service(name, abi, table)` publishes a table and
 `ani_poco_unregister_service(name)` withdraws it.  A request for an
 unregistered name, or for a different ABI version, returns `NULL`.
+While a script-mode session is open Animator registers its native view
+service, `"ani.mode.view"` ABI 1 (`AniModeViewService` in `src/inc/smode.h`),
+and withdraws it when the session ends.  A module's `initialize` runs when the
+script loads, before any session, so a module that wants the service keeps its
+`PocoModuleHost` and asks for it from a builtin the script's `mode_enter`
+calls.
 
 The public helper does not prescribe an RPATH or installation layout.  An
 external host must install a generic module where its scripts look for it and

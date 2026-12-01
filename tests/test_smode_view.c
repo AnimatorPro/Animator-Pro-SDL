@@ -32,6 +32,8 @@
 #include "rastcurs.h"
 #include "undo_sites.h"
 #include "qpoco.h"
+#include "timesels.h"
+#include "ani_poco_services.h"
 
 /*----------------------------------------------------------------------------
  * Scripted input
@@ -210,9 +212,12 @@ static void use_probe_tool(void)
  * The fixture and the script
  *--------------------------------------------------------------------------*/
 
+static int view_flags; /* EnterMode's flags: 0, or SMODE_UNDO_LIVE */
+
 static void test_setup(void)
 {
 	step_count = 0;
+	view_flags = 0;
 	saved_ptool = NULL;
 }
 
@@ -278,6 +283,11 @@ static int write_file(const char* path, const char* text)
 	"\t\tlayout_seen = ModeGetLayout();\n"                                             \
 	"\t}\n"                                                                            \
 	"\tif (id == 5) ModeRedraw(0);\n"                                                  \
+	"\tif (id == 6 || id == 7) {\n"                                                     \
+	"\t\tSetPixel(GetPicScreen(), 9, 3, 3);\n"                                        \
+	"\t\tSetColorMap(5, 1, 2, 3);\n"                                                  \
+	"\t}\n"                                                                            \
+	"\tif (id == 7) ModeInvalidate(6);\n"                                              \
 	"}\n"                                                                              \
 	"Boolean mode_key(int key, int mods)\n{\n"                                         \
 	"\tint c = key & 0xff;\n"                                                          \
@@ -298,7 +308,7 @@ static int write_file(const char* path, const char* text)
 	"void main(void)\n{\n"                                                             \
 	"\tstart_layout = 1;\n"                                                            \
 	"\tstart_scale = 2;\n"                                                             \
-	"\tEnterMode(\"view\", 0);\n"                                                      \
+	"\tEnterMode(\"view\", %d);\n"                                                     \
 	"}\n"
 
 #define VIEW_MU "Pull view\n{\n\"View\",100\n\t{\n\t\"Item\",101\n\t}\n}\n"
@@ -323,6 +333,7 @@ static Errcode run_body(PocoActivation* activation, void* data)
  * tests check body_begin instead. */
 static Errcode run_view_script(Session_body body)
 {
+	static char script[8192];
 	char path[1024];
 	char mu[1024];
 
@@ -331,7 +342,8 @@ static Errcode run_view_script(Session_body body)
 	smode_set_runner(run_body, NULL);
 	snprintf(path, sizeof(path), "%s/view.poc", undo_fixture_dir());
 	snprintf(mu, sizeof(mu), "%s/view.mu", undo_fixture_dir());
-	if (write_file(path, VIEW_SCRIPT) < 0 || write_file(mu, VIEW_MU) < 0) {
+	snprintf(script, sizeof(script), VIEW_SCRIPT, view_flags);
+	if (write_file(path, script) < 0 || write_file(mu, VIEW_MU) < 0) {
 		return Err_create;
 	}
 	return qrun_pocofile(path, false);
@@ -1108,6 +1120,462 @@ MU_TEST(settings_loaded_while_attached_become_the_users)
 	mu_check(!vs.zoom_open);
 }
 
+/*----------------------------------------------------------------------------
+ * The native view service, through a fake ops table
+ *--------------------------------------------------------------------------*/
+
+#define FAKE_RGB 0x00ABCDEFu
+
+/* What the fake module saw. */
+static struct {
+	int render, texture_changed, frame_changed;
+	int order[32]; /* 'R' render, 'T' texture_changed, 'F' frame_changed */
+	int order_n;
+	void* ud;
+	int view, kind;
+	bool tx_null;
+	AniModeTexXform tx;
+	unsigned flags;
+	AniModeDirect out;
+	Rcel* texture;
+	Rectangle rect;
+	int frame_ix;
+	const Cmap* cmap;
+	int refreshes_at_frame; /* the script's refresh count as frame_changed ran */
+} fake;
+
+static int fake_ud;
+
+static void fake_note(int what)
+{
+	if (fake.order_n < (int)(sizeof(fake.order) / sizeof(fake.order[0]))) {
+		fake.order[fake.order_n++] = what;
+	}
+}
+
+static void fake_render(void* ud, int view, int kind, const AniModeDirect* out,
+						const AniModeTexXform* tx, unsigned flags)
+{
+	int x, y;
+
+	fake.render++;
+	fake_note('R');
+	fake.ud = ud;
+	fake.view = view;
+	fake.kind = kind;
+	fake.tx_null = tx == NULL;
+	if (tx != NULL) {
+		fake.tx = *tx;
+	}
+	fake.flags = flags;
+	fake.out = *out;
+	for (y = 0; y < out->height; y++) {
+		for (x = 0; x < out->width; x++) {
+			out->pixels[(size_t)y * out->pitch + x] = FAKE_RGB;
+		}
+	}
+}
+
+static void fake_texture_changed(void* ud, Rcel* texture, const Rectangle* rect)
+{
+	fake.texture_changed++;
+	fake_note('T');
+	fake.ud = ud;
+	fake.texture = texture;
+	fake.rect = *rect;
+}
+
+static void fake_frame_changed(void* ud, int frame_ix, const Cmap* cmap)
+{
+	fake.frame_changed++;
+	fake_note('F');
+	fake.ud = ud;
+	fake.frame_ix = frame_ix;
+	fake.cmap = cmap;
+	fake.refreshes_at_frame = act != NULL ? global_int("refreshes") : -1;
+}
+
+static const AniModeViewOps fake_ops = {
+	fake_render, NULL, NULL, NULL, NULL, NULL, fake_texture_changed, fake_frame_changed,
+};
+
+static void fake_reset(void)
+{
+	memset(&fake, 0, sizeof(fake));
+}
+
+static const AniModeViewService* view_service(void)
+{
+	return (const AniModeViewService*)ani_poco_find_service(SMODE_VIEW_SERVICE_NAME,
+															SMODE_VIEW_SERVICE_ABI);
+}
+
+/* Open a texture session at scale, register the fake ops and drain the
+ * first report; the counters start from zero. */
+static bool begin_with_fake_ops(int scale)
+{
+	const AniModeViewService* svc;
+
+	if (begin_texture_session(scale) < Success || texview() == NULL) {
+		return false;
+	}
+	svc = view_service();
+	if (svc == NULL || svc->set_ops(&fake_ops, &fake_ud) < Success) {
+		return false;
+	}
+	smode_drain();
+	fake_reset();
+	return true;
+}
+
+static bool full_pencel(const Rectangle* r)
+{
+	return r->x == 0 && r->y == 0 && r->width == vb.pencel->width &&
+		   r->height == vb.pencel->height;
+}
+
+static struct {
+	bool ok[16];
+	int n[8];
+	uint32_t px[4];
+	Rectangle r;
+} svc_seen;
+
+static void body_service_availability(PocoActivation* activation)
+{
+	const AniModeViewService* svc;
+	Rectangle r;
+
+	(void)activation;
+	svc_seen.ok[0] = view_service() == NULL; /* main has run, no session yet */
+	if (begin_texture_session(2) < Success) {
+		return;
+	}
+	svc = view_service();
+	svc_seen.ok[1] = svc != NULL && svc == smode_view_service();
+	svc_seen.ok[2] = svc != NULL && svc->abi_version == 1;
+	svc_seen.ok[3] = ani_poco_find_service(SMODE_VIEW_SERVICE_NAME, 2) == NULL;
+	if (svc != NULL) {
+		svc->get_view_rect(SMODE_VIEW_TEXTURE, &r);
+		svc_seen.ok[4] = r.x == 0 && r.y == 0 && r.width == texview()->width &&
+						 r.height == texview()->height;
+		svc->get_view_rect(SMODE_VIEW_PROXY, &r);
+		svc_seen.ok[5] = r.width == 0 && r.height == 0;
+	}
+	smode_end();
+	svc_seen.ok[6] = view_service() == NULL;
+	svc_seen.ok[7] = smode_view_service()->set_ops(&fake_ops, &fake_ud) == Err_uninit;
+}
+
+MU_TEST(service_is_available_by_name_only_while_a_session_is_open)
+{
+	mu_check(begin());
+	memset(&svc_seen, 0, sizeof(svc_seen));
+	mu_check(view_service() == NULL);
+	run_view_script(body_service_availability);
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(svc_seen.ok[0]);
+	mu_check(svc_seen.ok[1]);
+	mu_check(svc_seen.ok[2]);
+	mu_check(svc_seen.ok[3]);
+	mu_check(svc_seen.ok[4]);
+	mu_check(svc_seen.ok[5]);
+	mu_check(svc_seen.ok[6]);
+	mu_check(svc_seen.ok[7]);
+	mu_check(view_service() == NULL);
+}
+
+static void body_render_op(PocoActivation* activation)
+{
+	uint32_t* direct;
+	UBYTE* ref;
+	Wndo* w;
+	size_t mid;
+
+	(void)activation;
+	if (!begin_with_fake_ops(2) || smode_view_buffers(SMODE_VIEW_TEXTURE, &direct, &ref) < Success) {
+		return;
+	}
+	w = texview();
+	mid = (size_t)(w->height / 2) * w->width + w->width / 2;
+	/* ModeRedraw renders through the op, not the built-in renderer */
+	smode_dispatch_menu(5);
+	svc_seen.n[0] = fake.render;
+	svc_seen.ok[0] = fake.ud == &fake_ud;
+	svc_seen.px[0] = direct[0];   /* surround */
+	svc_seen.px[1] = direct[mid]; /* texture */
+	/* unregistered: the built-in renderer is back */
+	fake_reset();
+	svc_seen.ok[1] = smode_view_service()->set_ops(NULL, NULL) >= Success;
+	svc_seen.ok[2] = smode_view_ops() == NULL;
+	smode_dispatch_menu(5);
+	svc_seen.n[1] = fake.render;
+	svc_seen.px[2] = direct[0];
+	svc_seen.px[3] = direct[mid];
+}
+
+MU_TEST(registered_render_op_replaces_the_builtin_renderer)
+{
+	mu_check(begin());
+	memset(&svc_seen, 0, sizeof(svc_seen));
+	run_view_script(body_render_op);
+	mu_assert_int_eq(Success, body_begin);
+	mu_assert_int_eq(1, svc_seen.n[0]);
+	mu_check(svc_seen.ok[0]);
+	mu_check(svc_seen.px[0] == FAKE_RGB);
+	mu_check(svc_seen.px[1] == FAKE_RGB);
+	mu_check(svc_seen.ok[1]);
+	mu_check(svc_seen.ok[2]);
+	mu_assert_int_eq(0, svc_seen.n[1]);
+	mu_check(svc_seen.px[2] == SMODE_SURROUND_RGB);
+	mu_check(svc_seen.px[3] != FAKE_RGB);
+}
+
+static void body_render_args(PocoActivation* activation)
+{
+	uint32_t* direct;
+	UBYTE* ref;
+	Rectangle* box;
+	Wndo* w;
+
+	(void)activation;
+	if (!begin_with_fake_ops(2)) {
+		return;
+	}
+	/* a pan and zoom re-renders with the new transform */
+	set_global_int("zs", 16);
+	set_global_int("zx", 5);
+	set_global_int("zy", 4);
+	smode_dispatch_menu(2);
+	if (smode_view_buffers(SMODE_VIEW_TEXTURE, &direct, &ref) < Success) {
+		return;
+	}
+	w = texview();
+	box = zoom_box_rect_for_test();
+	svc_seen.ok[0] = fake.render >= 1;
+	svc_seen.ok[1] = fake.view == SMODE_VIEW_TEXTURE && fake.kind == SMODE_VIEW_TEXTURE;
+	svc_seen.ok[2] = !fake.tx_null && fake.tx.scale == 16 && fake.tx.src_x == vl.zrect.x &&
+					 fake.tx.src_y == vl.zrect.y && vl.zrect.x == 5 && vl.zrect.y == 4;
+	svc_seen.ok[3] = fake.tx.box_x == box->x && fake.tx.box_y == box->y &&
+					 fake.tx.box_w == box->width && fake.tx.box_h == box->height;
+	svc_seen.ok[4] = fake.tx.tex_w == vb.pencel->width && fake.tx.tex_h == vb.pencel->height;
+	svc_seen.ok[5] = fake.out.pixels == direct && fake.out.pitch == w->width &&
+					 fake.out.width == w->width && fake.out.height == w->height;
+	svc_seen.ok[6] = fake.flags == 0;
+}
+
+MU_TEST(render_op_receives_kind_and_texture_transform)
+{
+	mu_check(begin());
+	memset(&svc_seen, 0, sizeof(svc_seen));
+	run_view_script(body_render_args);
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(svc_seen.ok[0]);
+	mu_check(svc_seen.ok[1]);
+	mu_check(svc_seen.ok[2]);
+	mu_check(svc_seen.ok[3]);
+	mu_check(svc_seen.ok[4]);
+	mu_check(svc_seen.ok[5]);
+	mu_check(svc_seen.ok[6]);
+}
+
+/* Paint as a tool does: through the zoom mirror, inside the tool bracket. */
+static void tool_dot(int x, int y)
+{
+	smode_set_in_tool(true);
+	both_put_dot((Raster*)vb.pencel, (Pixel)(pj_get_dot(vb.pencel, x, y) + 1), x, y);
+	smode_set_in_tool(false);
+}
+
+static void body_dirty_rect(PocoActivation* activation)
+{
+	(void)activation;
+	if (!begin_with_fake_ops(2)) {
+		return;
+	}
+	tool_dot(8, 8);
+	tool_dot(12, 10);
+	tool_dot(9, 9);
+	smode_invalidate(SMODE_DIRTY_PIXELS);
+	smode_drain();
+	svc_seen.n[0] = fake.texture_changed;
+	svc_seen.r = fake.rect;
+	svc_seen.ok[0] = fake.texture == vb.pencel && fake.ud == &fake_ud;
+	/* texture_changed comes before the re-render */
+	svc_seen.ok[1] = fake.order_n == 2 && fake.order[0] == 'T' && fake.order[1] == 'R';
+	svc_seen.n[1] = fake.frame_changed;
+	/* nothing new: the next drain reports nothing */
+	smode_invalidate(SMODE_DIRTY_OVERLAY);
+	smode_drain();
+	svc_seen.n[2] = fake.texture_changed;
+}
+
+MU_TEST(texture_changed_gets_the_accumulated_dirty_rect_once_per_drain)
+{
+	mu_check(begin());
+	memset(&svc_seen, 0, sizeof(svc_seen));
+	run_view_script(body_dirty_rect);
+	mu_assert_int_eq(Success, body_begin);
+	mu_assert_int_eq(1, svc_seen.n[0]);
+	mu_assert_int_eq(8, svc_seen.r.x);
+	mu_assert_int_eq(8, svc_seen.r.y);
+	mu_assert_int_eq(5, svc_seen.r.width);
+	mu_assert_int_eq(3, svc_seen.r.height);
+	mu_check(svc_seen.ok[0]);
+	mu_check(svc_seen.ok[1]);
+	mu_assert_int_eq(0, svc_seen.n[1]);
+	mu_assert_int_eq(1, svc_seen.n[2]);
+}
+
+static bool press_undo(void)
+{
+	bool used;
+
+	icb.hitstate |= KEYHIT;
+	icb.inkey = '\b';
+	used = smode_keys();
+	icb.hitstate &= ~KEYHIT;
+	icb.inkey = 0;
+	return used;
+}
+
+static void body_undo_full(PocoActivation* activation)
+{
+	(void)activation;
+	if (!begin_with_fake_ops(2)) {
+		return;
+	}
+	/* a small stroke the user then undoes */
+	start_line_undo();
+	tool_dot(8, 8);
+	end_line_undo();
+	smode_drain();
+	fake_reset();
+	svc_seen.ok[0] = press_undo();
+	svc_seen.n[0] = fake.texture_changed;
+	svc_seen.r = fake.rect;
+	svc_seen.ok[1] = fake.render >= 1 && fake.order[0] == 'T';
+}
+
+MU_TEST(undo_reports_a_full_frame_texture_change)
+{
+	mu_check(begin());
+	memset(&svc_seen, 0, sizeof(svc_seen));
+	view_flags = SMODE_UNDO_LIVE;
+	run_view_script(body_undo_full);
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(svc_seen.ok[0]);
+	mu_assert_int_eq(1, svc_seen.n[0]);
+	mu_check(full_pencel(&svc_seen.r));
+	mu_check(svc_seen.ok[1]);
+}
+
+static void body_frame_seek(PocoActivation* activation)
+{
+	int i;
+
+	(void)activation;
+	if (!begin_with_fake_ops(2)) {
+		return;
+	}
+	svc_seen.n[0] = global_int("refreshes");
+	flxtime_data.seek_frame(1, flxtime_data.data);
+	svc_seen.ok[0] = undo_fixture_frame() == 1;
+	svc_seen.n[1] = fake.frame_changed;
+	svc_seen.n[2] = fake.frame_ix;
+	svc_seen.ok[1] = fake.cmap == vb.pencel->cmap;
+	svc_seen.n[3] = fake.refreshes_at_frame;
+	svc_seen.n[4] = global_int("refreshes");
+	svc_seen.n[5] = fake.texture_changed;
+	svc_seen.r = fake.rect;
+	/* texture, frame, then the re-render */
+	svc_seen.ok[2] = fake.order_n >= 3 && fake.order[0] == 'T' && fake.order[1] == 'F';
+	for (i = 2; i < fake.order_n; i++) {
+		svc_seen.ok[2] = svc_seen.ok[2] && fake.order[i] == 'R';
+	}
+}
+
+MU_TEST(frame_seek_calls_frame_changed_before_mode_refresh)
+{
+	mu_check(begin());
+	memset(&svc_seen, 0, sizeof(svc_seen));
+	run_view_script(body_frame_seek);
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(svc_seen.ok[0]);
+	mu_assert_int_eq(1, svc_seen.n[1]);
+	mu_assert_int_eq(1, svc_seen.n[2]);
+	mu_check(svc_seen.ok[1]);
+	mu_assert_int_eq(svc_seen.n[0], svc_seen.n[3]);   /* before mode_refresh */
+	mu_assert_int_eq(svc_seen.n[0] + 1, svc_seen.n[4]); /* which then ran once */
+	mu_assert_int_eq(1, svc_seen.n[5]);
+	mu_check(full_pencel(&svc_seen.r));
+	mu_check(svc_seen.ok[2]);
+}
+
+static void body_unregister(PocoActivation* activation)
+{
+	(void)activation;
+	if (!begin_with_fake_ops(2)) {
+		return;
+	}
+	svc_seen.ok[0] = smode_view_ops() == &fake_ops;
+	smode_end();
+	svc_seen.ok[1] = smode_view_ops() == NULL;
+	svc_seen.n[0] = fake.render + fake.texture_changed + fake.frame_changed;
+}
+
+MU_TEST(ops_are_unregistered_at_session_end)
+{
+	mu_check(begin());
+	memset(&svc_seen, 0, sizeof(svc_seen));
+	run_view_script(body_unregister);
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(svc_seen.ok[0]);
+	mu_check(svc_seen.ok[1]);
+	mu_assert_int_eq(0, svc_seen.n[0]); /* no op is called on the way out */
+	mu_check(smode_view_ops() == NULL);
+	mu_check(view_service() == NULL);
+}
+
+/* Decision (#461): the host sets no dirty bits for a script's own drawing
+ * or colour-map builtins.  SetPixel and SetColorMap in a callback reach
+ * neither mode_refresh nor the service; ModeInvalidate(MODE_DIRTY_PIXELS |
+ * MODE_DIRTY_CMAP) after them reports the whole pencel and the frame. */
+static void body_script_drawing(PocoActivation* activation)
+{
+	(void)activation;
+	if (!begin_with_fake_ops(2)) {
+		return;
+	}
+	svc_seen.n[0] = global_int("refreshes");
+	smode_dispatch_menu(6);
+	svc_seen.n[1] = global_int("refreshes");
+	svc_seen.n[2] = fake.texture_changed + fake.frame_changed;
+	svc_seen.ok[0] = pj_get_dot(vb.pencel, 3, 3) == 9; /* it did draw */
+	smode_dispatch_menu(7);
+	svc_seen.n[3] = global_int("refreshes");
+	svc_seen.n[4] = global_int("last_dirty");
+	svc_seen.n[5] = fake.texture_changed;
+	svc_seen.n[6] = fake.frame_changed;
+	svc_seen.r = fake.rect;
+}
+
+MU_TEST(script_drawing_reaches_the_service_only_through_mode_invalidate)
+{
+	mu_check(begin());
+	memset(&svc_seen, 0, sizeof(svc_seen));
+	run_view_script(body_script_drawing);
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(svc_seen.ok[0]);
+	mu_assert_int_eq(svc_seen.n[0], svc_seen.n[1]); /* no mode_refresh */
+	mu_assert_int_eq(0, svc_seen.n[2]);             /* nor the service */
+	mu_assert_int_eq(svc_seen.n[0] + 1, svc_seen.n[3]);
+	mu_assert_int_eq(SMODE_DIRTY_PIXELS | SMODE_DIRTY_CMAP, svc_seen.n[4]);
+	mu_assert_int_eq(1, svc_seen.n[5]);
+	mu_assert_int_eq(1, svc_seen.n[6]);
+	mu_check(full_pencel(&svc_seen.r));
+}
+
 MU_TEST_SUITE(smode_view_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -1122,6 +1590,14 @@ MU_TEST_SUITE(smode_view_suite)
 	MU_RUN_TEST(session_end_closes_views_and_restores_user_zoom);
 	MU_RUN_TEST(view_zoom_does_not_leak_into_the_settings_files);
 	MU_RUN_TEST(settings_loaded_while_attached_become_the_users);
+	MU_RUN_TEST(service_is_available_by_name_only_while_a_session_is_open);
+	MU_RUN_TEST(registered_render_op_replaces_the_builtin_renderer);
+	MU_RUN_TEST(render_op_receives_kind_and_texture_transform);
+	MU_RUN_TEST(texture_changed_gets_the_accumulated_dirty_rect_once_per_drain);
+	MU_RUN_TEST(undo_reports_a_full_frame_texture_change);
+	MU_RUN_TEST(frame_seek_calls_frame_changed_before_mode_refresh);
+	MU_RUN_TEST(ops_are_unregistered_at_session_end);
+	MU_RUN_TEST(script_drawing_reaches_the_service_only_through_mode_invalidate);
 }
 
 int main(void)

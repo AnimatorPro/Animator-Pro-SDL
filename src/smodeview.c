@@ -13,6 +13,7 @@
 
 #include <string.h>
 
+#include "ani_poco_services.h"
 #include "errcodes.h"
 #include "input.h"
 #include "jimk.h"
@@ -44,17 +45,39 @@ static struct {
 	View_picture pic[SMODE_VIEW_COUNT];
 } views;
 
+/* The native view service: the module's ops, and what the next drain is to
+ * tell it. */
+static struct {
+	const AniModeViewOps* ops;
+	void* ud;
+	bool texture_full; /* report the whole pencel */
+	Rectangle texture; /* else this pencel rectangle (width 0: nothing) */
+	bool frame;        /* report the frame */
+	bool rerender;     /* re-render the views */
+} svc;
+
 static bool view_ok(int view)
 {
 	return view >= 0 && view < SMODE_VIEW_COUNT;
 }
 
+static Errcode service_set_ops(const AniModeViewOps* ops, void* ud);
+static void service_get_view_rect(int view, Rectangle* out);
+
+static const AniModeViewService view_service = {
+	SMODE_VIEW_SERVICE_ABI,
+	service_set_ops,
+	service_get_view_rect,
+};
+
 void smode_views_begin(void)
 {
 	memset(&views, 0, sizeof(views));
+	memset(&svc, 0, sizeof(svc));
 	views.layout = SMODE_LAYOUT_NONE;
 	views.scale = 1;
 	views.paint[SMODE_VIEW_TEXTURE] = true;
+	ani_poco_register_service(SMODE_VIEW_SERVICE_NAME, SMODE_VIEW_SERVICE_ABI, &view_service);
 }
 
 /* The rectangle of the texture view the texture at views.scale fills: the
@@ -156,6 +179,43 @@ static void render_builtin(int view)
 	}
 }
 
+/* The module's renderer, through the service's render op. */
+static void render_module(int view)
+{
+	View_picture* p = &views.pic[view];
+	Wndo* w = views.w[view];
+	AniModeDirect out;
+	AniModeTexXform tx;
+	const AniModeTexXform* txp = NULL;
+
+	out.pixels = p->direct;
+	out.pitch = w->width;
+	out.width = w->width;
+	out.height = w->height;
+	if (view == SMODE_VIEW_TEXTURE) {
+		Rectangle box;
+
+		memset(&tx, 0, sizeof(tx));
+		tx.scale = views.scale;
+		tx.src_x = views.src_x;
+		tx.src_y = views.src_y;
+		if (views.attached) {
+			texture_box(w, &box);
+			tx.scale = vs.zoomscale;
+			tx.src_x = vl.zrect.x;
+			tx.src_y = vl.zrect.y;
+			tx.box_x = box.x;
+			tx.box_y = box.y;
+			tx.box_w = box.width;
+			tx.box_h = box.height;
+		}
+		tx.tex_w = vb.pencel->width;
+		tx.tex_h = vb.pencel->height;
+		txp = &tx;
+	}
+	svc.ops->render(svc.ud, view, view, &out, txp, 0);
+}
+
 Errcode smode_view_refresh(int view)
 {
 	View_picture* p;
@@ -173,7 +233,11 @@ Errcode smode_view_refresh(int view)
 	for (y = 0; y < w->height; y++) {
 		pj_get_hseg(w, p->ref + (size_t)y * w->width, 0, (Coor)y, w->width);
 	}
-	render_builtin(view);
+	if (svc.ops != NULL && svc.ops->render != NULL) {
+		render_module(view);
+	} else {
+		render_builtin(view);
+	}
 	return Success;
 }
 
@@ -185,6 +249,140 @@ void smode_views_refresh(void)
 		if (views.w[i] != NULL) {
 			smode_view_refresh(i);
 		}
+	}
+}
+
+/*----------------------------------------------------------------------------
+ * The native view service
+ *--------------------------------------------------------------------------*/
+
+static Errcode service_set_ops(const AniModeViewOps* ops, void* ud)
+{
+	if (!smode_active()) {
+		return Err_uninit;
+	}
+	svc.ops = ops;
+	svc.ud = ops != NULL ? ud : NULL;
+	/* The next drain gives a new module the whole picture and the frame,
+	 * and re-renders either way. */
+	svc.texture_full = ops != NULL;
+	svc.frame = ops != NULL;
+	svc.rerender = true;
+	return Success;
+}
+
+static void service_get_view_rect(int view, Rectangle* out)
+{
+	if (out != NULL) {
+		smode_view_rect(view, out);
+	}
+}
+
+const AniModeViewService* smode_view_service(void)
+{
+	return &view_service;
+}
+
+const AniModeViewOps* smode_view_ops(void)
+{
+	return svc.ops;
+}
+
+/* Add r, clipped to the pencel, to the rectangle the next drain reports. */
+static void note_texture_rect(const Rectangle* r)
+{
+	long x0 = r->x, y0 = r->y;
+	long x1 = x0 + r->width, y1 = y0 + r->height;
+
+	if (x0 < 0) {
+		x0 = 0;
+	}
+	if (y0 < 0) {
+		y0 = 0;
+	}
+	if (x1 > vb.pencel->width) {
+		x1 = vb.pencel->width;
+	}
+	if (y1 > vb.pencel->height) {
+		y1 = vb.pencel->height;
+	}
+	if (x1 <= x0 || y1 <= y0) {
+		return;
+	}
+	if (svc.texture.width > 0) {
+		long tx1 = (long)svc.texture.x + svc.texture.width;
+		long ty1 = (long)svc.texture.y + svc.texture.height;
+
+		if (svc.texture.x < x0) {
+			x0 = svc.texture.x;
+		}
+		if (svc.texture.y < y0) {
+			y0 = svc.texture.y;
+		}
+		if (tx1 > x1) {
+			x1 = tx1;
+		}
+		if (ty1 > y1) {
+			y1 = ty1;
+		}
+	}
+	svc.texture.x = (SHORT)x0;
+	svc.texture.y = (SHORT)y0;
+	svc.texture.width = (USHORT)(x1 - x0);
+	svc.texture.height = (USHORT)(y1 - y0);
+}
+
+void smode_texture_changed(const Rectangle* rect)
+{
+	if (!smode_active()) {
+		return;
+	}
+	if (rect == NULL) {
+		svc.texture_full = true;
+	} else {
+		note_texture_rect(rect);
+	}
+}
+
+void smode_views_drain(unsigned dirty)
+{
+	Rectangle r;
+	bool texture;
+	bool frame;
+	bool any;
+
+	if (zoom_view_take_dirty(&r)) {
+		note_texture_rect(&r);
+	}
+	/* A frame change replaces the whole texture. */
+	if (dirty & SMODE_DIRTY_FRAME) {
+		svc.texture_full = true;
+	}
+	texture = svc.texture_full || svc.texture.width > 0;
+	frame = svc.frame || (dirty & (SMODE_DIRTY_FRAME | SMODE_DIRTY_CMAP)) != 0;
+	any = texture || frame || svc.rerender || (dirty & ~SMODE_DIRTY_INK) != 0;
+	if (svc.texture_full) {
+		r.x = r.y = 0;
+		r.width = vb.pencel->width;
+		r.height = vb.pencel->height;
+	} else {
+		r = svc.texture;
+	}
+	svc.texture_full = false;
+	svc.texture.x = svc.texture.y = 0;
+	svc.texture.width = svc.texture.height = 0;
+	svc.frame = false;
+	svc.rerender = false;
+	if (svc.ops != NULL && texture && svc.ops->texture_changed != NULL) {
+		svc.ops->texture_changed(svc.ud, vb.pencel, &r);
+	}
+	if (svc.ops != NULL && frame && svc.ops->frame_changed != NULL) {
+		svc.ops->frame_changed(svc.ud, vs.frame_ix, vb.pencel->cmap);
+	}
+	if (any) {
+		/* the views' pictures and refs follow the frame, its colours and
+		 * the windows' pixels (after a tool, an undo, a frame change) */
+		smode_views_refresh();
 	}
 }
 
@@ -204,6 +402,25 @@ Errcode smode_view_buffers(int view, uint32_t** direct, UBYTE** ref)
  * The texture view
  *--------------------------------------------------------------------------*/
 
+static void note_texture_rect(const Rectangle* r);
+
+/* Redrawing the zoom mirror from the pencel (zoom_it, attach) changes no
+ * texel, though the mirror counts it as drawn: keep what was drawn before
+ * it, and drop what it adds. */
+static void mirror_redraw_begin(void)
+{
+	Rectangle r;
+
+	if (zoom_view_take_dirty(&r)) {
+		note_texture_rect(&r);
+	}
+}
+
+static void mirror_redraw_end(void)
+{
+	zoom_view_take_dirty(NULL);
+}
+
 /* Point the zoom at the texture view at views.scale and source, and render
  * its picture. */
 static Errcode attach_texture(void)
@@ -218,7 +435,9 @@ static Errcode attach_texture(void)
 	pj_class_push(PJ_CLASS_PIC);
 	pj_set_rast(w, 0);
 	pj_class_pop();
+	mirror_redraw_begin();
 	err = zoom_attach_view(w, &box, (SHORT)views.scale, (SHORT)views.src_x, (SHORT)views.src_y);
+	mirror_redraw_end();
 	if (err < Success) {
 		return err;
 	}
@@ -286,6 +505,8 @@ static void close_views(void)
 
 void smode_views_end(void)
 {
+	ani_poco_unregister_service(SMODE_VIEW_SERVICE_NAME);
+	memset(&svc, 0, sizeof(svc));
 	close_views();
 	views.layout = SMODE_LAYOUT_NONE;
 }
@@ -417,7 +638,9 @@ Errcode smode_redraw(int view)
 		return Err_not_found;
 	}
 	if (view == SMODE_VIEW_TEXTURE && views.attached) {
+		mirror_redraw_begin();
 		zoom_it();
+		mirror_redraw_end();
 	}
 	return smode_view_refresh(view);
 }

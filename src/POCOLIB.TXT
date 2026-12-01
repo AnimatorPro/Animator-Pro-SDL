@@ -477,7 +477,15 @@ ErrCode ModeUndoStep(void);
  *  ExitMode: leave the mode once the current callback returns.
  *  ModeRestart: leave the mode, then run main(2, {script, arg}) again from
  *      fresh globals.
- *  ModeInvalidate: add dirty bits for the next mode_refresh.
+ *  ModeInvalidate: add dirty bits for the next mode_refresh.  The mode
+ *      sets no bits for the script's own drawing: SetPixel, Line, Fill,
+ *      LoadPic, OptToFrame, CelPaste, FlicPlay into the picture,
+ *      SetColorMap, LoadColors and the like change the picture or its
+ *      colours silently.  A script that did so, and wants mode_refresh or
+ *      a native module showing the views to hear of it, calls
+ *      ModeInvalidate(MODE_DIRTY_PIXELS) and/or (MODE_DIRTY_CMAP) itself
+ *      before its callback returns.  MODE_DIRTY_PIXELS tells the module
+ *      the whole picture changed.
  *  ModeSetChecked, ModeSetDisabled: a menu bar item's check mark and grey
  *      state, applied as the menu opens.
  *  ModeSetButton, ModeSetButtonDisabled: a panel button's highlight and
