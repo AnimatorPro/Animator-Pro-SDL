@@ -449,6 +449,76 @@ MU_TEST(export_round_trips_an_indexed_pcx_index_exact)
 	mu_check(no_temporaries(undo_fixture_dir()));
 }
 
+/* Three textures of three sizes (8x8, 16x8, 8x16): the flic is 8x8, two
+ * are cropped and listed so, and every exported file is 8x8, with no
+ * backup or temporary file left in the export directory. */
+MU_TEST(export_of_three_sizes_crops_two_to_the_smallest_and_leaves_no_backup)
+{
+	RunSpec spec = {"three.obj", "", 0, -1, -1, 1, -1};
+	char report[8192];
+	char dest[1024];
+	char** names = NULL;
+	const char* p;
+	int i, n, listed = 0, stray = 0;
+	static const char* const out[] = {"out/s.png", "out/w.png", "out/t.png"};
+
+	mu_check(start() == 0);
+	mu_check(op_fixture_tga(at("s.tga"), 8, 8) == 0);
+	mu_check(op_fixture_tga(at("w.tga"), 16, 8) == 0);
+	mu_check(op_fixture_tga(at("t.tga"), 8, 16) == 0);
+	mu_check(op_fixture_text(at("three.obj"),
+							 "mtllib three.mtl\n"
+							 "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n"
+							 "vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n"
+							 "usemtl S\nf 1/1 2/2 3/3\n"
+							 "usemtl W\nf 1/1 3/3 4/4\n"
+							 "usemtl T\nf 2/2 3/3 4/4\n") == 0);
+	mu_check(op_fixture_text(at("three.mtl"), "newmtl S\nmap_Kd s.tga\n"
+											  "newmtl W\nmap_Kd w.tga\n"
+											  "newmtl T\nmap_Kd t.tga\n") == 0);
+	snprintf(dest, sizeof(dest), "%s", at("out"));
+	mu_check(pj_make_dir(dest) >= Success);
+	spec.dest = dest;
+	mu_assert_int_eq(0, run(&spec, report, sizeof(report)));
+	mu_check(strstr(report, "export 0\n") != NULL);
+
+	/* the list names the two cropped files, and only those */
+	for (p = report; (p = strstr(p, "(cropped from ")) != NULL; p++) {
+		listed++;
+	}
+	mu_assert_int_eq(2, listed);
+	mu_check(strstr(report, "/w.png (cropped from 16x8)\n") != NULL);
+	mu_check(strstr(report, "/t.png (cropped from 8x16)\n") != NULL);
+	mu_check(strstr(report, "/s.png\n") != NULL);
+
+	/* the frames and the files are 8x8 */
+	mu_assert_int_eq(8, vb.pencel->width);
+	mu_assert_int_eq(8, vb.pencel->height);
+	for (i = 0; i < 3; i++) {
+		Png png;
+
+		mu_assert_int_eq(0, read_png(at(out[i]), &png));
+		mu_assert_int_eq(8, png.w);
+		mu_assert_int_eq(8, png.h);
+		free(png.pixels);
+	}
+
+	/* nothing else under the export directory: the textures, the MTL, the
+	 * OBJ, no .bak and no temporary */
+	n = undo_fixture_dir_names(dest, &names);
+	mu_assert_int_eq(5, n);
+	for (i = 0; i < n; i++) {
+		size_t len = strlen(names[i]);
+
+		stray += strstr(names[i], "objpaint-tmp") != NULL ||
+				 (len > 4 && strcmp(names[i] + len - 4, ".bak") == 0);
+	}
+	if (n > 0) {
+		undo_fixture_free_names(names, n);
+	}
+	mu_assert_int_eq(0, stray);
+}
+
 #define QUAD_MTL "newmtl A\nKd 1 0 0\n%snewmtl B\nKd 0 1 0\n%s"
 
 MU_TEST(export_of_tga_source_writes_png_and_mtl_names_it)
@@ -822,6 +892,7 @@ MU_TEST_SUITE(objpaint_export_suite)
 	MU_RUN_TEST(export_round_trips_an_indexed_pcx_index_exact);
 	MU_RUN_TEST(export_of_tga_source_writes_png_and_mtl_names_it);
 	MU_RUN_TEST(export_writes_cropped_texture_at_cropped_size);
+	MU_RUN_TEST(export_of_three_sizes_crops_two_to_the_smallest_and_leaves_no_backup);
 	MU_RUN_TEST(export_follows_per_texture_alpha_and_restores_user_setting);
 	MU_RUN_TEST(export_restores_active_frame_and_adds_no_undo_step);
 	MU_RUN_TEST(export_to_a_directory_with_a_non_ascii_name_leaves_the_originals);
