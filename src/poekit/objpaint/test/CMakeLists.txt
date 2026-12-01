@@ -39,3 +39,22 @@ if(UNIX)
 endif()
 add_test(NAME objpaint_unit COMMAND objpaint_unit)
 set_tests_properties(objpaint_unit PROPERTIES TIMEOUT 15)
+
+# The built module exports its entry point and nothing else (Windows needs no
+# check: see verify-exports.cmake).
+if(UNIX AND CMAKE_NM)
+    if(APPLE)
+        set(_objpaint_nm_platform apple)
+    else()
+        set(_objpaint_nm_platform elf)
+    endif()
+    add_test(
+        NAME objpaint_exports_only_the_entry_point
+        COMMAND ${CMAKE_COMMAND}
+            -DNM=${CMAKE_NM}
+            -DMODULE=$<TARGET_FILE:objpaint>
+            -DPLATFORM=${_objpaint_nm_platform}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/verify-exports.cmake
+    )
+    set_tests_properties(objpaint_exports_only_the_entry_point PROPERTIES TIMEOUT 15)
+endif()

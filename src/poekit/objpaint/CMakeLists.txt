@@ -14,10 +14,18 @@ ani_add_poe_library(objpaint
 if(NOT MSVC)
     set_source_files_properties(op_stb.c PROPERTIES COMPILE_OPTIONS "-fwrapv")
 endif()
-# Only poco_module_get (POCO_MODULE_EXPORT) leaves the module.
+# Only poco_module_get (POCO_MODULE_EXPORT) leaves the module: its own
+# sources are compiled hidden, and the linker keeps the symbols of the static
+# gfxlib and raster it links (pj_*) inside it.  A Windows DLL exports only
+# what is marked __declspec(dllexport), which is poco_module_get alone.
 set_target_properties(objpaint PROPERTIES
     C_VISIBILITY_PRESET hidden
 )
+if(APPLE)
+    target_link_options(objpaint PRIVATE "LINKER:-exported_symbol,_poco_module_get")
+elseif(UNIX)
+    target_link_options(objpaint PRIVATE "LINKER:--exclude-libs,ALL")
+endif()
 
 # The module through Animator's registered Poco adapter, headless: it loads
 # through the descriptor ABI, reads a pixel of a Screen argument and, with no
