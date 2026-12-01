@@ -6,11 +6,12 @@
 #   cmake -DPOCO_EXECUTABLE=<poco> -DWORK_DIR=<dir> -DMODE=accept|reject
 #         -P verify-nesting.cmake
 #
-# accept: 30 nested if-blocks compile (-c), and so do 4 nested parentheses.
-# These are what every build allows today: the check counts stack bytes, and
-# an -O2 build stops parentheses at 4 (an -O0 build at 9).  n-07-07 replaces
-# the byte check with depth counters and raises the limits; raise this test
-# with them.
+# accept: nesting at the limits in poco_limits.h compiles (-c): 127 nested
+# if-blocks (each takes two of the 256 statement levels, the innermost
+# statement the last) and 126 nested parentheses on the right of an
+# assignment (the statement's expression and the right-hand side take two
+# of the 128 expression levels).  The limits are counts, so every build
+# allows the same.
 # reject: 500 nested if-blocks fail to compile with the nesting error.
 
 foreach(_var POCO_EXECUTABLE WORK_DIR MODE)
@@ -26,8 +27,8 @@ endforeach()
 function(compile_nested _name _ifs _parens)
     string(REPEAT "\tif (x) {\n" ${_ifs} _open)
     string(REPEAT "\t}\n" ${_ifs} _close)
-    string(REPEAT "(" ${_parens} _lp)
-    string(REPEAT ")" ${_parens} _rp)
+    string(REPEAT "(\n" ${_parens} _lp)
+    string(REPEAT ")\n" ${_parens} _rp)
     set(_text "int main()\n{\n\tint x = 1;\n${_open}\tx = ${_lp}x + 1${_rp};\n${_close}\treturn 0;\n}\n")
     file(MAKE_DIRECTORY "${WORK_DIR}")
     set(_script "${WORK_DIR}/${_name}.poc")
@@ -48,17 +49,17 @@ endfunction()
 
 set(_nesting_error "stack overflow \\(statements too deeply nested\\)")
 if(MODE STREQUAL "accept")
-    compile_nested(nesting_ifs 30 0)
+    compile_nested(nesting_ifs 127 0)
     if(NOT _rc EQUAL 0)
         message(FATAL_ERROR
-            "verify-nesting: 30 nested ifs did not compile (${_rc}):\n${_shown}")
+            "verify-nesting: 127 nested ifs did not compile (${_rc}):\n${_shown}")
     endif()
-    compile_nested(nesting_parens 0 4)
+    compile_nested(nesting_parens 0 126)
     if(NOT _rc EQUAL 0)
         message(FATAL_ERROR
-            "verify-nesting: 4 nested parentheses did not compile (${_rc}):\n${_shown}")
+            "verify-nesting: 126 nested parentheses did not compile (${_rc}):\n${_shown}")
     endif()
-    message(STATUS "verify-nesting: 30 nested ifs and 4 nested parentheses compile")
+    message(STATUS "verify-nesting: 127 nested ifs and 126 nested parentheses compile")
 elseif(MODE STREQUAL "reject")
     compile_nested(nesting_ifs_500 500 0)
     if(_rc EQUAL 0 OR NOT "${_out}" MATCHES "${_nesting_error}")

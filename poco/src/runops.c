@@ -320,11 +320,20 @@ typedef enum {
 	PO_STEP_ERR_FFI
 } PoStep;
 
+/*
+ * The handlers are forced inline into the dispatch loop.  Not in an
+ * unoptimised build: there each inlined copy keeps its own locals, hundreds
+ * of them in one frame (some 280 KB under AddressSanitizer), and the
+ * compiler folds constants by running this loop from deep inside the parser.
+ */
 #if defined(_MSC_VER)
 #define PO_STEP_HANDLER static __forceinline PoStep
 #define PO_UNREACHABLE() __assume(0)
-#else
+#elif defined(__OPTIMIZE__)
 #define PO_STEP_HANDLER static inline __attribute__((always_inline)) PoStep
+#define PO_UNREACHABLE() __builtin_unreachable()
+#else
+#define PO_STEP_HANDLER static PoStep
 #define PO_UNREACHABLE() __builtin_unreachable()
 #endif
 

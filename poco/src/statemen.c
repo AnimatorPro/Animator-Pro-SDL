@@ -355,7 +355,7 @@ static void offset_last_case_beq(Poco_cb* pcb, Poco_frame* pf, Loop_frame* lf)
  ****************************************************************************/
 static void get_switch(Poco_cb* pcb, Poco_frame* pf)
 {
-	Exp_frame ef;
+	Exp_frame* ef;
 	Loop_frame* lf;
 
 	if ((lf = start_loop(pcb, pf)) == NULL) {
@@ -365,28 +365,28 @@ static void get_switch(Poco_cb* pcb, Poco_frame* pf)
 	lf->start->code_pos = po_cbuf_code_size(&pf->fcd); /* not really used... */
 
 	/* get the expression inside parens of	switch (expr) */
-	po_init_expframe(pcb, &ef);
+	ef = po_new_expframe(pcb);
 	if (!po_eat_lparen(pcb)) {
 		goto OUT;
 	}
-	po_get_comma_expression(pcb, &ef);
-	if (po_force_int_exp(pcb, &ef.ctc) < 0) {
+	po_get_comma_expression(pcb, ef);
+	if (po_force_int_exp(pcb, &ef->ctc) < 0) {
 		goto OUT;
 	}
 	if (!po_eat_rparen(pcb)) {
 		goto OUT;
 	}
-	lf->con_type = &ef.ctc;
+	lf->con_type = &ef->ctc;
 
 	/* push the initial expression */
-	if (!po_concatenate_code(pcb, &pf->fcd, &ef.ecd)) {
+	if (!po_concatenate_code(pcb, &pf->fcd, &ef->ecd)) {
 		goto OUT;
 	}
 
 	/* assign it to a temporary */
-	po_code_int(pcb, &pf->fcd, po_find_local_assign(pcb, &ef.ctc),
-				lf->svar_offset = po_get_temp_space(pcb, po_get_type_size(&ef.ctc)));
-	po_code_op(pcb, &pf->fcd, po_find_clean_op(pcb, &ef.ctc));
+	po_code_int(pcb, &pf->fcd, po_find_local_assign(pcb, &ef->ctc),
+				lf->svar_offset = po_get_temp_space(pcb, po_get_type_size(&ef->ctc)));
+	po_code_op(pcb, &pf->fcd, po_find_clean_op(pcb, &ef->ctc));
 
 	/* make sure there's an opening brace and either a case or default
 	   following the switch (expr) */
@@ -412,7 +412,7 @@ static void get_switch(Poco_cb* pcb, Poco_frame* pf)
 	lf->end->code_pos = po_cbuf_code_size(&pf->fcd);
 	offset_last_case_beq(pcb, pf, lf);
 OUT:
-	po_trash_expframe(pcb, &ef);
+	po_dispose_expframe(pcb, ef);
 	end_loop(pcb);
 	return;
 }
@@ -839,7 +839,7 @@ void po_exp_statement(Poco_cb* pcb, Poco_frame* pf)
 /*****************************************************************************
  * figure out what to do with current statement, call proper parser routine.
  ****************************************************************************/
-static void statement(Poco_cb* pcb, Poco_frame* pf)
+static void parse_statement(Poco_cb* pcb, Poco_frame* pf)
 {
 	long linenum = pcb->curtoken->line_num;
 
@@ -930,5 +930,20 @@ static void statement(Poco_cb* pcb, Poco_frame* pf)
 				po_get_declaration(pcb, pf);
 				break;
 		}
+	}
+}
+
+/*****************************************************************************
+ * parse one statement.  inside a function, statements nest (blocks, if,
+ * while, ...), and each level counts toward the statement nesting limit;
+ * a struct definition's member list nests by its own count (po_get_struct).
+ ****************************************************************************/
+static void statement(Poco_cb* pcb, Poco_frame* pf)
+{
+	if (pf->frame_type != FTY_FUNC) {
+		parse_statement(pcb, pf);
+	} else if (po_enter_nesting(pcb, PO_NEST_STATEMENT)) {
+		parse_statement(pcb, pf);
+		po_leave_nesting(pcb, PO_NEST_STATEMENT);
 	}
 }

@@ -309,12 +309,12 @@ void po_lookup_freshtoken(Poco_cb* pcb)
 	Tstack* ts;
 	Symbol* s;
 
-	PO_CHECK_ABORT_VOID(pcb);
-
-	if (PO_STACK_POSITION() < pcb->stack_bottom) {
-		po_say_fatal(pcb, "stack overflow (statements too deeply nested)");
+	if (pcb->compile_aborted) {
+		/* an aborted compile reads no more input.  every parser loop and
+		 * recursion ends at the end of the file, so that is what it sees. */
+		pcb->t.toktype = po_ptoken(TOK_EOF);
+		return;
 	}
-	PO_CHECK_ABORT_VOID(pcb);
 
 	ts = pcb->curtoken->next;
 	free_token(pcb, pcb->curtoken);

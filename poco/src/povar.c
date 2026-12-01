@@ -481,7 +481,7 @@ GOT_SCALING:
 void po_get_array(Poco_cb* pcb, Exp_frame* e)
 {
 	Type_info* ti;
-	Exp_frame iex;
+	Exp_frame* iex;
 	long el_size;
 	int op;
 	int end_type = e->ctc.comp[e->ctc.comp_count - 1];
@@ -505,29 +505,30 @@ void po_get_array(Poco_cb* pcb, Exp_frame* e)
 	ti->comp_count -= 1;
 	po_set_ido_type(ti);
 	el_size = po_get_type_size(ti);
-	po_init_expframe(pcb, &iex);
-	po_get_expression(pcb, &iex);
-	if (po_force_num_exp(pcb, &iex.ctc) < 0) {
+	/* from the frame cache, not the machine stack: subscripts nest */
+	iex = po_new_expframe(pcb);
+	po_get_expression(pcb, iex);
+	if (po_force_num_exp(pcb, &iex->ctc) < 0) {
 		goto TRASHIT;
 	}
-	if (iex.ctc.ido_type != IDO_INT) {
-		po_coerce_numeric_exp(pcb, &iex, IDO_LONG);
+	if (iex->ctc.ido_type != IDO_INT) {
+		po_coerce_numeric_exp(pcb, iex, IDO_LONG);
 	}
 	if (!po_eat_rbracket(pcb)) {
 		goto TRASHIT;
 	}
-	po_code_elsize(pcb, &iex, el_size);
-	po_code_op(pcb, &iex.ecd, po_add_offset_ops[iex.ctc.ido_type]);
+	po_code_elsize(pcb, iex, el_size);
+	po_code_op(pcb, &iex->ecd, po_add_offset_ops[iex->ctc.ido_type]);
 	/* have computed parts of array expression common to left and right side... */
-	po_concatenate_code(pcb, &e->left, &iex.ecd); /* this is all for left side */
-	po_concatenate_code(pcb, &e->ecd, &iex.ecd);  /* Right side still needs a OP_XREF */
+	po_concatenate_code(pcb, &e->left, &iex->ecd); /* this is all for left side */
+	po_concatenate_code(pcb, &e->ecd, &iex->ecd);  /* Right side still needs a OP_XREF */
 	if ((op = ref_op(pcb, ti)) < 0) {
 		goto TRASHIT;
 	}
 	po_code_op(pcb, &e->ecd, op);
 	e->left_complex = true;
 TRASHIT:
-	po_trash_expframe(pcb, &iex);
+	po_dispose_expframe(pcb, iex);
 }
 
 /*****************************************************************************

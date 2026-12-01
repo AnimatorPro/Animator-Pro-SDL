@@ -183,7 +183,7 @@ static Errcode compile_poco_sources_with_vm(
 	pcb->compile_aborted = false;
 	pcb->compile_err = Success;
 
-	pcb->stack_bottom = PO_STACK_POSITION() - MAX_STACK;
+	memset(pcb->nesting, 0, sizeof(pcb->nesting));
 
 	pcb->t.err_file = stdout;
 	pcb->t.library_dirs = vm != NULL ? vm->library_dirs : NULL;

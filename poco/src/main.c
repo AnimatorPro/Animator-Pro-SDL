@@ -306,9 +306,7 @@ static void replace_file_extension(char* dest, const char* buffer, size_t max_le
 		snprintf(dest, max_len, "%s.%s", buffer, new_ext);
 	} else {
 		// Dot found-- replace the extension
-		memcpy(dest, buffer, min(strlen(buffer), max_len - 1));
-		dest[(size_t)(dot - buffer)] = '\0';
-		snprintf(dest, max_len, "%s.%s", dest, new_ext);
+		snprintf(dest, max_len, "%.*s.%s", (int)(dot - buffer), buffer, new_ext);
 	}
 }
 

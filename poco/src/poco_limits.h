@@ -25,8 +25,14 @@
 #define VRSN_NUM 184 /* this is usually defined externally via -D	*/
 #endif
 
+/* Case-insensitive compare: POSIX spells it strcasecmp, the Microsoft C
+ * runtime _stricmp. */
 #ifndef stricmp
+#if defined(_WIN32)
+#define stricmp _stricmp
+#else
 #define stricmp strcasecmp
+#endif
 #endif
 
 /* Thread-local storage class, spelled for the compilers this builds under. */
@@ -40,51 +46,75 @@
 #define POCO_THREAD_LOCAL
 #endif
 
+/* Keep a function out of its callers.  The parser's recursive functions
+ * use it on helpers with large locals, so that inlining does not add those
+ * locals to every level of a deep recursion. */
+#if defined(_MSC_VER)
+#define PO_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define PO_NOINLINE __attribute__((noinline))
+#else
+#define PO_NOINLINE
+#endif
+
 /*****************************************************************************
  * miscellanious macros...
  *	 these could also be considered tweakable, but do it with care.
  ****************************************************************************/
-#define max(a, b)               \
-	({                          \
-		__typeof__(a) _a = (a); \
-		__typeof__(b) _b = (b); \
-		_a > _b ? _a : _b;      \
-	})
-
-#define min(a, b)               \
-	({                          \
-		__typeof__(a) _a = (a); \
-		__typeof__(b) _b = (b); \
-		_a < _b ? _a : _b;      \
-	})
-
 #define VRSN_TO_STR(a) #a
 #define VRSN_STR (VRSN_TO_STR(VRSN_NUM))
 
-/* 14k stack, used in overflow checking.  AddressSanitizer pads every frame
- * with redzones, so the same nesting takes several times the stack there. */
-#if defined(__SANITIZE_ADDRESS__)
-#define MAX_STACK (14336 * 8)
-#elif defined(__has_feature)
-#if __has_feature(address_sanitizer)
-#define MAX_STACK (14336 * 8)
-#endif
-#endif
-#ifndef MAX_STACK
-#define MAX_STACK 14336
-#endif
+/*****************************************************************************
+ * nesting limits.
+ *
+ * The parser is recursive descent, so how deeply a script nests decides how
+ * deep the compiler recurses on the machine stack.  Each recursive construct
+ * has its own depth counter and limit; going past one is a compile error
+ * naming the construct.  The limits are counts, not stack bytes, so they are
+ * the same in every build (-O0, -O2, sanitizers) and on every platform.
+ *
+ * They are at least the C11 translation minimums (5.2.4.1) and generous
+ * beyond them, yet a compile that nests any one construct to its limit fits
+ * in a 512 KB thread stack, AddressSanitizer included
+ * (poco_nesting_at_every_limit_fits_a_512k_thread_stack measures it).
+ * Raising one means measuring that again.  poco/docs/poco-language.md lists
+ * them for script authors.
+ ****************************************************************************/
 
-/* Where the calling function's machine stack frame is, for the nesting
- * check.  Not the address of a local: under ASan with
- * detect_stack_use_after_return, locals live on a heap "fake stack". */
-#if defined(__GNUC__) || defined(__clang__) /* includes clang-cl */
-#define PO_STACK_POSITION() ((char*)__builtin_frame_address(0))
-#elif defined(_MSC_VER)
-#include <intrin.h>
-#define PO_STACK_POSITION() ((char*)_AddressOfReturnAddress())
-#else
-#error "PO_STACK_POSITION: unsupported compiler"
-#endif
+/* Statements inside a function body: a statement directly in the body is at
+ * depth 1, and each enclosing { } block, if, else, while, do, for or switch
+ * adds one (so an if with a braced body takes two). */
+#define PO_MAX_STATEMENT_NESTING 256
+
+/* Sub-expressions: a full expression is at depth 1, and each parenthesised
+ * expression, function-call argument, array subscript, assignment's right
+ * hand side and ?: middle operand inside it adds one. */
+#define PO_MAX_EXPRESSION_NESTING 128
+
+/* Prefix operators (- + ! ~ * & ++ --), casts and sizeof applied to one
+ * another, as in - - - x or (int)(long)x. */
+#define PO_MAX_UNARY_NESTING 256
+
+/* ?: operators chained through their third operand: a ? b : c ? d : ... */
+#define PO_MAX_CONDITIONAL_NESTING 256
+
+/* Declarators: a declarator is at depth 1, and each enclosing pair of
+ * parentheses, and each function parameter list it is in, adds one: x in
+ * int ((x)) is at depth 3, and the int parameter of g in
+ * int (*f)(int (*g)(int)) at depth 5. */
+#define PO_MAX_DECLARATOR_NESTING 128
+
+/* struct and union definitions written inside one another. */
+#define PO_MAX_STRUCT_NESTING 64
+
+/* Initializers: a variable's initializer is at depth 1, and each nested
+ * brace level for an array element or struct member adds one. */
+#define PO_MAX_INITIALIZER_NESTING 128
+
+/* #if and #elif expressions: the expression is at depth 1, and each
+ * parenthesised sub-expression and ?: operand adds one.  A line of SZTOKE
+ * characters holds at most 252 parentheses, so no script reaches it. */
+#define PO_MAX_PP_EXPRESSION_NESTING 256
 
 #define HASH_SIZE 256           /* hash table size, must change pocoutil.asm if this changes!!! */
 #define SZTOKE 512              /* max line length, token length */

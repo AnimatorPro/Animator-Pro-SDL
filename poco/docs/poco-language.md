@@ -55,3 +55,29 @@ usable wherever C wants a constant: static and global initializers
 
 `#if` accepts `?:` with the same precedence and associativity:
 `#if defined(LEVEL) ? LEVEL > 1 : 0`.
+
+## Nesting limits
+
+The compiler is recursive, so it limits how deeply each construct can nest.
+The limits are counts, the same in every build and on every platform.  A
+script that goes past one fails to compile with an error naming the
+construct, for example `expression too deeply nested: the limit is 128 levels
+of parentheses, calls, subscripts and assignments`.
+
+| Construct | Limit | What counts as one level |
+|---|---|---|
+| Statements | 256 | A statement directly in a function body is at depth 1; each enclosing `{ }` block, `if`, `else`, `while`, `do`, `for` or `switch` adds one.  An `if` with a braced body takes two, so 127 `if (x) {` can nest. |
+| Expressions | 128 | A full expression is at depth 1; each parenthesised sub-expression, function-call argument, array subscript, assignment's right-hand side and `?:` middle operand inside it adds one.  `x = (((1)));` reaches depth 5. |
+| Prefix operators | 256 | `-`, `+`, `!`, `~`, `*`, `&`, `++`, `--`, casts and `sizeof` applied to one another, as in `- - x` or `(int)(long)x`. |
+| `?:` chains | 256 | `?:` operators chained through their last operand: `a ? b : c ? d : ...`. |
+| Declarators | 128 | A declarator is at depth 1; each enclosing pair of parentheses and each function parameter list it is in adds one.  `x` in `int ((x));` is at depth 3. |
+| `struct` and `union` definitions | 64 | Definitions written inside one another. |
+| Initializers | 128 | A variable's initializer is at depth 1; each brace level for an array element or structure member adds one. |
+| `#if` and `#elif` expressions | 256 | The expression is at depth 1; each parenthesised sub-expression and `?:` operand adds one.  A line holds at most 252 parentheses, so a script cannot reach this limit. |
+
+All of them are at or above the minimums C11 (5.2.4.1) requires of a
+compiler: 127 nested blocks, 63 nested parenthesised expressions, 63
+nested parenthesised declarators, 12 declarators modifying one type and 63
+nested structure definitions.  A compile with any one construct at its limit
+fits in a 512 KB thread stack, AddressSanitizer builds included, so a host
+can compile on a secondary thread.

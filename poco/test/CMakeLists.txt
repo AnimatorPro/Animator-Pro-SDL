@@ -136,10 +136,9 @@ add_test(
         -P "${CMAKE_CURRENT_SOURCE_DIR}/pp_line_endings/verify-pp-line-endings.cmake"
 )
 set_tests_properties(poco_pp_line_endings PROPERTIES TIMEOUT 20)
-# The nesting check refuses runaway nesting and accepts ordinary nesting,
-# also under ASan with detect_stack_use_after_return (harmless elsewhere).
-# The accepted depths are those every build allows until n-07-07 raises the
-# limits (see nesting/verify-nesting.cmake).
+# The nesting limits refuse runaway nesting and accept everything up to the
+# limits, also under ASan with detect_stack_use_after_return (harmless
+# elsewhere).  See nesting/verify-nesting.cmake.
 foreach(_mode accept reject)
     foreach(_uar "" _asan_uar)
         set(_name "poco_nesting_${_mode}${_uar}")
@@ -161,6 +160,27 @@ foreach(_mode accept reject)
                 ENVIRONMENT "ASAN_OPTIONS=detect_stack_use_after_return=1")
         endif()
     endforeach()
+endforeach()
+# Every recursive construct has an explicit depth limit (PO_MAX_*_NESTING in
+# poco_limits.h), the same in every build: scripts nested to a limit compile,
+# one level more is refused naming the construct, the refusal is an error and
+# not a crash, and a compile at every limit fits a 512 KB thread stack.
+add_executable(poco_nesting_limits nesting/nesting_limits.c)
+target_include_directories(poco_nesting_limits PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src")
+target_link_libraries(poco_nesting_limits PRIVATE Poco::poco Threads::Threads)
+foreach(_case
+        "declarator-parens=poco_nested_declarator_parens_report_an_error_not_a_crash"
+        "struct-definitions=poco_nested_struct_definitions_report_an_error_not_a_crash"
+        "memory-safe=poco_deep_nesting_below_the_limits_is_memory_safe"
+        "same-in-every-build=poco_nesting_limits_are_the_same_in_every_build"
+        "five-parens=poco_five_nested_parens_compile_in_an_optimised_build"
+        "stack-512k=poco_nesting_at_every_limit_fits_a_512k_thread_stack"
+        "reports-construct=poco_nesting_over_the_limit_reports_the_construct")
+    string(REPLACE "=" ";" _case "${_case}")
+    list(GET _case 0 _limits_mode)
+    list(GET _case 1 _limits_test)
+    add_test(NAME ${_limits_test} COMMAND $<TARGET_FILE:poco_nesting_limits> ${_limits_mode})
+    set_tests_properties(${_limits_test} PROPERTIES TIMEOUT 60)
 endforeach()
 add_poco_pos_test(pointer_return "pos/pointer_return.poc")
 add_poco_pos_test(sprintf_variadic "pos/sprintf_variadic.poc")
