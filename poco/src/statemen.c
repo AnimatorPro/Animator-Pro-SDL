@@ -209,6 +209,9 @@ static Loop_frame* start_loop(Poco_cb* pcb, Poco_frame* pf)
 		po_freemem(lf);
 		return (NULL);
 	}
+	/* while loops continue at the test, which is the start; do and for
+	   loops set their own continue label */
+	lf->cont = lf->start;
 	lf->next = pcb->loops;
 	pcb->loops = lf;
 	return (lf);
@@ -283,6 +286,10 @@ static void get_do(Poco_cb* pcb, Poco_frame* pf)
 	if ((lf = start_loop(pcb, pf)) == NULL) {
 		return;
 	}
+	if ((lf->cont = new_label(pcb, pf)) == NULL) {
+		end_loop(pcb);
+		return;
+	}
 	lf->start->code_pos = po_cbuf_code_size(&pf->fcd);
 
 	ef = po_new_expframe(pcb);
@@ -306,7 +313,9 @@ static void get_do(Poco_cb* pcb, Poco_frame* pf)
 		goto OUT;
 	}
 
-	/* generate code for the conditional expression and the branches */
+	/* generate code for the conditional expression and the branches;
+	   continue jumps to the test, as in C */
+	lf->cont->code_pos = po_cbuf_code_size(&pf->fcd);
 	po_coerce_to_boolean(pcb, ef);
 	if (!po_concatenate_code(pcb, &pf->fcd, &ef->ecd)) {
 		goto OUT;
@@ -611,6 +620,10 @@ static void get_for(Poco_cb* pcb, Poco_frame* pf)
 	if ((lf = start_loop(pcb, pf)) == NULL) {
 		return;
 	}
+	if ((lf->cont = new_label(pcb, pf)) == NULL) {
+		end_loop(pcb);
+		return;
+	}
 
 	efstart = po_new_expframe(pcb);
 	efend = po_new_expframe(pcb);
@@ -659,6 +672,8 @@ static void get_for(Poco_cb* pcb, Poco_frame* pf)
 		po_code_int(pcb, &pf->fcd, OP_BEQ, 0);
 	}
 	statement(pcb, pf);
+	/* continue runs the increment before the test, as in C */
+	lf->cont->code_pos = po_cbuf_code_size(&pf->fcd);
 	po_add_line_data(pcb, pf->ld, po_cbuf_code_size(&pf->fcd), for_line);
 	if (!po_concatenate_code(pcb, &pf->fcd, &efend->ecd)) {
 		goto OUT;
@@ -722,7 +737,7 @@ static void get_continue(Poco_cb* pcb, Poco_frame* pf)
 		return;
 	}
 	cpos = po_cbuf_code_size(&pf->fcd) + OPY_SIZE;
-	if (new_use(pcb, lf->start, cpos) == NULL) {
+	if (new_use(pcb, lf->cont, cpos) == NULL) {
 		return;
 	}
 	po_code_int(pcb, &pf->fcd, OP_BRA, 0);

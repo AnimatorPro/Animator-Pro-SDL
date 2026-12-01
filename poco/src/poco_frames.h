@@ -62,6 +62,7 @@ typedef struct loop_frame {
 	struct loop_frame* next;
 	Code_label* start;
 	Code_label* end;
+	Code_label* cont; /* continue target: the test, or a for's increment */
 	PoBoolean is_switch;
 	PoBoolean got_default; /* these fields only valid when */
 	Type_info* con_type;   /* is_switch is TRUE... 		*/

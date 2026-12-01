@@ -114,6 +114,13 @@ add_poco_pos_test(fnsplit_roundtrip "pos/fnsplit_roundtrip.poc")
 add_poco_pos_test(for_nested "pos/for_nested.poc")
 add_poco_pos_test(if_nested "pos/if_nested.poc")
 add_poco_pos_test(lone_semicolons "pos/lone_semicolons.poc")
+# break and continue follow C in every loop kind.  The output is checked
+# exactly: the shared positive pattern also matches "hi" in a failure line.
+add_poco_pos_test(loop_control "pos/loop_control.poc")
+set_tests_properties(poco_pos_loop_control PROPERTIES
+    PASS_REGULAR_EXPRESSION "loop_control: all passed"
+    FAIL_REGULAR_EXPRESSION "FAIL "
+)
 add_poco_pos_test(pointer_return "pos/pointer_return.poc")
 add_poco_pos_test(sprintf_variadic "pos/sprintf_variadic.poc")
 add_poco_pos_test(struct_nested "pos/struct_nested.poc")
