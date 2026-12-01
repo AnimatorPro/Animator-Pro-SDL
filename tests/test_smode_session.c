@@ -825,7 +825,7 @@ MU_TEST(second_session_is_refused_while_one_is_open)
 /* What the run reported (headless, error boxes print to stderr), and what it
  * left in the error file. */
 static char reported[2048];
-static char error_file[2048];
+static char error_file[8192];
 
 static void read_into(const char* path, char* buf, size_t size)
 {
@@ -937,6 +937,26 @@ MU_TEST(restarted_main_runtime_error_reports_its_reason_file_and_line)
 	mu_check(strstr(error_file, "Stack trace") != NULL);
 }
 
+/* A deep stack's trace is kept whole in the error file. */
+MU_TEST(runtime_error_keeps_a_deep_stack_trace_whole)
+{
+	mu_check(begin());
+	mu_check(run_reporting("deepfail.poc",
+						   "int deep(int n, int a, int b, int c)\n{\n"
+						   "\tint *p = NULL;\n"
+						   "\tif (n == 0) {\n\t\t*p = 1;\n\t\treturn 0;\n\t}\n"
+						   "\treturn deep(n - 1, a, b, c);\n"
+						   "}\n"
+						   "void main(void)\n{\n"
+						   "\tdeep(45, 1000000, 2000000, 3000000);\n"
+						   "}\n",
+						   NULL) < Success);
+	mu_check(strlen(error_file) > 1500);
+	mu_check(strstr(error_file, "deep(0, 1000000, 2000000, 3000000)") != NULL);
+	mu_check(strstr(error_file, "deep(45, 1000000, 2000000, 3000000)") != NULL);
+	mu_check(strstr(error_file, "main()") != NULL);
+}
+
 /* After ModeRestart the activation is reset, which drops the trace file a
  * plain run's options set; a callback error there still writes its trace to
  * the error file, the one the activation carries. */
@@ -1044,6 +1064,7 @@ MU_TEST_SUITE(smode_session_suite)
 	MU_RUN_TEST(restarted_main_runtime_error_reports_its_reason_file_and_line);
 	MU_RUN_TEST(plain_main_runtime_error_reports_its_reason_file_and_line);
 	MU_RUN_TEST(callback_runtime_error_after_a_restart_writes_its_trace_to_the_error_file);
+	MU_RUN_TEST(runtime_error_keeps_a_deep_stack_trace_whole);
 	MU_RUN_TEST(mode_h_names_the_hosts_flags_and_dirty_bits);
 }
 

@@ -4,6 +4,7 @@
 	with a lot of code stolen from my pogo langauge, hence the name. */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <math.h>
 #include <string.h>
 #include "errcodes.h"
@@ -231,32 +232,59 @@ static void clear_adapter_error_file(const char* filename)
  * thing with less detail). */
 static void write_run_failure(const AniPocoDiagnosticState* state)
 {
-	char trace[1024];
+	char* trace = NULL;
 	size_t size = 0;
+	size_t got;
 	const char* rest = NULL;
+	const char* first_end;
 	FILE* file;
 
+	/* The whole trace, however deep the stack: it is read back from the
+	 * file it is about to be rewritten into. */
 	file = fopen(state->error_file, "r");
 	if (file != NULL) {
-		size = fread(trace, 1, sizeof(trace) - 1, file);
+		for (;;) {
+			char* grown = realloc(trace, size + 4096 + 1);
+
+			if (grown == NULL) {
+				break;
+			}
+			trace = grown;
+			got = fread(trace + size, 1, 4096, file);
+			size += got;
+			/* Text mode may return short reads before the end (CRLF). */
+			if (got == 0 || feof(file) || ferror(file)) {
+				break;
+			}
+		}
 		fclose(file);
 	}
-	trace[size] = '\0';
-	/* Only a trace this failure wrote: it starts with the same location. */
-	if (state->source_name[0] != '\0' && strstr(trace, state->source_name) != NULL &&
-		strstr(trace, "near line") != NULL) {
-		rest = strchr(trace, '\n');
+	if (trace != NULL) {
+		trace[size] = '\0';
+		/* Only a trace this failure wrote: its first line names the same
+		 * unit. */
+		first_end = strchr(trace, '\n');
+		if (first_end != NULL && state->source_name[0] != '\0') {
+			size_t first_len = (size_t)(first_end - trace);
+			const char* near = strstr(trace, "near line");
+			const char* unit = strstr(trace, state->source_name);
+
+			if (near != NULL && unit != NULL && (size_t)(near - trace) < first_len &&
+				(size_t)(unit - trace) < first_len) {
+				rest = first_end;
+			}
+		}
 	}
 	file = fopen(state->error_file, "w");
-	if (file == NULL) {
-		return;
+	if (file != NULL) {
+		fputs(state->message, file);
+		if (state->source_name[0] != '\0' && state->line > 0) {
+			fprintf(file, "\nnear line %ld of %s", state->line, state->source_name);
+		}
+		fputs(rest != NULL ? rest : "\n", file);
+		fclose(file);
 	}
-	fputs(state->message, file);
-	if (state->source_name[0] != '\0' && state->line > 0) {
-		fprintf(file, "\nnear line %ld of %s", state->line, state->source_name);
-	}
-	fputs(rest != NULL ? rest : "\n", file);
-	fclose(file);
+	free(trace);
 }
 
 static void capture_adapter_diagnostic(void* user_data, const PocoDiagnostic* diagnostic)
