@@ -136,6 +136,30 @@ add_test(
         -P "${CMAKE_CURRENT_SOURCE_DIR}/pp_line_endings/verify-pp-line-endings.cmake"
 )
 set_tests_properties(poco_pp_line_endings PROPERTIES TIMEOUT 20)
+# The nesting check refuses runaway nesting and accepts ordinary nesting,
+# also under ASan with detect_stack_use_after_return (harmless elsewhere).
+foreach(_mode accept reject)
+    foreach(_uar "" _asan_uar)
+        set(_name "poco_nesting_${_mode}${_uar}")
+        add_test(
+            NAME ${_name}
+            COMMAND "${CMAKE_COMMAND}"
+                "-DPOCO_EXECUTABLE=$<TARGET_FILE:poco_cli>"
+                "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/nesting${_uar}"
+                "-DMODE=${_mode}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/nesting/verify-nesting.cmake"
+        )
+        set_tests_properties(${_name} PROPERTIES TIMEOUT 20)
+        if(_mode STREQUAL "reject")
+            set_tests_properties(${_name} PROPERTIES
+                PASS_REGULAR_EXPRESSION "stack overflow \\(statements too deeply nested\\)")
+        endif()
+        if(_uar)
+            set_tests_properties(${_name} PROPERTIES
+                ENVIRONMENT "ASAN_OPTIONS=detect_stack_use_after_return=1")
+        endif()
+    endforeach()
+endforeach()
 add_poco_pos_test(pointer_return "pos/pointer_return.poc")
 add_poco_pos_test(sprintf_variadic "pos/sprintf_variadic.poc")
 add_poco_pos_test(struct_nested "pos/struct_nested.poc")
