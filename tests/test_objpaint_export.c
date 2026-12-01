@@ -12,7 +12,9 @@
 #include <stdlib.h>
 #include <string.h>
 #ifndef _WIN32
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 #include "cmap.h"
@@ -583,6 +585,69 @@ MU_TEST(export_into_an_unwritable_directory_fails_and_writes_nothing)
 #endif
 }
 
+/* A failed picture write is the script's to report: the driver returns the
+ * error and shows nothing itself, so the user does not see it twice.  The
+ * headless fixture prints what would be a box on stderr; capture it. */
+MU_TEST(failed_picture_write_is_reported_only_by_the_script)
+{
+#ifdef _WIN32
+	/* no portable read-only directory on Windows; the POSIX runs cover it */
+#else
+	RunSpec spec = {"quad.obj", "", 0, -1, -1, 1, -1};
+	char report[8192];
+	char dest[1024];
+	char probe_path[1100];
+	char err_path[1100];
+	unsigned char* err_text;
+	size_t err_len;
+	int saved_stderr, fd;
+	FILE* probe;
+
+	mu_check(start() == 0);
+	mu_check(op_fixture_tga(at("a.tga"), 8, 7) == 0);
+	mu_check(op_fixture_bmp(at("b.bmp"), 6, 9) == 0);
+	mu_check(op_fixture_model(undo_fixture_dir(), "a.tga", "b.bmp") == 0);
+	snprintf(dest, sizeof(dest), "%s", at("locked"));
+	mu_check(pj_make_dir(dest) >= Success);
+	chmod(dest, 0555);
+	snprintf(probe_path, sizeof(probe_path), "%s/probe", dest);
+	probe = fopen(probe_path, "wb");
+	if (probe != NULL) { /* running as root: permissions do not bind */
+		fclose(probe);
+		remove(probe_path);
+		chmod(dest, 0777);
+		return;
+	}
+	spec.dest = dest;
+
+	snprintf(err_path, sizeof(err_path), "%s", at("stderr.txt"));
+	fflush(stderr);
+	saved_stderr = dup(2);
+	fd = open(err_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	mu_check(saved_stderr >= 0 && fd >= 0);
+	dup2(fd, 2);
+	close(fd);
+	run(&spec, report, sizeof(report));
+	fflush(stderr);
+	dup2(saved_stderr, 2);
+	close(saved_stderr);
+	chmod(dest, 0777);
+
+	/* the script saw the failure and reported it... */
+	mu_check(strstr(report, "FAIL export_textures\n") != NULL);
+	/* ...and the driver showed no box of its own */
+	err_text = slurp(err_path, &err_len);
+	mu_check(err_text != NULL);
+	if (err_text != NULL) {
+		if (strstr((const char*)err_text, "Unable to write image") != NULL) {
+			fprintf(stderr, "driver box shown:\n%s\n", (const char*)err_text);
+			mu_fail("the picture driver reported the failed write itself");
+		}
+		free(err_text);
+	}
+#endif
+}
+
 MU_TEST_SUITE(objpaint_export_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -593,6 +658,7 @@ MU_TEST_SUITE(objpaint_export_suite)
 	MU_RUN_TEST(export_restores_active_frame_and_adds_no_undo_step);
 	MU_RUN_TEST(export_to_a_directory_with_a_non_ascii_name_leaves_the_originals);
 	MU_RUN_TEST(export_into_an_unwritable_directory_fails_and_writes_nothing);
+	MU_RUN_TEST(failed_picture_write_is_reported_only_by_the_script);
 }
 
 int main(void)

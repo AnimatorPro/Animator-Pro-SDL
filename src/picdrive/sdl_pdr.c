@@ -352,8 +352,10 @@ Errcode sdlpdr_save_frames(Image_file* ifile, Rcel* screen, int num_frames,
 	 * This calls the specific save function in each PDR, but allows
 	 * the rest of the code to be more generic.
 	 */
+	/* The caller reports the error (the menus' "cant_save" box, a script's
+	 * own message), so the driver shows nothing: a box here made every
+	 * failed write appear twice. */
 	if (!sf->sdl_save_image(sf->surface, sf->path)) {
-		soft_continu_box("!%s", "sdl_cant_write", sf->path);
 		return Err_file_access;
 	}
 
