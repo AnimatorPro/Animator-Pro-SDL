@@ -17,14 +17,39 @@
 #include <stdio.h>
 #include <string.h>
 
-#if defined(__GNUC__) || defined(__clang__)
+/*
+ * errline and get_errtext are fallbacks for a standalone build; a host that
+ * defines its own (Animator, in src/pjhigh) wins.  GCC and Clang make them
+ * weak definitions.  The Microsoft linker has no weak definitions, and two
+ * strong ones are LNK2005, so there the fallbacks get names of their own and
+ * /alternatename maps the public name to them only when nothing else in the
+ * link defines it.  32-bit x86 decorates C names with '_'.
+ */
+#if defined(_MSC_VER)
+#define POCO_STANDALONE_FALLBACK
+#define POCO_FALLBACK_NAME(name) po_fallback_##name
+#if defined(_M_IX86)
+#pragma comment(linker, "/alternatename:_errline=_po_fallback_errline")
+#pragma comment(linker, "/alternatename:_get_errtext=_po_fallback_get_errtext")
+#else
+#pragma comment(linker, "/alternatename:errline=po_fallback_errline")
+#pragma comment(linker, "/alternatename:get_errtext=po_fallback_get_errtext")
+#endif
+#elif defined(__GNUC__) || defined(__clang__)
 #define POCO_STANDALONE_FALLBACK __attribute__((weak))
+#define POCO_FALLBACK_NAME(name) name
 #else
 #define POCO_STANDALONE_FALLBACK
+#define POCO_FALLBACK_NAME(name) name
+#endif
+
+#if defined(_MSC_VER)
+Errcode po_fallback_errline(Errcode err, char* fmt, ...);
+size_t po_fallback_get_errtext(Errcode err, char* buf);
 #endif
 
 /* Minimal host-neutral error reporting used by the embeddable runtime. */
-POCO_STANDALONE_FALLBACK Errcode errline(Errcode err, char* fmt, ...)
+POCO_STANDALONE_FALLBACK Errcode POCO_FALLBACK_NAME(errline)(Errcode err, char* fmt, ...)
 {
 	va_list arguments;
 
@@ -125,7 +150,7 @@ size_t po_errtext(Errcode err, char* buf)
 	return strlen(buf);
 }
 
-POCO_STANDALONE_FALLBACK size_t get_errtext(Errcode err, char* buf)
+POCO_STANDALONE_FALLBACK size_t POCO_FALLBACK_NAME(get_errtext)(Errcode err, char* buf)
 {
 	return po_errtext(err, buf);
 }
