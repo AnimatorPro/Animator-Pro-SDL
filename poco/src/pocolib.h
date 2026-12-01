@@ -41,5 +41,10 @@ void poco_freez(Popot* pt);
 /* Weak fallbacks in pocolib.c; an embedding host (Animator) supplies its own. */
 Errcode errline(Errcode err, char* fmt, ...);
 size_t get_errtext(Errcode err, char* buf);
+/* Poco's own text for err, whatever get_errtext the host links. */
+size_t po_errtext(Errcode err, char* buf);
+/* The text for a run-time error: Poco's own unless a library routine
+ * detected it, in which case the code may be the host's. */
+size_t po_fault_errtext(Errcode err, bool detected_by_library, char* buf);
 
 #endif /* POCOLIB_H */

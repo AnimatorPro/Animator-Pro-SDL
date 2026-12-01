@@ -2571,7 +2571,7 @@ DEBUG_TRACE:
 			if (state.outside_vm_region) {
 				strcpy(buf, "Poco script pointer outside VM memory (untrusted-pointer check)");
 			} else {
-				get_errtext(err, buf);
+				po_fault_errtext(err, !script_access_refused && p->builtin_error != Success, buf);
 			}
 			fprintf(tfile, "%s ", buf);
 			po_print_trace(p, tfile, state.stack, state.base, state.globals, state.ip,

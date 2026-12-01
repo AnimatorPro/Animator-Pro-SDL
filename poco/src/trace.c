@@ -275,7 +275,7 @@ void po_report_run_failure(PocoActivation* pe, PocoStatus status, long line,
 	if (fault->outside_vm_region) {
 		snprintf(reason, sizeof(reason), "%s",
 				 "Poco script pointer outside VM memory (untrusted-pointer check)");
-	} else if (get_errtext(fault->err, reason) == 0) {
+	} else if (po_fault_errtext(fault->err, fault->library_function != NULL, reason) == 0) {
 		snprintf(reason, sizeof(reason), "Error code %d", (int)fault->err);
 	}
 	/* A unit's global initializers run as a code frame of their own, named

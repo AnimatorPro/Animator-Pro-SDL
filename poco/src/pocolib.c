@@ -37,7 +37,10 @@ POCO_STANDALONE_FALLBACK Errcode errline(Errcode err, char* fmt, ...)
 	return err;
 }
 
-POCO_STANDALONE_FALLBACK size_t get_errtext(Errcode err, char* buf)
+/* The text for an error in Poco's own domain.  A host overrides get_errtext
+ * with its own codes, which need not agree with these; the interpreter's own
+ * faults are always Poco's, so they are named here. */
+size_t po_errtext(Errcode err, char* buf)
 {
 	if (buf == NULL) {
 		return 0;
@@ -120,6 +123,21 @@ POCO_STANDALONE_FALLBACK size_t get_errtext(Errcode err, char* buf)
 		}
 	}
 	return strlen(buf);
+}
+
+POCO_STANDALONE_FALLBACK size_t get_errtext(Errcode err, char* buf)
+{
+	return po_errtext(err, buf);
+}
+
+size_t po_fault_errtext(Errcode err, bool detected_by_library, char* buf)
+{
+	/* A library routine may be the host's, reporting the host's code; the
+	 * FFI and library-loading codes are Poco's alone. */
+	if (detected_by_library && err > Err_poco_ffi_func_not_found) {
+		return get_errtext(err, buf);
+	}
+	return po_errtext(err, buf);
 }
 
 const Popot empty_popot = {NULL, NULL, NULL};
