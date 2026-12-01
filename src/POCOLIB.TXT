@@ -537,9 +537,14 @@ int     GetModifiers(void);
  *  below the menu bar and the panel; the picture stays underneath it.
  *  ModeSetLayout: MODE_LAYOUT_NONE (0), no view, the picture shows as
  *      usual; MODE_LAYOUT_TEXTURE (1), the texture view, MODE_VIEW_TEXTURE
- *      (0), covers the screen.  MODE_LAYOUT_PROXY and MODE_LAYOUT_SPLIT are
- *      not built yet; they, and unknown layouts, are an error.  Ignored
- *      outside a mode.  The menus stay as they are.
+ *      (0), covers the screen; MODE_LAYOUT_PROXY (2), the proxy view,
+ *      MODE_VIEW_PROXY (1), covers it; MODE_LAYOUT_SPLIT (3), the texture
+ *      view on the left half and the proxy view on the right, its first two
+ *      columns a dark divider.  The proxy view shows the native module's
+ *      picture of the model (with no module, dark grey); every pen-down in
+ *      it calls mode_click.  An unknown layout is an error.  Ignored
+ *      outside a mode.  The menus, the texture view's zoom and the module's
+ *      camera stay as they are.
  *  ModeGetLayout: the current layout.
  *  ModeViewAt: the view holding a screen point, or -1.
  *  ModeGetViewRect: the view's window on the screen; all zero if it is not

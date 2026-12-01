@@ -199,9 +199,8 @@ static Errcode po_mode_undo_step(void)
 
 /*****************************************************************************
  * void ModeSetLayout(int layout)
- *	MODE_LAYOUT_NONE or MODE_LAYOUT_TEXTURE: close the views and open the
- *	layout's.  An unknown layout, or PROXY and SPLIT (not built yet), is an
- *	error.
+ *	MODE_LAYOUT_NONE, _TEXTURE, _PROXY or _SPLIT: close the views and open
+ *	the layout's.  An unknown layout is an error.
  ****************************************************************************/
 static void po_mode_set_layout(int layout)
 {

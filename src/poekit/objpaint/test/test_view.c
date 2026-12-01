@@ -383,7 +383,7 @@ MU_TEST(view_options_have_the_design_defaults_and_refuse_bad_values)
 	tx = xform(1, 0, 0, 0, 0, 16, 16);
 	op_view_render(&view, &model, SMODE_VIEW_TEXTURE, &out, &tx, 0);
 	mu_check(pix(20, 20) == 0x0a0b0cu);
-	/* the proxy view, for now, is the surround */
+	/* the proxy view with no raster is the surround */
 	clear_px();
 	op_view_render(&view, &model, SMODE_VIEW_PROXY, &out, NULL, 0);
 	mu_check(pix(0, 0) == 0x0a0b0cu && pix(VW - 1, VH - 1) == 0x0a0b0cu);

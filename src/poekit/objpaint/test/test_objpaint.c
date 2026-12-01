@@ -166,7 +166,7 @@ MU_TEST(attach_with_the_service_registers_a_full_ops_table)
 	mu_assert_int_eq(0, ops->brush_footprint(host_seen.ud, 0, 0, 0, NULL, 0, 0, 0, 0, NULL, 0));
 }
 
-MU_TEST(stub_render_fills_the_view_with_the_surround)
+MU_TEST(proxy_render_with_no_model_is_the_gradient)
 {
 	IntVoidFn attach = (IntVoidFn)binding("ObjViewAttach");
 	uint32_t px[3 * 2 + 1];
@@ -183,8 +183,10 @@ MU_TEST(stub_render_fills_the_view_with_the_surround)
 	out.width = 3;
 	out.height = 2;
 	host_seen.ops->render(host_seen.ud, SMODE_VIEW_PROXY, SMODE_VIEW_PROXY, &out, NULL, 0);
-	for (i = 0; i < 6; i++) {
-		mu_check(px[i] == SMODE_SURROUND_RGB);
+	/* the 3D view's background, top row to bottom row */
+	for (i = 0; i < 3; i++) {
+		mu_check(px[i] == OP_GRAD_TOP_RGB);
+		mu_check(px[3 + i] == OP_GRAD_BOTTOM_RGB);
 	}
 	mu_check(px[6] == 0xdeadbeefu);
 }
@@ -291,7 +293,7 @@ MU_TEST_SUITE(objpaint_suite)
 	MU_RUN_TEST(probe_pixel_of_no_screen_is_minus_one);
 	MU_RUN_TEST(attach_without_the_service_registers_nothing);
 	MU_RUN_TEST(attach_with_the_service_registers_a_full_ops_table);
-	MU_RUN_TEST(stub_render_fills_the_view_with_the_surround);
+	MU_RUN_TEST(proxy_render_with_no_model_is_the_gradient);
 	MU_RUN_TEST(cleanup_withdraws_ops_it_registered);
 	MU_RUN_TEST(camera_builtins_frame_and_navigate_the_proxy_view_camera);
 }

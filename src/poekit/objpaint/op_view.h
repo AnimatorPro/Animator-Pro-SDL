@@ -54,6 +54,7 @@ typedef struct OpView {
 	uint32_t grad_top_rgb, grad_bottom_rgb;
 	bool up_y;
 	OpCamera camera; /* the 3D view's */
+	OpRaster* raster; /* the 3D view's buffers; NULL: it shows the surround */
 	/* pencel rectangle changed since it was last read */
 	Rcel* pending_src;
 	int pend_x0, pend_y0, pend_x1, pend_y1; /* x1 <= x0: nothing */
@@ -99,9 +100,16 @@ void op_view_frame_changed(OpView* v, OpModel* m, int frame_ix, const Cmap* cmap
  * that is not the texture size. */
 void op_view_flush(OpView* v, OpModel* m);
 
+/* The scene the 3D view's near and far planes and ObjFrame fit: the whole
+ * model's box (turned for up_y), a unit box at the origin with no model. */
+void op_view_scene_sphere(const OpView* v, const OpModel* m, OpSphere* s);
+
 /* render: the picture of a view of kind SMODE_VIEW_TEXTURE or
  * SMODE_VIEW_PROXY into out.  flags SMODE_RENDER_CLEAN: no wires or dots.
- * The proxy view, for now, is the surround. */
+ * The proxy view is the model rasterized into v->raster through the camera
+ * (op_camera_mvp at out's size, the scene sphere) over the gradient; with
+ * no raster, or when the rasterizer cannot render, the gradient alone (the
+ * surround with no raster at all). */
 void op_view_render(OpView* v, OpModel* m, int kind, const AniModeDirect* out,
 					const AniModeTexXform* tx, unsigned flags);
 

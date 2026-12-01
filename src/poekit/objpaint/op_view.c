@@ -5,7 +5,10 @@
  * triangles that use the texture and, from zoom 4, their vertex dots.  The
  * picture is rendered whole on every call (the service passes no dirty
  * rectangle): one table lookup per texel and a fill per fat pixel, rows of
- * one texel row copied, then the wires. */
+ * one texel row copied, then the wires.
+ *
+ * The 3D view: the model rasterized (op_raster.c) through the camera over
+ * the gradient. */
 #include "op_view.h"
 
 #include <math.h>
@@ -657,6 +660,39 @@ static void render_wires(const OpView* v, const OpModel* m, const AniModeDirect*
 	}
 }
 
+void op_view_scene_sphere(const OpView* v, const OpModel* m, OpSphere* s)
+{
+	OpVec3 zero = op_v3(0.0f, 0.0f, 0.0f);
+
+	if (m->tri_count == 0 || !op_camera_box_sphere(m->bmin, m->bmax, v->up_y, s)) {
+		op_camera_box_sphere(zero, zero, false, s);
+	}
+}
+
+/* The 3D view: the model through the camera over the gradient. */
+static void render_proxy(OpView* v, const OpModel* m, const AniModeDirect* out)
+{
+	OpRasterOpts o;
+	OpSphere scene;
+	float mvp[16];
+	int x, y;
+
+	op_view_raster_opts(v, m, &o);
+	op_view_scene_sphere(v, m, &scene);
+	op_camera_mvp(&v->camera, &scene, v->up_y, out->width, out->height, mvp);
+	if (op_raster_render(v->raster, m, mvp, out, &o) >= Success) {
+		return;
+	}
+	for (y = 0; y < out->height; y++) {
+		uint32_t c = op_raster_gradient(o.grad_top, o.grad_bottom, y, out->height);
+		uint32_t* row = out->pixels + (size_t)y * out->pitch;
+
+		for (x = 0; x < out->width; x++) {
+			row[x] = c;
+		}
+	}
+}
+
 void op_view_render(OpView* v, OpModel* m, int kind, const AniModeDirect* out,
 					const AniModeTexXform* tx, unsigned flags)
 {
@@ -667,6 +703,10 @@ void op_view_render(OpView* v, OpModel* m, int kind, const AniModeDirect* out,
 		return;
 	}
 	op_view_flush(v, m);
+	if (kind == SMODE_VIEW_PROXY && v->raster != NULL) {
+		render_proxy(v, m, out);
+		return;
+	}
 	if (kind != SMODE_VIEW_TEXTURE || tx == NULL || !active_ok(v, m) ||
 		m->textures[v->active].pixels == NULL || !place_texture(m, out, tx, &p)) {
 		fill_all(out, v->surround_rgb);

@@ -456,16 +456,20 @@ MU_TEST(mirror_writes_accumulate_one_dirty_rect_until_taken)
 	mu_check(rect_eq(&d, zx + 1, zy + 2, 7, 6));
 	mu_check(!zoom_view_take_dirty(&d));
 
-	/* writes outside the source rectangle change nothing in the view */
-	upd_zoom_dot(0x11, zx - 1, zy);
-	zoom_put_vseg(NULL, seg, zx + vl.zrect.width, zy, 4);
+	/* texels the view does not show changed all the same: the rectangle is
+	 * clipped to the pencel, not to the source rectangle */
+	upd_zoom_dot(0x11, vb.pencel->width - 1, vb.pencel->height - 1);
+	mu_check(zoom_view_take_dirty(&d));
+	mu_check(rect_eq(&d, vb.pencel->width - 1, vb.pencel->height - 1, 1, 1));
+	upd_zoom_dot(0x11, vb.pencel->width, 0);
+	upd_zoom_dot(0x11, -1, 0);
 	mu_check(!zoom_view_take_dirty(&d));
 
-	/* a vseg and a rect clipped to the source rectangle */
-	zoom_put_vseg(NULL, seg, zx + 3, zy - 2, 5);
-	rect_zoom_it(zx + vl.zrect.width - 2, zy + 4, 6, 2);
+	/* a vseg and a rect reaching off the pencel */
+	zoom_put_vseg(NULL, seg, 3, -2, 5);
+	rect_zoom_it(vb.pencel->width - 2, 4, 6, 2);
 	mu_check(zoom_view_take_dirty(&d));
-	mu_check(rect_eq(&d, zx + 3, zy, vl.zrect.width - 3, 6));
+	mu_check(rect_eq(&d, 3, 0, vb.pencel->width - 3, 6));
 
 	/* zoom_put_dot and zoom_blitrect from another raster */
 	zoom_put_dot(NULL, 0x22, zx + 2, zy + 2);

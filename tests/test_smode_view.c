@@ -35,6 +35,7 @@
 #include "redo.h"
 #include "render.h"
 #include "smode.h"
+#include "tagrast.h"
 #include "undo_fixture.h"
 #include "undo_redo/undo_redo.h"
 #include "vsetfile.h"
@@ -1229,6 +1230,9 @@ static struct {
 	int frame_ix;
 	const Cmap* cmap;
 	int refreshes_at_frame; /* the script's refresh count as frame_changed ran */
+	int render_kind[SMODE_VIEW_COUNT]; /* renders per kind */
+	AniModeDirect out_kind[SMODE_VIEW_COUNT];
+	bool tx_null_kind[SMODE_VIEW_COUNT];
 } fake;
 
 static int fake_ud;
@@ -1256,6 +1260,11 @@ static void fake_render(void* ud, int view, int kind, const AniModeDirect* out,
 	}
 	fake.flags = flags;
 	fake.out = *out;
+	if (kind >= 0 && kind < SMODE_VIEW_COUNT) {
+		fake.render_kind[kind]++;
+		fake.out_kind[kind] = *out;
+		fake.tx_null_kind[kind] = tx == NULL;
+	}
 	for (y = 0; y < out->height; y++) {
 		for (x = 0; x < out->width; x++) {
 			out->pixels[(size_t)y * out->pitch + x] = FAKE_RGB;
@@ -1297,13 +1306,16 @@ static const AniModeViewService* view_service(void)
 															SMODE_VIEW_SERVICE_ABI);
 }
 
-/* Open a texture session at scale, register the fake ops and drain the
- * first report; the counters start from zero. */
-static bool begin_with_fake_ops(int scale)
+/* Open a session with layout at scale, register the fake ops and drain
+ * the first report; the counters start from zero. */
+static bool begin_layout_with_fake_ops(int layout, int scale)
 {
 	const AniModeViewService* svc;
 
-	if (begin_texture_session(scale) < Success || texview() == NULL) {
+	set_global_int("start_layout", layout);
+	set_global_int("start_scale", scale);
+	body_begin = smode_begin(act);
+	if (body_begin < Success || smode_layout() != layout) {
 		return false;
 	}
 	svc = view_service();
@@ -1313,6 +1325,12 @@ static bool begin_with_fake_ops(int scale)
 	smode_drain();
 	fake_reset();
 	return true;
+}
+
+/* Open a texture session at scale with the fake ops. */
+static bool begin_with_fake_ops(int scale)
+{
+	return begin_layout_with_fake_ops(SMODE_LAYOUT_TEXTURE, scale) && texview() != NULL;
 }
 
 static bool full_pencel(const Rectangle* r)
@@ -1661,6 +1679,435 @@ MU_TEST(script_drawing_reaches_the_service_only_through_mode_invalidate)
 	mu_assert_int_eq(1, svc_seen.n[5]);
 	mu_assert_int_eq(1, svc_seen.n[6]);
 	mu_check(full_pencel(&svc_seen.r));
+}
+
+/*----------------------------------------------------------------------------
+ * The proxy view and the split layout, through the fake ops
+ *--------------------------------------------------------------------------*/
+
+static Wndo* proxyview(void)
+{
+	return smode_view_wndo(SMODE_VIEW_PROXY);
+}
+
+/* The presented colour of screen point x, y. */
+static uint32_t screen_rgb(const GoldenFrame* f, int x, int y)
+{
+	size_t i = (size_t)y * (size_t)f->width + (size_t)x;
+
+	return ((uint32_t)f->rgb[3 * i] << 16) | ((uint32_t)f->rgb[3 * i + 1] << 8) | f->rgb[3 * i + 2];
+}
+
+/* A screen point inside w where w is the top window, searched from its
+ * centre outwards along the middle row, then the rows above and below. */
+static bool point_on(Wndo* w, int* x, int* y)
+{
+	int dy, dx, sx, sy;
+
+	for (dy = 0; dy < w->height / 2; dy += 4) {
+		for (dx = 0; dx < w->width / 2; dx += 4) {
+			int s;
+
+			for (s = 0; s < 4; s++) {
+				sx = w->behind.x + w->width / 2 + ((s & 1) ? -dx : dx);
+				sy = w->behind.y + w->height / 2 + ((s & 2) ? -dy : dy);
+				if (wndo_at(sx, sy) == w) {
+					*x = sx;
+					*y = sy;
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
+static struct {
+	bool ok[24];
+	int n[16];
+	uint32_t px[8];
+	Rectangle r[4];
+	int mismatches, visible;
+} px_seen;
+
+static void body_split_layout(PocoActivation* activation)
+{
+	Wndo* t;
+	Wndo* p;
+	uint32_t* direct;
+	UBYTE* ref;
+	GoldenFrame f;
+	int sw = vb.screen->wndo.width, sh = vb.screen->wndo.height;
+	int y, bad = 0;
+
+	(void)activation;
+	if (!begin_layout_with_fake_ops(SMODE_LAYOUT_SPLIT, 2)) {
+		return;
+	}
+	t = texview();
+	p = proxyview();
+	px_seen.ok[0] = t != NULL && p != NULL;
+	if (!px_seen.ok[0]) {
+		return;
+	}
+	smode_view_rect(SMODE_VIEW_TEXTURE, &px_seen.r[0]);
+	smode_view_rect(SMODE_VIEW_PROXY, &px_seen.r[1]);
+	px_seen.n[0] = sw;
+	px_seen.n[1] = sh;
+	/* the texture view is the zoom's window, the pen tool's target */
+	px_seen.ok[1] = zoom_view_attached() && vl.zoomwndo == t;
+	px_seen.ok[2] = smode_view_at(sw / 2 - 1, sh / 2) == SMODE_VIEW_TEXTURE &&
+					smode_view_at(sw / 2, sh / 2) == SMODE_VIEW_PROXY;
+	/* both views just above the pencel, below the menus */
+	px_seen.ok[3] = wndo_rank(p) > wndo_rank(panel_wndo()) && wndo_rank(t) > wndo_rank(panel_wndo()) &&
+					wndo_rank(p) < wndo_rank(PENWNDO) && wndo_rank(t) < wndo_rank(PENWNDO);
+	/* ModeRedraw on the proxy view renders it, synchronously */
+	smode_redraw(SMODE_VIEW_PROXY);
+	px_seen.n[2] = fake.render_kind[SMODE_VIEW_PROXY];
+	px_seen.n[3] = fake.render_kind[SMODE_VIEW_TEXTURE];
+	if (smode_view_buffers(SMODE_VIEW_PROXY, &direct, &ref) < Success) {
+		return;
+	}
+	for (y = 0; y < p->height; y++) {
+		const uint32_t* row = direct + (size_t)y * p->width;
+
+		if (row[0] != SMODE_DIVIDER_RGB || row[1] != SMODE_DIVIDER_RGB || row[2] != FAKE_RGB ||
+			row[p->width - 1] != FAKE_RGB) {
+			bad++;
+		}
+	}
+	px_seen.n[4] = bad;
+	/* what is presented: the divider where the proxy window is on top */
+	memset(&f, 0, sizeof(f));
+	if (golden_capture_screen(&f) == 0) {
+		int x, sy;
+
+		px_seen.ok[4] = point_on(p, &x, &sy);
+		if (px_seen.ok[4]) {
+			px_seen.px[0] = screen_rgb(&f, p->behind.x, sy);
+			px_seen.px[1] = screen_rgb(&f, p->behind.x + 1, sy);
+			px_seen.px[2] = screen_rgb(&f, p->behind.x + 2, sy);
+		}
+		golden_frame_free(&f);
+	}
+	/* back to the texture layout: one view over the screen again */
+	px_seen.ok[5] = smode_set_layout(SMODE_LAYOUT_TEXTURE) >= Success && proxyview() == NULL &&
+					texview() != NULL && texview()->width == sw;
+	/* and to the proxy layout: one proxy view over the screen, no divider */
+	px_seen.ok[6] = smode_set_layout(SMODE_LAYOUT_PROXY) >= Success && texview() == NULL &&
+					proxyview() != NULL;
+	smode_view_rect(SMODE_VIEW_PROXY, &px_seen.r[2]);
+	if (px_seen.ok[6] && smode_view_buffers(SMODE_VIEW_PROXY, &direct, &ref) >= Success) {
+		px_seen.px[3] = direct[0];
+	}
+}
+
+MU_TEST(split_layout_puts_texture_left_proxy_right_with_divider_columns)
+{
+	int sw, sh;
+
+	mu_check(begin());
+	memset(&px_seen, 0, sizeof(px_seen));
+	fake_reset();
+	run_view_script(body_split_layout);
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(px_seen.ok[0]);
+	sw = px_seen.n[0];
+	sh = px_seen.n[1];
+	/* split_x defaults to the screen's centre */
+	mu_assert_int_eq(0, px_seen.r[0].x);
+	mu_assert_int_eq(0, px_seen.r[0].y);
+	mu_assert_int_eq(sw / 2, px_seen.r[0].width);
+	mu_assert_int_eq(sh, px_seen.r[0].height);
+	mu_assert_int_eq(sw / 2, px_seen.r[1].x);
+	mu_assert_int_eq(0, px_seen.r[1].y);
+	mu_assert_int_eq(sw - sw / 2, px_seen.r[1].width);
+	mu_assert_int_eq(sh, px_seen.r[1].height);
+	mu_check(px_seen.ok[1]);
+	mu_check(px_seen.ok[2]);
+	mu_check(px_seen.ok[3]);
+	mu_assert_int_eq(1, px_seen.n[2]);
+	mu_assert_int_eq(0, px_seen.n[3]);
+	/* two columns of (16, 16, 16) at the proxy view's left edge, every row */
+	mu_assert_int_eq(0, px_seen.n[4]);
+	mu_check(px_seen.ok[4]);
+	mu_check(px_seen.px[0] == SMODE_DIVIDER_RGB);
+	mu_check(px_seen.px[1] == SMODE_DIVIDER_RGB);
+	mu_check(px_seen.px[2] == FAKE_RGB);
+	mu_check(px_seen.ok[5]);
+	mu_check(px_seen.ok[6]);
+	mu_assert_int_eq(0, px_seen.r[2].x);
+	mu_assert_int_eq(sw, px_seen.r[2].width);
+	mu_assert_int_eq(sh, px_seen.r[2].height);
+	mu_check(px_seen.px[3] == FAKE_RGB);
+}
+
+static void body_render_rect(PocoActivation* activation)
+{
+	const AniModeViewService* svc;
+	uint32_t* direct;
+	UBYTE* ref;
+	Rectangle r;
+	Wndo* p;
+
+	(void)activation;
+	if (!begin_layout_with_fake_ops(SMODE_LAYOUT_SPLIT, 2) || (p = proxyview()) == NULL ||
+		smode_view_buffers(SMODE_VIEW_PROXY, &direct, &ref) < Success) {
+		return;
+	}
+	svc = view_service();
+	smode_redraw(SMODE_VIEW_PROXY);
+	/* the module draws right of the divider: two columns in, two narrower */
+	px_seen.ok[0] = fake.render_kind[SMODE_VIEW_PROXY] == 1 && fake.kind == SMODE_VIEW_PROXY &&
+					fake.view == SMODE_VIEW_PROXY && fake.tx_null_kind[SMODE_VIEW_PROXY];
+	px_seen.ok[1] = fake.out_kind[SMODE_VIEW_PROXY].pixels == direct + 2;
+	px_seen.n[0] = fake.out_kind[SMODE_VIEW_PROXY].width;
+	px_seen.n[1] = fake.out_kind[SMODE_VIEW_PROXY].height;
+	px_seen.n[2] = fake.out_kind[SMODE_VIEW_PROXY].pitch;
+	px_seen.n[3] = p->width;
+	px_seen.n[4] = p->height;
+	/* and the service gives the module that rectangle (ObjFrame's aspect) */
+	memset(&r, 0, sizeof(r));
+	svc->get_view_rect(SMODE_VIEW_PROXY, &r);
+	px_seen.r[0] = r;
+	px_seen.n[5] = p->behind.x;
+	/* ModeGetViewRect is still the window */
+	smode_view_rect(SMODE_VIEW_PROXY, &px_seen.r[1]);
+	/* the texture view's rectangle is its window */
+	svc->get_view_rect(SMODE_VIEW_TEXTURE, &px_seen.r[2]);
+	px_seen.n[6] = texview()->width;
+	/* in the proxy layout there is no divider: all of the view */
+	fake_reset();
+	if (smode_set_layout(SMODE_LAYOUT_PROXY) < Success || (p = proxyview()) == NULL ||
+		smode_view_buffers(SMODE_VIEW_PROXY, &direct, &ref) < Success) {
+		return;
+	}
+	px_seen.ok[2] = fake.render_kind[SMODE_VIEW_PROXY] == 1 &&
+					fake.out_kind[SMODE_VIEW_PROXY].pixels == direct &&
+					fake.out_kind[SMODE_VIEW_PROXY].width == p->width;
+	svc->get_view_rect(SMODE_VIEW_PROXY, &px_seen.r[3]);
+	px_seen.n[7] = p->width;
+}
+
+MU_TEST(module_render_rect_excludes_the_divider)
+{
+	mu_check(begin());
+	memset(&px_seen, 0, sizeof(px_seen));
+	fake_reset();
+	run_view_script(body_render_rect);
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(px_seen.ok[0]);
+	mu_check(px_seen.ok[1]);
+	mu_assert_int_eq(px_seen.n[3] - 2, px_seen.n[0]);
+	mu_assert_int_eq(px_seen.n[4], px_seen.n[1]);
+	mu_assert_int_eq(px_seen.n[3], px_seen.n[2]);
+	mu_assert_int_eq(px_seen.n[5] + 2, px_seen.r[0].x);
+	mu_assert_int_eq(0, px_seen.r[0].y);
+	mu_assert_int_eq(px_seen.n[3] - 2, px_seen.r[0].width);
+	mu_assert_int_eq(px_seen.n[4], px_seen.r[0].height);
+	mu_assert_int_eq(px_seen.n[5], px_seen.r[1].x);
+	mu_assert_int_eq(px_seen.n[3], px_seen.r[1].width);
+	mu_assert_int_eq(px_seen.n[6], px_seen.r[2].width);
+	mu_check(px_seen.ok[2]);
+	mu_assert_int_eq(0, px_seen.r[3].x);
+	mu_assert_int_eq(px_seen.n[7], px_seen.r[3].width);
+}
+
+static void body_idle_proxy(PocoActivation* activation)
+{
+	uint32_t* direct;
+	UBYTE* ref;
+	UBYTE* idx;
+	UBYTE* cls;
+	UBYTE* vis;
+	GoldenFrame f;
+	Wndo* p;
+	int x, y;
+
+	(void)activation;
+	if (!begin_layout_with_fake_ops(SMODE_LAYOUT_PROXY, 2) || (p = proxyview()) == NULL ||
+		smode_view_buffers(SMODE_VIEW_PROXY, &direct, &ref) < Success) {
+		return;
+	}
+	smode_redraw(SMODE_VIEW_PROXY);
+	idx = malloc((size_t)p->width);
+	cls = malloc((size_t)p->width);
+	vis = malloc((size_t)p->width);
+	if (idx == NULL || cls == NULL || vis == NULL) {
+		free(idx);
+		free(cls);
+		free(vis);
+		return;
+	}
+	memset(&f, 0, sizeof(f));
+	px_seen.ok[0] = golden_capture_screen(&f) == 0;
+	px_seen.ok[1] = true;
+	for (y = 0; y < p->height; y++) {
+		pj_get_hseg(p, idx, 0, (Coor)y, p->width);
+		wndo_get_class_hseg(p, cls, 0, (Coor)y, p->width);
+		wndo_visible_row(p, (Coor)y, vis);
+		for (x = 0; x < p->width; x++) {
+			/* the index plane and ref hold one fill, picture class */
+			if (idx[x] != ref[0] || ref[(size_t)y * p->width + x] != ref[0] ||
+				cls[x] != PJ_CLASS_PIC) {
+				px_seen.ok[1] = false;
+			}
+			if (px_seen.ok[0] && vis[x]) {
+				px_seen.visible++;
+				if (screen_rgb(&f, p->behind.x + x, p->behind.y + y) !=
+					direct[(size_t)y * p->width + x]) {
+					px_seen.mismatches++;
+				}
+			}
+		}
+	}
+	if (px_seen.ok[0]) {
+		golden_frame_free(&f);
+	}
+	free(idx);
+	free(cls);
+	free(vis);
+	px_seen.n[0] = p->width * p->height;
+}
+
+MU_TEST(idle_proxy_view_presents_only_direct)
+{
+	mu_check(begin());
+	memset(&px_seen, 0, sizeof(px_seen));
+	fake_reset();
+	run_view_script(body_idle_proxy);
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(px_seen.ok[0]);
+	mu_check(px_seen.ok[1]);
+	/* most of the view is on top (the menus float over the rest) */
+	mu_check(px_seen.visible > px_seen.n[0] / 2);
+	mu_assert_int_eq(0, px_seen.mismatches);
+}
+
+static void body_proxy_click(PocoActivation* activation)
+{
+	Wndo* p;
+	int x, y;
+
+	(void)activation;
+	set_global_int("start_layout", SMODE_LAYOUT_SPLIT);
+	set_global_int("start_scale", 2);
+	body_begin = smode_begin(act);
+	if (body_begin < Success || (p = proxyview()) == NULL || !point_on(p, &x, &y)) {
+		return;
+	}
+	in.view = p;
+	in.vx = x - p->behind.x;
+	in.vy = y - p->behind.y;
+	/* a plain pen-down: no Alt, paint on for the texture view */
+	add_click(x, y, SDL_KMOD_NONE);
+	run_loop(x, y);
+}
+
+MU_TEST(pen_down_in_proxy_view_reaches_mode_click)
+{
+	mu_check(begin());
+	memset(&in, 0, sizeof(in));
+	use_probe_tool();
+	run_view_script(body_proxy_click);
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(in.view != NULL);
+	mu_assert_int_eq(0, tool.calls); /* no painting in the proxy view yet */
+	mu_assert_int_eq(1, in.clicks);
+	mu_assert_int_eq(SMODE_VIEW_PROXY, in.cview);
+	mu_assert_int_eq(in.vx, in.cx); /* relative to the proxy view's window */
+	mu_assert_int_eq(in.vy, in.cy);
+	mu_assert_int_eq(SMODE_BUTTON_PEN, in.cbuttons);
+	mu_assert_int_eq(0, in.cmods);
+}
+
+/* Live refresh: the proxy view follows texels painted in the texture view
+ * while the tool is still running, at most every SMODE_LIVE_REFRESH_MS. */
+static void body_live_idle(PocoActivation* activation)
+{
+	long now;
+	int i;
+
+	(void)activation;
+	if (!begin_layout_with_fake_ops(SMODE_LAYOUT_SPLIT, 2)) {
+		return;
+	}
+	now = pj_clock_1000() + 1000;
+	/* nothing changed: no tick renders, however late */
+	px_seen.ok[0] = !smode_views_live_refresh(now);
+	for (i = 0; i < 8; i++) {
+		check_waitasks();
+	}
+	px_seen.n[0] = fake.render + fake.texture_changed + fake.frame_changed;
+	/* nor does a drain with nothing for the views (an ink change) */
+	smode_invalidate(SMODE_DIRTY_INK);
+	smode_drain();
+	px_seen.n[1] = fake.render;
+	/* a texel painted: the next tick reports it and renders the proxy only */
+	tool_dot(8, 8);
+	smode_set_in_tool(true);
+	px_seen.ok[1] = smode_views_live_refresh(now);
+	px_seen.n[2] = fake.render_kind[SMODE_VIEW_PROXY];
+	px_seen.n[3] = fake.render_kind[SMODE_VIEW_TEXTURE];
+	px_seen.ok[2] = fake.order_n == 2 && fake.order[0] == 'T' && fake.order[1] == 'R';
+	px_seen.r[0] = fake.rect;
+	/* another texel within 33 ms: held back; at 33 ms: rendered */
+	smode_set_in_tool(false);
+	tool_dot(20, 12);
+	smode_set_in_tool(true);
+	px_seen.ok[3] = !smode_views_live_refresh(now + SMODE_LIVE_REFRESH_MS - 1);
+	px_seen.n[4] = fake.render_kind[SMODE_VIEW_PROXY];
+	px_seen.ok[4] = smode_views_live_refresh(now + SMODE_LIVE_REFRESH_MS);
+	px_seen.n[5] = fake.render_kind[SMODE_VIEW_PROXY];
+	px_seen.r[1] = fake.rect;
+	/* nothing since: the next tick does nothing */
+	px_seen.ok[5] = !smode_views_live_refresh(now + 10 * SMODE_LIVE_REFRESH_MS);
+	smode_set_in_tool(false);
+	/* the drain after the stroke: no texel is news to the module or the
+	 * proxy, so only the texture view (its ref) is re-rendered */
+	fake_reset();
+	smode_invalidate(SMODE_DIRTY_PIXELS);
+	smode_drain();
+	px_seen.n[6] = fake.texture_changed;
+	px_seen.n[7] = fake.render_kind[SMODE_VIEW_TEXTURE];
+	px_seen.n[8] = fake.render_kind[SMODE_VIEW_PROXY];
+	/* a frame change re-renders both */
+	fake_reset();
+	smode_invalidate(SMODE_DIRTY_FRAME);
+	smode_drain();
+	px_seen.n[9] = fake.render_kind[SMODE_VIEW_TEXTURE];
+	px_seen.n[10] = fake.render_kind[SMODE_VIEW_PROXY];
+}
+
+MU_TEST(live_refresh_does_not_run_when_nothing_changed)
+{
+	mu_check(begin());
+	memset(&px_seen, 0, sizeof(px_seen));
+	fake_reset();
+	run_view_script(body_live_idle);
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(px_seen.ok[0]);
+	mu_assert_int_eq(0, px_seen.n[0]);
+	mu_assert_int_eq(0, px_seen.n[1]);
+	mu_check(px_seen.ok[1]);
+	mu_assert_int_eq(1, px_seen.n[2]);
+	mu_assert_int_eq(0, px_seen.n[3]);
+	mu_check(px_seen.ok[2]);
+	mu_assert_int_eq(8, px_seen.r[0].x);
+	mu_assert_int_eq(8, px_seen.r[0].y);
+	mu_assert_int_eq(1, px_seen.r[0].width);
+	mu_check(px_seen.ok[3]);
+	mu_assert_int_eq(1, px_seen.n[4]);
+	mu_check(px_seen.ok[4]);
+	mu_assert_int_eq(2, px_seen.n[5]);
+	mu_assert_int_eq(20, px_seen.r[1].x);
+	mu_assert_int_eq(12, px_seen.r[1].y);
+	mu_check(px_seen.ok[5]);
+	mu_assert_int_eq(0, px_seen.n[6]);
+	mu_assert_int_eq(1, px_seen.n[7]);
+	mu_assert_int_eq(0, px_seen.n[8]);
+	mu_assert_int_eq(1, px_seen.n[9]);
+	mu_assert_int_eq(1, px_seen.n[10]);
 }
 
 /*----------------------------------------------------------------------------
@@ -3356,6 +3803,11 @@ MU_TEST_SUITE(smode_view_suite)
 	MU_RUN_TEST(frame_seek_calls_frame_changed_before_mode_refresh);
 	MU_RUN_TEST(ops_are_unregistered_at_session_end);
 	MU_RUN_TEST(script_drawing_reaches_the_service_only_through_mode_invalidate);
+	MU_RUN_TEST(split_layout_puts_texture_left_proxy_right_with_divider_columns);
+	MU_RUN_TEST(module_render_rect_excludes_the_divider);
+	MU_RUN_TEST(idle_proxy_view_presents_only_direct);
+	MU_RUN_TEST(pen_down_in_proxy_view_reaches_mode_click);
+	MU_RUN_TEST(live_refresh_does_not_run_when_nothing_changed);
 #ifdef OBJPAINT_POE
 	MU_RUN_TEST(objpaint_registers_view_ops_when_the_service_exists);
 #endif

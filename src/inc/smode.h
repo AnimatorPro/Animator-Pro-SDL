@@ -200,17 +200,28 @@ int smode_string(const char* key, char* buf, int size);
  * menu-loop key handlers do; true if the key was used. */
 bool smode_keys(void);
 
-/* Views (smodeview.c).  A view is a window covering the screen, below the
- * menus and above the pencel, which stays open (and paintable) under it.
- * The texture view shows the pencel through the zoom machinery
- * (zoom_attach_view) and runs the current pen tool on a pen-down; with Alt
- * held, or paint off for the view, the pen-down goes to mode_click
- * instead.  Values match mode.h's MODE_LAYOUT_*, MODE_VIEW_*, MODE_SHIFT
- * ... and MODE_BUTTON_*. */
+/* Views (smodeview.c).  A view is a window below the menus and above the
+ * pencel, which stays open (and paintable) under it.  The texture view
+ * shows the pencel through the zoom machinery (zoom_attach_view) and runs
+ * the current pen tool on a pen-down; with Alt held, or paint off for the
+ * view, the pen-down goes to mode_click instead.  The proxy view shows the
+ * module's picture of the model: its window holds one fill index, so all
+ * of it shows the picture, and every pen-down goes to mode_click.  Values
+ * match mode.h's MODE_LAYOUT_*, MODE_VIEW_*, MODE_SHIFT ... and
+ * MODE_BUTTON_*.
+ *
+ * Layouts: TEXTURE, the texture view covering the screen; PROXY, the proxy
+ * view covering it; SPLIT, the texture view left of split_x (the screen's
+ * centre) and the proxy view right of it.  In SPLIT the first
+ * SMODE_DIVIDER_COLS columns of the proxy view's picture are the divider,
+ * drawn by the host in SMODE_DIVIDER_RGB; the module renders the rest. */
 #define SMODE_LAYOUT_NONE 0
 #define SMODE_LAYOUT_TEXTURE 1
-#define SMODE_LAYOUT_PROXY 2 /* not built yet: Err_unimpl */
-#define SMODE_LAYOUT_SPLIT 3 /* not built yet: Err_unimpl */
+#define SMODE_LAYOUT_PROXY 2
+#define SMODE_LAYOUT_SPLIT 3
+
+#define SMODE_DIVIDER_COLS 2
+#define SMODE_DIVIDER_RGB 0x101010u
 
 #define SMODE_VIEW_TEXTURE 0
 #define SMODE_VIEW_PROXY 1
@@ -227,9 +238,9 @@ struct rectangle;
 struct wndo;
 
 /* ModeSetLayout(): close the views and open the layout's.  The menus are
- * not touched.  Sets SMODE_DIRTY_LAYOUT when the layout changes.
- * Err_uninit outside a session, Err_bad_input for an unknown layout,
- * Err_unimpl for PROXY and SPLIT. */
+ * not touched; the texture view's zoom and the module's camera carry over.
+ * Sets SMODE_DIRTY_LAYOUT when the layout changes.  Err_uninit outside a
+ * session, Err_bad_input for an unknown layout. */
 Errcode smode_set_layout(int layout);
 int smode_layout(void);
 
@@ -259,7 +270,8 @@ Errcode smode_set_paint(int view, bool enabled);
 bool smode_paint(int view);
 
 /* ModeRedraw(): redraw view now: its window, then its picture and ref
- * (smode_view_refresh). */
+ * (smode_view_refresh).  Synchronous: a proxy view is rendered before it
+ * returns. */
 Errcode smode_redraw(int view);
 
 /* A view's true-colour picture.  Each open view has two view-sized buffers
@@ -272,10 +284,11 @@ Errcode smode_view_buffers(int view, uint32_t** direct, UBYTE** ref);
 
 /* Render view's picture and copy its window into ref.  With no module the
  * built-in renderer runs: the window through the screen palette inside the
- * texture, SMODE_SURROUND_RGB around it.  Done when the view opens, on a
- * pan or zoom, on ModeRedraw and when an event's dirty bits are drained
- * (after a tool returns, an undo, a frame change); only from an event
- * handler, where no self-drawn cursor is up. */
+ * texture, SMODE_SURROUND_RGB around it (all of a proxy view).  The divider
+ * is drawn over the result.  Done when the view opens, on a pan or zoom, on
+ * ModeRedraw and when a drain finds the view's input changed (texels, the
+ * frame or its colours, overlays); only from an event handler, where no
+ * self-drawn cursor is up. */
 #define SMODE_SURROUND_RGB 0x303030u
 Errcode smode_view_refresh(int view);
 void smode_views_refresh(void);
@@ -291,12 +304,19 @@ void smode_views_refresh(void);
  *
  * With ops registered a view's picture comes from ops->render instead of the
  * built-in renderer.  After every event the drain (smode_drain) first calls
- * texture_changed with the pencel rectangle changed since the last drain:
+ * texture_changed with the pencel rectangle changed since the last report:
  * what the texture view's zoom mirror saw, or the whole pencel after an
  * undo, a redo, a frame change, ModeInvalidate(MODE_DIRTY_PIXELS) or
  * smode_texture_changed(NULL); then frame_changed on SMODE_DIRTY_FRAME or
- * _CMAP; then it re-renders the views, then mode_refresh.  Right after
+ * _CMAP; then it re-renders the views whose input changed, then
+ * mode_refresh.  A texel change, a frame or colour-map change,
+ * SMODE_DIRTY_OVERLAY and set_ops re-render every view; a pan or zoom
+ * re-renders the texture view, ModeRedraw the view named.  Right after
  * set_ops the next drain reports the whole pencel and the frame.
+ *
+ * Live refresh: while the proxy view is open a wait task
+ * (smode_views_live_refresh) shows texels painted in the texture view on
+ * the model during the stroke, at most every SMODE_LIVE_REFRESH_MS.
  *
  * Ops are plain C calls, made at any time (inside a callback too) and never
  * into Poco.  No op is handed display colours to interpret, and none reads
@@ -360,7 +380,10 @@ typedef struct AniModeViewService {
 	/* Register ops (copied by pointer: keep it alive) and ud; NULL ops to
 	 * unregister.  Err_uninit outside a session. */
 	Errcode (*set_ops)(const AniModeViewOps* ops, void* ud);
-	/* smode_view_rect: all zero if the view is not open. */
+	/* The rectangle, in screen coordinates, that render's out covers:
+	 * the view's window (smode_view_rect), less the divider's columns on
+	 * the left of a proxy view in the split layout.  All zero if the view
+	 * is not open. */
 	void (*get_view_rect)(int view, Rectangle* out);
 } AniModeViewService;
 
@@ -377,8 +400,17 @@ void smode_texture_changed(const Rectangle* rect);
 
 /* The drain's view work (smode_drain, before mode_refresh): tell the
  * service what changed since the last drain, given the dirty bits about to
- * be handed out, then re-render the views if anything did. */
+ * be handed out, then re-render the views whose input changed. */
 void smode_views_drain(unsigned dirty);
+
+/* The live refresh's wait task, at time now (pj_clock_1000): if the proxy
+ * view is open with a module's render op, SMODE_LIVE_REFRESH_MS have passed
+ * since it last rendered, and texels have changed (the zoom mirror's dirty
+ * rectangle, or a reported change) with no frame change pending, report
+ * them with texture_changed and render the proxy view's picture.  Only
+ * native ops are called and only direct is written.  True if it rendered. */
+#define SMODE_LIVE_REFRESH_MS 33
+bool smode_views_live_refresh(long now);
 
 /* GetModifiers(): SMODE_SHIFT | SMODE_CTRL | SMODE_ALT of the current
  * input. */
@@ -388,6 +420,10 @@ int smode_modifiers(void);
  * goes to mode_click (Alt, or paint off).  A pen-down outside the
  * texture's rectangle does not paint. */
 int smode_texview_doit(void* wndo);
+
+/* The proxy view's doit: a pen-down goes to mode_click, x, y relative to
+ * the view's window. */
+int smode_proxy_doit(void* wndo);
 
 /* Session glue: smode_views_begin() as the session opens (layout NONE,
  * scale 1 at 0,0, texture paint on); smode_views_end() closes the views

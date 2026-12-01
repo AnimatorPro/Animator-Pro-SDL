@@ -12,8 +12,9 @@
  * The builtins load a model (op_obj.c) and move its textures in and out of
  * the FLIC's frames (op_texture.c): one frame per texture, all of one size.
  *
- * The view ops draw the texture view (op_view.c); the 3D ones are stubs for
- * now.  They are plain C and never call into Poco. */
+ * The view ops draw the texture view and the 3D view (op_view.c,
+ * op_raster.c); the painting ones are stubs for now.  They are plain C and
+ * never call into Poco. */
 #include "op_module.h"
 
 #include <stddef.h>
@@ -34,6 +35,7 @@ static struct {
 	bool attached;              /* our ops were registered with the service */
 	OpModel model;              /* the loaded model, empty when there is none */
 	OpView view;                /* the active texture and the view options */
+	OpRaster raster;            /* the 3D view's buffers */
 } op_mod;
 
 struct OpModel* op_module_model(void)
@@ -49,8 +51,8 @@ struct OpView* op_module_view(void)
 /*----------------------------------------------------------------------------
  * View ops
  *
- * render, texture_changed and frame_changed keep and draw the texture view
- * (op_view.c); the 3D ops are stubs still.
+ * render, texture_changed and frame_changed keep and draw the views
+ * (op_view.c); the 3D painting ops are stubs still.
  *--------------------------------------------------------------------------*/
 
 static void op_render(void* ud, int view, int kind, const AniModeDirect* out,
@@ -658,15 +660,12 @@ static int obj_set_state(char* state)
 
 static void scene_sphere(OpSphere* s)
 {
-	const OpModel* m = model();
-	OpVec3 zero = op_v3(0.0f, 0.0f, 0.0f);
-
-	if (m->tri_count == 0 || !op_camera_box_sphere(m->bmin, m->bmax, op_mod.view.up_y, s)) {
-		op_camera_box_sphere(zero, zero, false, s);
-	}
+	op_view_scene_sphere(&op_mod.view, model(), s);
 }
 
-/* The view's size from the service, 0 x 0 without one or a session. */
+/* The view's size from the service, 0 x 0 without one or a session: the
+ * rectangle render draws (the split layout's divider left out), so framing
+ * fits the aspect the picture has. */
 static void view_size(int view, int* w, int* h)
 {
 	const AniModeViewService* svc = view_service();
@@ -884,6 +883,8 @@ static PocoStatus op_initialize(const PocoModuleHost* host, void** out_module_da
 	op_mod.host = host;
 	op_mod.attached = false;
 	op_view_init(&op_mod.view);
+	op_raster_init(&op_mod.raster);
+	op_mod.view.raster = &op_mod.raster;
 	if (out_module_data != NULL) {
 		*out_module_data = &op_mod;
 	}
@@ -901,6 +902,7 @@ static void op_cleanup(void* module_data)
 	op_mod.attached = false;
 	op_mod.host = NULL;
 	op_model_free(&op_mod.model);
+	op_raster_free(&op_mod.raster);
 	op_view_init(&op_mod.view);
 }
 

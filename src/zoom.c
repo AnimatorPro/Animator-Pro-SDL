@@ -213,29 +213,31 @@ static struct {
 	Rectangle dirty;
 } zview;
 
-/* Add the pencel rectangle x, y, w, h, clipped to vl.zrect, to an attached
- * view's dirty rectangle. */
+/* Add the pencel rectangle x, y, w, h, clipped to the pencel, to an
+ * attached view's dirty rectangle.  Writes the view does not show count
+ * too: the rectangle is the texels changed, which a native view module
+ * keeps a copy of and a 3D view may show anywhere. */
 static void zview_note_dirty(Coor x, Coor y, Coor w, Coor h)
 {
 	Coor x1 = x + w;
 	Coor y1 = y + h;
-	Coor zx1 = vl.zrect.x + vl.zrect.width;
-	Coor zy1 = vl.zrect.y + vl.zrect.height;
+	Coor px1 = vb.pencel != NULL ? vb.pencel->width : 0;
+	Coor py1 = vb.pencel != NULL ? vb.pencel->height : 0;
 
 	if (!zview.attached) {
 		return;
 	}
-	if (x < vl.zrect.x) {
-		x = vl.zrect.x;
+	if (x < 0) {
+		x = 0;
 	}
-	if (y < vl.zrect.y) {
-		y = vl.zrect.y;
+	if (y < 0) {
+		y = 0;
 	}
-	if (x1 > zx1) {
-		x1 = zx1;
+	if (x1 > px1) {
+		x1 = px1;
 	}
-	if (y1 > zy1) {
-		y1 = zy1;
+	if (y1 > py1) {
+		y1 = py1;
 	}
 	if (x1 <= x || y1 <= y) {
 		return;
