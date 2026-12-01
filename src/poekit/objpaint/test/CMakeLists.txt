@@ -9,6 +9,7 @@ add_executable(objpaint_unit
     test_frames.c
     test_view.c
     test_export.c
+    test_raster.c
     ../op_module.c
     ../op_file.c
     ../op_text.c
@@ -20,7 +21,14 @@ add_executable(objpaint_unit
     ../op_texture.c
     ../op_view.c
     ../op_export.c
+    ../op_raster.c
 )
+# As the module: the rasterizer goldens hold on every target.
+if(MSVC)
+    target_compile_options(objpaint_unit PRIVATE /fp:precise)
+else()
+    target_compile_options(objpaint_unit PRIVATE -ffp-contract=off)
+endif()
 if(NOT MSVC)
     set_source_files_properties(../op_stb.c PROPERTIES COMPILE_OPTIONS "-fwrapv")
     # test_image.c compiles stb_image_write for its fixtures; its JPEG bit
@@ -37,6 +45,7 @@ target_include_directories(objpaint_unit PRIVATE
 )
 target_compile_definitions(objpaint_unit PRIVATE
     OBJPAINT_TEST_DIR="${CMAKE_CURRENT_BINARY_DIR}/objpaint_test_files"
+    OBJPAINT_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden"
 )
 target_link_libraries(objpaint_unit PRIVATE Poco::poco gfxlib raster trdutil)
 if(UNIX)

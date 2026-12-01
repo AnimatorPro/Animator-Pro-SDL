@@ -769,7 +769,8 @@ MU_TEST(objpaint_state_is_written_at_exit_and_resume_skips_the_import)
 	mu_check(strncmp(gvar("$objpaint.tex.1"), "0 1 0 0 0 ", 10) == 0); /* alpha on */
 	mu_check(ends_with(gvar("$objpaint.tex.1"), "/b.bmp"));
 	mu_assert_string_eq("", gvar("$objpaint.tex.2"));
-	mu_assert_string_eq("wire=1 wire_rgb=dcdcdc dot_rgb=ff0000 surround_rgb=303030",
+	mu_assert_string_eq("wire=1 wire_rgb=dcdcdc dot_rgb=ff0000 surround_rgb=303030 "
+						"backfaces=0 affine=0 grad_top=87ceeb grad_bottom=0047ab",
 						gvar("$objpaint.state"));
 
 	/* the next run: no model asked for, no import */
@@ -955,7 +956,8 @@ MU_TEST(objpaint_wireframe_item_toggles_the_overlay_and_its_checkmark)
 	mu_check(seen.ok[4]);
 	mu_assert_int_eq(0, seen.n[3]);
 	mu_check(!seen.ok[5]);
-	mu_assert_string_eq("wire=0 wire_rgb=dcdcdc dot_rgb=ff0000 surround_rgb=303030",
+	mu_assert_string_eq("wire=0 wire_rgb=dcdcdc dot_rgb=ff0000 surround_rgb=303030 "
+						"backfaces=0 affine=0 grad_top=87ceeb grad_bottom=0047ab",
 						gvar("$objpaint.state"));
 }
 

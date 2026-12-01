@@ -2,3 +2,4 @@
 pixi.lock merge=binary linguist-language=YAML linguist-generated=true
 tests/golden/*.gfr binary
 tests/golden/*.txt -text
+src/poekit/objpaint/test/golden/*.rgo binary

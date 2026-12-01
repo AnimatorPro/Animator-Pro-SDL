@@ -23,6 +23,19 @@ void op_view_init(OpView* v)
 	v->wire_rgb = OP_WIRE_RGB;
 	v->dot_rgb = OP_DOT_RGB;
 	v->surround_rgb = OP_SURROUND_RGB;
+	v->grad_top_rgb = OP_GRAD_TOP_RGB;
+	v->grad_bottom_rgb = OP_GRAD_BOTTOM_RGB;
+}
+
+void op_view_raster_opts(const OpView* v, const OpModel* m, OpRasterOpts* o)
+{
+	op_raster_default_opts(o);
+	o->flags = (v->backfaces ? OP_RASTER_BACKFACES : 0u) | (v->affine ? OP_RASTER_AFFINE : 0u);
+	o->grad_top = v->grad_top_rgb;
+	o->grad_bottom = v->grad_bottom_rgb;
+	if (v->active >= 0 && v->active < m->texture_count && m->textures[v->active].slot < OP_SLOT_COUNT) {
+		o->slot = m->textures[v->active].slot;
+	}
 }
 
 static bool rgb_value(double value, uint32_t* out)
@@ -46,6 +59,16 @@ Errcode op_view_set_option(OpView* v, int option, double value)
 			return rgb_value(value, &v->dot_rgb) ? Success : Err_bad_input;
 		case OBJ_OPT_SURROUND_RGB:
 			return rgb_value(value, &v->surround_rgb) ? Success : Err_bad_input;
+		case OBJ_OPT_BACKFACES:
+			v->backfaces = value != 0.0;
+			return Success;
+		case OBJ_OPT_AFFINE:
+			v->affine = value != 0.0;
+			return Success;
+		case OBJ_OPT_GRAD_TOP_RGB:
+			return rgb_value(value, &v->grad_top_rgb) ? Success : Err_bad_input;
+		case OBJ_OPT_GRAD_BOTTOM_RGB:
+			return rgb_value(value, &v->grad_bottom_rgb) ? Success : Err_bad_input;
 		default:
 			return Err_bad_input;
 	}
@@ -62,6 +85,14 @@ double op_view_get_option(const OpView* v, int option)
 			return (double)v->dot_rgb;
 		case OBJ_OPT_SURROUND_RGB:
 			return (double)v->surround_rgb;
+		case OBJ_OPT_BACKFACES:
+			return v->backfaces ? 1.0 : 0.0;
+		case OBJ_OPT_AFFINE:
+			return v->affine ? 1.0 : 0.0;
+		case OBJ_OPT_GRAD_TOP_RGB:
+			return (double)v->grad_top_rgb;
+		case OBJ_OPT_GRAD_BOTTOM_RGB:
+			return (double)v->grad_bottom_rgb;
 		default:
 			return -1.0;
 	}
@@ -80,9 +111,12 @@ Errcode op_view_get_state(const OpView* v, char* buf, int size)
 		return Err_bad_input;
 	}
 	buf[0] = '\0';
-	n = snprintf(s, sizeof(s), "wire=%d wire_rgb=%06lx dot_rgb=%06lx surround_rgb=%06lx",
+	n = snprintf(s, sizeof(s),
+				 "wire=%d wire_rgb=%06lx dot_rgb=%06lx surround_rgb=%06lx backfaces=%d "
+				 "affine=%d grad_top=%06lx grad_bottom=%06lx",
 				 v->wire ? 1 : 0, (unsigned long)v->wire_rgb, (unsigned long)v->dot_rgb,
-				 (unsigned long)v->surround_rgb);
+				 (unsigned long)v->surround_rgb, v->backfaces ? 1 : 0, v->affine ? 1 : 0,
+				 (unsigned long)v->grad_top_rgb, (unsigned long)v->grad_bottom_rgb);
 	if (n < 0 || n >= size) {
 		return Err_too_big;
 	}
@@ -118,6 +152,10 @@ Errcode op_view_set_state(OpView* v, const char* state)
 		{"wire_rgb", OBJ_OPT_WIRE_RGB},
 		{"dot_rgb", OBJ_OPT_DOT_RGB},
 		{"surround_rgb", OBJ_OPT_SURROUND_RGB},
+		{"backfaces", OBJ_OPT_BACKFACES},
+		{"affine", OBJ_OPT_AFFINE},
+		{"grad_top", OBJ_OPT_GRAD_TOP_RGB},
+		{"grad_bottom", OBJ_OPT_GRAD_BOTTOM_RGB},
 	};
 	OpView next;
 	const char* p = state;
@@ -153,7 +191,8 @@ Errcode op_view_set_state(OpView* v, const char* state)
 			if (strlen(keys[i].key) != klen || memcmp(keys[i].key, word, klen) != 0) {
 				continue;
 			}
-			if (keys[i].option == OBJ_OPT_WIRE) {
+			if (keys[i].option == OBJ_OPT_WIRE || keys[i].option == OBJ_OPT_BACKFACES ||
+				keys[i].option == OBJ_OPT_AFFINE) {
 				if (!state_number(eq + 1, vlen, 10, &value) || value > 1) {
 					return Err_bad_input;
 				}

@@ -736,7 +736,9 @@ MU_TEST(view_state_string_round_trips_and_skips_unknown_words)
 	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_WIRE, 0.0));
 	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_WIRE_RGB, (double)0x123456));
 	mu_assert_int_eq(Success, op_view_get_state(&view, buf, sizeof(buf)));
-	mu_assert_string_eq("wire=0 wire_rgb=123456 dot_rgb=ff0000 surround_rgb=303030", buf);
+	mu_assert_string_eq("wire=0 wire_rgb=123456 dot_rgb=ff0000 surround_rgb=303030 backfaces=0 "
+						"affine=0 grad_top=87ceeb grad_bottom=0047ab",
+						buf);
 	op_view_init(&other);
 	mu_assert_int_eq(Success, op_view_set_state(&other, buf));
 	mu_check(op_view_get_option(&other, OBJ_OPT_WIRE) == 0.0);
@@ -752,6 +754,48 @@ MU_TEST(view_state_string_round_trips_and_skips_unknown_words)
 	mu_assert_int_eq(Err_too_big, op_view_get_state(&view, buf, 10));
 }
 
+/* The 3D view's options: back faces culled, perspective mapping and the
+ * design's gradient by default; set, read back, kept in the state string,
+ * and handed to the rasterizer with the active texture's slot. */
+MU_TEST(view_3d_options_have_defaults_and_feed_the_rasterizer)
+{
+	char buf[OP_STATE_SIZE];
+	OpRasterOpts o;
+	OpView other;
+
+	mu_check(op_view_get_option(&view, OBJ_OPT_BACKFACES) == 0.0);
+	mu_check(op_view_get_option(&view, OBJ_OPT_AFFINE) == 0.0);
+	mu_check(op_view_get_option(&view, OBJ_OPT_GRAD_TOP_RGB) == (double)0x87CEEB);
+	mu_check(op_view_get_option(&view, OBJ_OPT_GRAD_BOTTOM_RGB) == (double)0x0047AB);
+	tri_model();
+	op_view_raster_opts(&view, &model, &o);
+	mu_assert_int_eq(0, (int)o.flags);
+	mu_assert_int_eq(OP_SLOT_KD, o.slot);
+	mu_assert_int_eq(0x87CEEB, (int)o.grad_top);
+	mu_assert_int_eq(0x0047AB, (int)o.grad_bottom);
+
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_BACKFACES, 1.0));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_AFFINE, 1.0));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_GRAD_TOP_RGB, (double)0x010203));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_GRAD_BOTTOM_RGB, (double)0xA0B0C0));
+	mu_assert_int_eq(Err_bad_input, op_view_set_option(&view, OBJ_OPT_GRAD_TOP_RGB, -1.0));
+	model.textures[0].slot = OP_SLOT_KS;
+	op_view_raster_opts(&view, &model, &o);
+	mu_assert_int_eq((int)(OP_RASTER_BACKFACES | OP_RASTER_AFFINE), (int)o.flags);
+	mu_assert_int_eq(OP_SLOT_KS, o.slot);
+	mu_assert_int_eq(0x010203, (int)o.grad_top);
+	mu_assert_int_eq(0xA0B0C0, (int)o.grad_bottom);
+
+	mu_assert_int_eq(Success, op_view_get_state(&view, buf, sizeof(buf)));
+	op_view_init(&other);
+	mu_assert_int_eq(Success, op_view_set_state(&other, buf));
+	mu_check(op_view_get_option(&other, OBJ_OPT_BACKFACES) == 1.0);
+	mu_check(op_view_get_option(&other, OBJ_OPT_AFFINE) == 1.0);
+	mu_check(op_view_get_option(&other, OBJ_OPT_GRAD_TOP_RGB) == (double)0x010203);
+	mu_check(op_view_get_option(&other, OBJ_OPT_GRAD_BOTTOM_RGB) == (double)0xA0B0C0);
+	mu_assert_int_eq(Err_bad_input, op_view_set_state(&other, "affine=2"));
+}
+
 MU_TEST_SUITE(view_unit_suite)
 {
 	MU_SUITE_CONFIGURE(&view_setup, &view_teardown);
@@ -761,6 +805,7 @@ MU_TEST_SUITE(view_unit_suite)
 	MU_RUN_TEST(render_clean_draws_no_wire_or_dots);
 	MU_RUN_TEST(view_options_have_the_design_defaults_and_refuse_bad_values);
 	MU_RUN_TEST(view_state_string_round_trips_and_skips_unknown_words);
+	MU_RUN_TEST(view_3d_options_have_defaults_and_feed_the_rasterizer);
 }
 
 MU_TEST_SUITE(view_ops_suite)

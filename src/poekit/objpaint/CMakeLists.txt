@@ -7,8 +7,15 @@ include("${CMAKE_SOURCE_DIR}/src/ani_poco/AniPocoPoeLibrary.cmake")
 
 ani_add_poe_library(objpaint
     SOURCES op_module.c op_file.c op_text.c op_obj.c op_mtl.c op_island.c
-        op_image.c op_stb.c op_texture.c op_view.c op_export.c
+        op_image.c op_stb.c op_texture.c op_view.c op_export.c op_raster.c
 )
+# The rasterizer's output must be the same on every target (its goldens are
+# compared byte for byte): no fused multiply-add, IEEE semantics.
+if(MSVC)
+    target_compile_options(objpaint PRIVATE /fp:precise)
+else()
+    target_compile_options(objpaint PRIVATE -ffp-contract=off)
+endif()
 # stb_image's JPEG IDCT can overflow int on corrupt data; make that wrap, as
 # it does under MSVC, rather than leave it undefined.
 if(NOT MSVC)
