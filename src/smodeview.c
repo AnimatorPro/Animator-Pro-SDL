@@ -4,18 +4,35 @@
  * The texture view shows the pencel through the zoom machinery: it is
  * attached in place of the zoom window (zoom_attach_view), so every tool and
  * ink that works in the zoom window works in it.  The pencel stays open
- * underneath, its pixels in the view's backing store. */
+ * underneath, its pixels in the view's backing store.
+ *
+ * What a view shows is its true-colour picture (direct), composited by the
+ * presentation loop over the window's indices: where the window still
+ * holds the indices the picture was rendered over (ref), the picture
+ * shows; where paint has changed them since, the palette does (present.h). */
 
 #include <string.h>
 
 #include "errcodes.h"
 #include "input.h"
 #include "jimk.h"
+#include "memory.h"
 #include "pentools.h"
+#include "present.h"
 #include "rastcurs.h"
 #include "smode.h"
+#include "tagrast.h"
 #include "wndo.h"
 #include "zoom.h"
+
+/* A view's picture: view-sized, pitch the window's width. */
+typedef struct {
+	uint32_t* direct;
+	UBYTE* ref;
+	UBYTE* row; /* the presentation loop's visibility scratch */
+	Pj_present_view pv;
+	bool layered; /* pv is registered with the presentation loop */
+} View_picture;
 
 static struct {
 	int layout;
@@ -24,6 +41,7 @@ static struct {
 	bool attached;    /* the texture view is the zoom's window */
 	bool paint[SMODE_VIEW_COUNT];
 	Wndo* w[SMODE_VIEW_COUNT];
+	View_picture pic[SMODE_VIEW_COUNT];
 } views;
 
 static bool view_ok(int view)
@@ -53,7 +71,141 @@ static void texture_box(const Wndo* w, Rectangle* box)
 	box->y = (SHORT)((w->height - box->height) / 2);
 }
 
-/* Point the zoom at the texture view at views.scale and source. */
+/*----------------------------------------------------------------------------
+ * The true-colour picture
+ *--------------------------------------------------------------------------*/
+
+static void picture_visible_row(void* data, int vy, uint8_t* out)
+{
+	wndo_visible_row((Wndo*)data, (Coor)vy, out);
+}
+
+static void free_picture(int view)
+{
+	View_picture* p = &views.pic[view];
+
+	if (p->layered) {
+		pj_present_remove_view(&p->pv);
+	}
+	pj_gentle_free(p->direct);
+	pj_gentle_free(p->ref);
+	pj_gentle_free(p->row);
+	memset(p, 0, sizeof(*p));
+}
+
+/* Buffers for view's open window, registered with the presentation loop
+ * (empty until the first refresh, ref all 0 and direct black). */
+static Errcode alloc_picture(int view)
+{
+	View_picture* p = &views.pic[view];
+	Wndo* w = views.w[view];
+	size_t n = (size_t)w->width * w->height;
+
+	memset(p, 0, sizeof(*p));
+	p->direct = pj_zalloc(n * sizeof(uint32_t));
+	p->ref = pj_zalloc(n);
+	p->row = pj_zalloc(w->width);
+	if (p->direct == NULL || p->ref == NULL || p->row == NULL) {
+		free_picture(view);
+		return Err_no_memory;
+	}
+	p->pv.x = w->behind.x;
+	p->pv.y = w->behind.y;
+	p->pv.w = w->width;
+	p->pv.h = w->height;
+	p->pv.direct = p->direct;
+	p->pv.ref = p->ref;
+	p->pv.visible_row = picture_visible_row;
+	p->pv.visible_data = w;
+	p->pv.row = p->row;
+	if (pj_present_add_view(&p->pv) < 0) {
+		free_picture(view);
+		return Err_no_memory;
+	}
+	p->layered = true;
+	return Success;
+}
+
+/* The built-in renderer: the window through the screen palette inside the
+ * texture's rectangle, the surround outside it.  Reads ref, which holds the
+ * window's indices. */
+static void render_builtin(int view)
+{
+	View_picture* p = &views.pic[view];
+	Wndo* w = views.w[view];
+	const uint32_t* pal = pj_present_table(); /* the picture palette half */
+	Rectangle box;
+	int x, y;
+
+	box.x = box.y = box.width = box.height = 0;
+	if (view == SMODE_VIEW_TEXTURE && views.attached) {
+		texture_box(w, &box);
+	}
+	for (y = 0; y < w->height; y++) {
+		const UBYTE* rp = p->ref + (size_t)y * w->width;
+		uint32_t* dp = p->direct + (size_t)y * w->width;
+		bool rows_in = y >= box.y && y < box.y + box.height;
+
+		for (x = 0; x < w->width; x++) {
+			if (rows_in && x >= box.x && x < box.x + box.width) {
+				dp[x] = pal[rp[x]] & 0xFFFFFFu;
+			} else {
+				dp[x] = SMODE_SURROUND_RGB;
+			}
+		}
+	}
+}
+
+Errcode smode_view_refresh(int view)
+{
+	View_picture* p;
+	Wndo* w;
+	int y;
+
+	if (!view_ok(view)) {
+		return Err_bad_input;
+	}
+	w = views.w[view];
+	p = &views.pic[view];
+	if (w == NULL || p->ref == NULL) {
+		return Err_not_found;
+	}
+	for (y = 0; y < w->height; y++) {
+		pj_get_hseg(w, p->ref + (size_t)y * w->width, 0, (Coor)y, w->width);
+	}
+	render_builtin(view);
+	return Success;
+}
+
+void smode_views_refresh(void)
+{
+	int i;
+
+	for (i = 0; i < SMODE_VIEW_COUNT; ++i) {
+		if (views.w[i] != NULL) {
+			smode_view_refresh(i);
+		}
+	}
+}
+
+Errcode smode_view_buffers(int view, uint32_t** direct, UBYTE** ref)
+{
+	*direct = NULL;
+	*ref = NULL;
+	if (!view_ok(view) || views.w[view] == NULL || views.pic[view].direct == NULL) {
+		return Err_not_found;
+	}
+	*direct = views.pic[view].direct;
+	*ref = views.pic[view].ref;
+	return Success;
+}
+
+/*----------------------------------------------------------------------------
+ * The texture view
+ *--------------------------------------------------------------------------*/
+
+/* Point the zoom at the texture view at views.scale and source, and render
+ * its picture. */
 static Errcode attach_texture(void)
 {
 	Wndo* w = views.w[SMODE_VIEW_TEXTURE];
@@ -61,8 +213,11 @@ static Errcode attach_texture(void)
 	Errcode err;
 
 	texture_box(w, &box);
-	/* the surround, in the view's (UI) class; the box is redrawn by attach */
-	pj_set_rast(w, vb.screen->SGREY);
+	/* The surround is part of the picture: picture-class pixels (index 0)
+	 * the picture covers.  The box is redrawn by attach. */
+	pj_class_push(PJ_CLASS_PIC);
+	pj_set_rast(w, 0);
+	pj_class_pop();
 	err = zoom_attach_view(w, &box, (SHORT)views.scale, (SHORT)views.src_x, (SHORT)views.src_y);
 	if (err < Success) {
 		return err;
@@ -70,6 +225,7 @@ static Errcode attach_texture(void)
 	views.attached = true;
 	views.src_x = vl.zrect.x;
 	views.src_y = vl.zrect.y;
+	smode_view_refresh(SMODE_VIEW_TEXTURE);
 	return Success;
 }
 
@@ -106,7 +262,8 @@ static Errcode open_texture_view(void)
 	w->doit = smode_texview_doit;
 	w->procmouse = zoom_view_procmouse;
 	views.w[SMODE_VIEW_TEXTURE] = w;
-	if ((err = attach_texture()) < Success) {
+	if ((err = alloc_picture(SMODE_VIEW_TEXTURE)) < Success || (err = attach_texture()) < Success) {
+		free_picture(SMODE_VIEW_TEXTURE);
 		close_wndo(w);
 		views.w[SMODE_VIEW_TEXTURE] = NULL;
 	}
@@ -119,6 +276,7 @@ static void close_views(void)
 
 	detach_texture();
 	for (i = 0; i < SMODE_VIEW_COUNT; ++i) {
+		free_picture(i);
 		if (views.w[i] != NULL) {
 			close_wndo(views.w[i]);
 			views.w[i] = NULL;
@@ -261,7 +419,7 @@ Errcode smode_redraw(int view)
 	if (view == SMODE_VIEW_TEXTURE && views.attached) {
 		zoom_it();
 	}
-	return Success;
+	return smode_view_refresh(view);
 }
 
 int smode_modifiers(void)

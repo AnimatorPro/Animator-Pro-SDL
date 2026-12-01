@@ -450,6 +450,11 @@ void smode_drain(void)
 	if (session.exit_requested) {
 		session.closing = true;
 	}
+	if (!session.closing && (session.dirty & ~SMODE_DIRTY_INK) != 0) {
+		/* the views' pictures and refs follow the frame, its colours and
+		 * the windows' pixels (after a tool, an undo, a frame change) */
+		smode_views_refresh();
+	}
 	if (!session.closing && session.dirty != 0) {
 		/* Bits set by mode_refresh itself wait for the next drain. */
 		bits = (int)session.dirty;

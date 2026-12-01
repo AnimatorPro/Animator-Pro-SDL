@@ -2,6 +2,7 @@
 #define WNDO_INTERNALS
 #include <limits.h> /* for SHRT_MAX etc */
 #include <stdio.h>
+#include <string.h>
 #include "errcodes.h"
 #include "gfx.h"
 #include "input.h"
@@ -782,4 +783,26 @@ bool wndo_dot_visible(Wndo* w, Coor x, Coor y)
 		return (0);
 	}
 	return (*(w->ydots[x] + y) == 0); /* 0 is rastid of screen */
+}
+
+void wndo_visible_row(Wndo* w, Coor y, UBYTE* out)
+
+/* wndo_dot_visible() for a whole row: the window's clip columns are runs
+ * of identical columns, so one test per run */
+{
+	Coor x, nextx;
+
+	if (((Ucoor)y) >= w->height) {
+		memset(out, 0, w->width);
+		return;
+	}
+	for (x = 0; x < (Coor)w->width; x = nextx) {
+		UBYTE* ydots = w->ydots[x];
+
+		nextx = NEXTX(ydots);
+		if (nextx <= x || nextx > (Coor)w->width) {
+			nextx = (Coor)w->width;
+		}
+		memset(out + x, ydots[y] == 0, (size_t)(nextx - x));
+	}
 }

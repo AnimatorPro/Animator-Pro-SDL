@@ -546,6 +546,8 @@ int     GetModifiers(void);
  *      instead: x, y relative to the view's window, buttons MODE_BUTTON_PEN
  *      (1) and MODE_BUTTON_RIGHT (2).  It may loop on PhysicalPollInput
  *      until the button is released.
- *  ModeRedraw: redraw the view now.
+ *  ModeRedraw: redraw the view now: its pixels, then the true-colour
+ *      picture shown over them (with no module, the pixels through the
+ *      palette, and dark grey around the texture).
  *  GetModifiers: MODE_SHIFT (1), MODE_CTRL (2) and MODE_ALT (4) of the
  *      current input; the same bits are mode_key's and mode_click's mods. */

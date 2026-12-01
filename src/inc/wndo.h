@@ -382,6 +382,10 @@ bool reposit_wndo(Wndo* w, Rectangle* newpos, Short_xy* oset);
 Errcode move_rear_wndo(Wndo* w, void (*clipit)(Rectangle* r));
 bool ptin_wndo(Wndo* w, SHORT x, SHORT y);
 bool wndo_dot_visible(Wndo* w, Coor x, Coor y);
+/* One byte per pixel of w's row y (out holds w->width): non-zero where
+ * the pixel is on screen, as wndo_dot_visible() says.  All zero for a row
+ * off the window. */
+void wndo_visible_row(Wndo* w, Coor y, UBYTE* out);
 bool curson_wndo(Wndo* w);
 bool mouseon_wndo(Wndo* w);
 void redraw_wndo(Wndo* w);

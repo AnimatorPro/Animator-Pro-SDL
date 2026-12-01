@@ -152,6 +152,7 @@ void mc_flatten_read(Raster* r, Pixel* buf, Coor x, Coor y, Ucoor width)
 	UBYTE cls[FLATTEN_CHUNK];
 	Pixel legacy[NUM_MUCOLORS];
 	bool have_legacy = false;
+	bool presented;
 	Ucoor n, i;
 
 	if (r == NULL || ui_screen == NULL || ui_screen->mc_ideals == NULL ||
@@ -169,10 +170,16 @@ void mc_flatten_read(Raster* r, Pixel* buf, Coor x, Coor y, Ucoor width)
 	if (x + width > r->width) {
 		width = r->width - x;
 	}
+	/* the screen as presented: its root window or the raster under it */
+	presented = (void*)r == (void*)ui_screen || r == (Raster*)ui_screen->viscel;
 	while (width > 0) {
 		n = width < FLATTEN_CHUNK ? width : FLATTEN_CHUNK;
 		if (!rast_classes(r, cls, x, y, n)) {
 			return;
+		}
+		if (presented) {
+			/* views' true-colour pictures: their closest indices */
+			pj_present_flatten_views(buf, cls, x, y, (int)n);
 		}
 		for (i = 0; i < n; ++i) {
 			Pixel p = buf[i];

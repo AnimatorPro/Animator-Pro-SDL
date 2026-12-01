@@ -15,6 +15,9 @@
  *
  * After the table lookup, pj_present_compose() runs the registered view
  * layers in the order they were added, then draws the cursor sprite.
+ * True-colour views (pj_present_add_view) registered ahead of any other
+ * layer, and not overlapping each other, are drawn in the lookup's own
+ * pass instead, so that each of their pixels is written once.
  */
 #ifndef PRESENT_H
 #define PRESENT_H
@@ -68,6 +71,43 @@ int pj_present_add_view_layer(Pj_present_layer_fn fn, void* data);
 
 /* Remove the layer registered with the same fn and data, if any. */
 void pj_present_remove_view_layer(Pj_present_layer_fn fn, void* data);
+
+/* A view's true-colour picture.  Per screen pixel inside the view's
+ * rectangle: where the view's window does not own the pixel (a menu is on
+ * top) the table lookup stands; a UI-class pixel keeps its UI colour; a
+ * picture-class pixel whose index equals ref shows direct (then the ring,
+ * if it covers the pixel); any other picture-class pixel keeps its palette
+ * colour (paint since the picture was rendered). */
+typedef struct pj_present_ring_px {
+	int x, y;     /* view coordinates */
+	uint32_t rgb; /* XRGB */
+} Pj_present_ring_px;
+
+typedef struct pj_present_view {
+	int x, y, w, h;         /* screen rectangle */
+	const uint32_t* direct; /* w x h XRGB, pitch w */
+	const uint8_t* ref;     /* w x h indices, pitch w */
+	/* Which pixels of view row vy the view's window owns on screen:
+	 * out[0..w) non-zero where it does.  NULL: all of them. */
+	void (*visible_row)(void* data, int vy, uint8_t* out);
+	void* visible_data;
+	uint8_t* row; /* w bytes of scratch for visible_row */
+	const Pj_present_ring_px* ring;
+	int ring_count;
+} Pj_present_view;
+
+/* The view layer function: data is a Pj_present_view. */
+void pj_present_view_layer(const Pj_present_frame* frame, void* view);
+
+/* pj_present_add_view_layer(pj_present_view_layer, view), and its remove. */
+int pj_present_add_view(Pj_present_view* view);
+void pj_present_remove_view(Pj_present_view* view);
+
+/* For a reader of the presented screen (a screen save): buf holds width
+ * indices of screen row y from x, cls their classes (NULL: all picture).
+ * Each pixel a registered view shows in direct colour becomes the palette
+ * index closest to that colour. */
+void pj_present_flatten_views(uint8_t* buf, const uint8_t* cls, int x, int y, int width);
 
 /* Set the cursor sprite: w x h UI-table indices (pitch w), index 0
  * transparent.  The pixel at (hot_x, hot_y) of the image is drawn at screen

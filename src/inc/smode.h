@@ -9,6 +9,8 @@
 #ifndef SMODE_H
 #define SMODE_H
 
+#include <stdint.h>
+
 #include "stdtypes.h"
 
 #ifdef WITH_POCO
@@ -238,8 +240,27 @@ void smode_texture_zoom(int* scale, int* src_x, int* src_y);
 Errcode smode_set_paint(int view, bool enabled);
 bool smode_paint(int view);
 
-/* ModeRedraw(): redraw view now. */
+/* ModeRedraw(): redraw view now: its window, then its picture and ref
+ * (smode_view_refresh). */
 Errcode smode_redraw(int view);
+
+/* A view's true-colour picture.  Each open view has two view-sized buffers
+ * (pitch the window's width): direct, the XRGB picture the user sees, and
+ * ref, the window's indices the picture stands for.  The presentation loop
+ * shows direct where the view's window owns a picture-class pixel whose
+ * index equals ref, and the palette or UI colour elsewhere (present.h).
+ * Err_not_found (and NULLs) if the view is not open. */
+Errcode smode_view_buffers(int view, uint32_t** direct, UBYTE** ref);
+
+/* Render view's picture and copy its window into ref.  With no module the
+ * built-in renderer runs: the window through the screen palette inside the
+ * texture, SMODE_SURROUND_RGB around it.  Done when the view opens, on a
+ * pan or zoom, on ModeRedraw and when an event's dirty bits are drained
+ * (after a tool returns, an undo, a frame change); only from an event
+ * handler, where no self-drawn cursor is up. */
+#define SMODE_SURROUND_RGB 0x303030u
+Errcode smode_view_refresh(int view);
+void smode_views_refresh(void);
 
 /* GetModifiers(): SMODE_SHIFT | SMODE_CTRL | SMODE_ALT of the current
  * input. */
