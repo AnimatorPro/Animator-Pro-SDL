@@ -163,6 +163,32 @@ if (TARGET vpcore)
 	set_tests_properties(test_golden_frame PROPERTIES TIMEOUT 60)
 endif()
 
+###############################################################################
+# Presentation loop: table[class][index] on synthetic buffers, and the
+# palette and golden capture on the headless core.
+###############################################################################
+if (TARGET vpcore)
+	add_executable(test_present
+		test_present.c
+		golden_frame.c
+		undo_fixture.c
+	)
+	target_include_directories(test_present PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/thirdparty/stb
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_compile_definitions(test_present PRIVATE CLIB_MEMORY
+		GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tests/golden")
+	target_link_libraries(test_present PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_present PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_present COMMAND test_present
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_present PROPERTIES TIMEOUT 60)
+endif()
+
 if (TARGET vpcore)
 	add_executable(test_undo_bugs
 		test_undo_bugs.c

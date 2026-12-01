@@ -14,6 +14,8 @@
 #include "wndo.h"
 
 #include "golden_frame.h"
+#include "present.h"
+#include "tagrast.h"
 
 #ifdef UI_CLASS_SPIKE
 #include <stdint.h>
@@ -82,11 +84,16 @@ void golden_frame_free(GoldenFrame* f)
 	memset(f, 0, sizeof(*f));
 }
 
+/* The frame as pj_sdl_flip_window_surface() presents it: the index plane,
+ * and the class plane when the screen has one, through pj_present_compose(). */
 int golden_capture_screen(GoldenFrame* out)
 {
 	Rcel* vis;
-	Pixel* row;
-	int x, y;
+	uint8_t* index;
+	uint32_t* px;
+	const UBYTE* cls;
+	size_t i, n;
+	int y;
 
 	memset(out, 0, sizeof(*out));
 	if (vb.screen == NULL || (vis = vb.screen->viscel) == NULL || vis->cmap == NULL) {
@@ -97,26 +104,27 @@ int golden_capture_screen(GoldenFrame* out)
 		return capture_presented(vis, out);
 	}
 #endif
-	if ((row = (Pixel*)malloc((size_t)vis->width * sizeof(Pixel))) == NULL) {
-		return -1;
-	}
-	if (!golden_frame_alloc(out, vis->width, vis->height)) {
-		free(row);
+	n = (size_t)vis->width * (size_t)vis->height;
+	index = (uint8_t*)malloc(n);
+	px = (uint32_t*)malloc(n * sizeof(*px));
+	if (index == NULL || px == NULL || !golden_frame_alloc(out, vis->width, vis->height)) {
+		free(index);
+		free(px);
 		return -1;
 	}
 	for (y = 0; y < out->height; y++) {
-		unsigned char* p = out->rgb + (size_t)y * out->width * 3;
-
-		pj_get_hseg(vis, row, 0, y, out->width);
-		for (x = 0; x < out->width; x++) {
-			const Rgb3* c = &vis->cmap->ctab[row[x]];
-
-			*p++ = c->r;
-			*p++ = c->g;
-			*p++ = c->b;
-		}
+		pj_get_hseg(vis, index + (size_t)y * out->width, 0, y, out->width);
 	}
-	free(row);
+	cls = pj_tagrast_class_plane((Raster*)vis);
+	pj_present_compose(px, out->width, out->width, out->height, index, out->width, cls,
+					   cls != NULL ? (int)((Raster*)vis)->hw.bm.bpr : 0);
+	for (i = 0; i < n; i++) {
+		out->rgb[3 * i + 0] = (unsigned char)(px[i] >> 16);
+		out->rgb[3 * i + 1] = (unsigned char)(px[i] >> 8);
+		out->rgb[3 * i + 2] = (unsigned char)px[i];
+	}
+	free(index);
+	free(px);
 	return 0;
 }
 

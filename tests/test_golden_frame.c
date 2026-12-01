@@ -168,6 +168,7 @@ MU_TEST(golden_capture_matches_cmap_lookup_of_index_plane)
 		vis->cmap->ctab[i].g = (UBYTE)(255 - i);
 		vis->cmap->ctab[i].b = (UBYTE)(i * 7 + 1);
 	}
+	pj_cmap_load(vis, vis->cmap); /* what is presented is the loaded palette */
 	for (y = 0; y < vis->height; y++) {
 		for (x = 0; x < vis->width; x++) {
 			pj_put_dot(vis, (Pixel)((x * 5 + y * 3) & 0xFF), x, y);

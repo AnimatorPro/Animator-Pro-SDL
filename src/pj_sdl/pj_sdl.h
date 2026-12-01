@@ -32,7 +32,10 @@ int pj_sdl_get_window_size(LONG* width, LONG* height);
 int pj_sdl_get_window_scale(float* x, float* y);
 LONG pj_sdl_get_display_scale(void);
 struct SDL_FRect pj_sdl_fit_surface(const struct SDL_Surface* source, int target_w, int target_h);
-void pj_sdl_flip_window_surface(void);
+/* Converts the screen into the window's XRGB8888 texture (pitch in bytes)
+ * and presents it. */
+typedef void (*pj_sdl_compose_func)(void* pixels, int pitch);
+void pj_sdl_flip_window_surface(pj_sdl_compose_func compose);
 
 #ifdef UI_CLASS_SPIKE
 /* Converts the screen into XRGB8888 pixels (pitch in bytes) in place of

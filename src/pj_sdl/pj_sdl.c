@@ -119,7 +119,7 @@ SDL_FRect pj_sdl_fit_surface(const SDL_Surface* source, const int target_w, cons
 }
 
 /*--------------------------------------------------------------*/
-void pj_sdl_flip_window_surface()
+void pj_sdl_flip_window_surface(pj_sdl_compose_func compose)
 {
 	void* pixels = NULL;
 	int pitch = 0;
@@ -139,18 +139,7 @@ void pj_sdl_flip_window_surface()
 	} else
 #endif
 	{
-	// Copy pixel data from surface to texture
-	// memcpy(pixels, s_buffer->pixels, s_buffer->h * s_buffer->pitch);
-	SDL_Surface* copy_target = SDL_CreateSurfaceFrom(render_target->w, render_target->h,
-													 render_target->format, pixels, pitch);
-
-	if (!copy_target) {
-		SDL_Log("Could create texture from locked pixels: %s", SDL_GetError());
-	}
-
-	SDL_BlitSurface(s_surface, NULL, copy_target, NULL);
-	SDL_DestroySurface(copy_target);
-	copy_target = NULL;
+		compose(pixels, pitch);
 	}
 
 	// Unlock the texture-- commit changes

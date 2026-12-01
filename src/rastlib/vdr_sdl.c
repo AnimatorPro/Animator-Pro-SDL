@@ -13,6 +13,8 @@
 #include "rastcall.h"
 #include "rastlib.h"
 #include "vdevcall.h"
+#include "present.h"
+#include "tagrast.h"
 #include "uiclass.h"
 
 // shared space for all the SDL structures and queries
@@ -297,8 +299,9 @@ static void sdl_set_colors(Raster* r, LONG start, LONG count, void* cbuf)
 
 	if (!SDL_SetSurfacePalette(s_surface, vga_palette)) {
 		fprintf(stderr, "Couldn't set main buffer palette: %s\n", SDL_GetError());
-		return;
 	}
+
+	pj_present_set_palette((int)start, (int)count, cmap);
 }
 
 #ifdef UI_CLASS_SPIKE
@@ -316,10 +319,21 @@ static void sdl_convert_classes(void* pixels, int pitch)
 }
 #endif
 
+static Raster* vsync_raster;
+
+static void sdl_compose(void* pixels, int pitch)
+{
+	const UBYTE* cls = pj_tagrast_class_plane(vsync_raster);
+
+	pj_present_compose((uint32_t*)pixels, pitch / (int)sizeof(uint32_t), s_surface->w,
+					   s_surface->h, (const uint8_t*)s_surface->pixels, s_surface->pitch, cls,
+					   (int)vsync_raster->hw.bm.bpr);
+}
+
 static void sdl_wait_vsync(Raster* r)
 {
-	(void)r;
-	pj_sdl_flip_window_surface();
+	vsync_raster = r;
+	pj_sdl_flip_window_surface(sdl_compose);
 }
 
 static Rastlib* get_sdl_lib(void)
