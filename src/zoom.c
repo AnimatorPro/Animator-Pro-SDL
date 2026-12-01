@@ -201,6 +201,66 @@ static Menuhdr zwinmenu = {
 	0 /* scaled width, height, x, y */
 };
 
+/* A caller-owned window attached in place of the zoom window
+ * (zoom_attach_view), the user's settings it displaced, and the pencel
+ * rectangle the mirror functions have drawn into it (width 0 if none). */
+static struct {
+	bool attached;
+	SHORT zoomscale, zcentx, zcenty;
+	Rectangle zrect;
+	Rectangle dirty;
+} zview;
+
+/* Add the pencel rectangle x, y, w, h, clipped to vl.zrect, to an attached
+ * view's dirty rectangle. */
+static void zview_note_dirty(Coor x, Coor y, Coor w, Coor h)
+{
+	Coor x1 = x + w;
+	Coor y1 = y + h;
+	Coor zx1 = vl.zrect.x + vl.zrect.width;
+	Coor zy1 = vl.zrect.y + vl.zrect.height;
+
+	if (!zview.attached) {
+		return;
+	}
+	if (x < vl.zrect.x) {
+		x = vl.zrect.x;
+	}
+	if (y < vl.zrect.y) {
+		y = vl.zrect.y;
+	}
+	if (x1 > zx1) {
+		x1 = zx1;
+	}
+	if (y1 > zy1) {
+		y1 = zy1;
+	}
+	if (x1 <= x || y1 <= y) {
+		return;
+	}
+	if (zview.dirty.width > 0) {
+		Coor dx1 = zview.dirty.x + zview.dirty.width;
+		Coor dy1 = zview.dirty.y + zview.dirty.height;
+
+		if (zview.dirty.x < x) {
+			x = zview.dirty.x;
+		}
+		if (zview.dirty.y < y) {
+			y = zview.dirty.y;
+		}
+		if (dx1 > x1) {
+			x1 = dx1;
+		}
+		if (dy1 > y1) {
+			y1 = dy1;
+		}
+	}
+	zview.dirty.x = (SHORT)x;
+	zview.dirty.y = (SHORT)y;
+	zview.dirty.width = (SHORT)(x1 - x);
+	zview.dirty.height = (SHORT)(y1 - y);
+}
+
 bool check_zoom_drag(void)
 /* this is a real total kludge to enable the text editor to drag and close
  * the zoom window title bar drags etc should be part of input system */
@@ -291,7 +351,7 @@ void get_zoomcurs_flixy(Short_xy* xy)
 	xy->x = (icb.cx - (vl.zoomwndo->behind.x + zoom_box.x)) / vs.zoomscale + vl.zrect.x;
 	xy->y = (icb.cy - (vl.zoomwndo->behind.y + zoom_box.y)) / vs.zoomscale + vl.zrect.y;
 }
-static void proc_zoomouse(void)
+void zoom_view_procmouse(void)
 /* we make icb.mx relative to the pencel NOT the zoom wndo
  * and put cursor at fat pixel screen position */
 {
@@ -438,7 +498,7 @@ static Errcode open_zwinmenu(int squawk)
 		goto error;
 	}
 	zwinmenu.cleanup = cleanup_zwinmenu;
-	zwinmenu.procmouse = proc_zoomouse;
+	zwinmenu.procmouse = zoom_view_procmouse;
 	if (!(zwinmenu.flags & MENU_NOBCLIP)) {
 		copy_rectfields(&vb.screen->wndo, &maxrect);
 		maxrect.x -= ZBOX_BORSIZE;
@@ -703,6 +763,7 @@ void upd_zoom_dot(Pixel c, Coor x, Coor y)
 	Coor width;
 	Coor height;
 
+	zview_note_dirty(x, y, 1, 1);
 	if ((x -= vl.zrect.x) < 0) {
 		return;
 	}
@@ -757,6 +818,7 @@ void zoom_put_hseg(Raster* r, Pixel* pixbuf, Coor x, Coor y, Ucoor width)
 	Pixel pix;
 	(void)r;
 
+	zview_note_dirty(x, y, (Coor)width, 1);
 	if (((y -= vl.zrect.y) < 0) || (y >= vl.zrect.height)) {
 		return;
 	}
@@ -881,6 +943,7 @@ void zoom_put_vseg(Raster* r, Pixel* pixbuf, Coor x, Coor y, Ucoor height)
 	Pixel* pixel;
 	(void)r;
 
+	zview_note_dirty(x, y, 1, (Coor)height);
 	if (((x -= vl.zrect.x) < 0) || (x >= vl.zrect.width)) {
 		return;
 	}
@@ -1021,6 +1084,7 @@ void zoom_blitrect(Raster* src, Coor sx, Coor sy, Coor x, Coor y, Coor width, Co
 	if (!(vs.zoom_open && vl.zoomwndo)) {
 		return;
 	}
+	zview_note_dirty(x, y, width, height);
 
 	if ((flix = x - vl.zrect.x) >= vl.zrect.width) {
 		return;
@@ -1128,8 +1192,7 @@ error:
 }
 
 /* Test-only accessor for the static zoom_box rectangle (relative to
- * vl.zoomwndo), so tests can attach the zoom state to a window by hand.
- * Temporary: replaced by zoom_attach_view(). */
+ * vl.zoomwndo), so tests can attach the zoom state to a window by hand. */
 Rectangle* zoom_box_rect_for_test(void)
 {
 	return (Rectangle*)&(zoom_box.RECTSTART);
@@ -1138,6 +1201,7 @@ Rectangle* zoom_box_rect_for_test(void)
 void zoom_it(void)
 {
 	if (vs.zoom_open && vl.zoomwndo) {
+		zview_note_dirty(vl.zrect.x, vl.zrect.y, vl.zrect.width, vl.zrect.height);
 		pj_class_push(PJ_CLASS_PIC);
 		pj_zoomblit(vb.pencel, vl.zrect.x, vl.zrect.y, vl.zoomwndo, zoom_box.x, zoom_box.y,
 					zoom_box.width, zoom_box.height, vs.zoomscale, vs.zoomscale);
@@ -1229,4 +1293,94 @@ void init_zoom(void)
 	lzoom_mode = vs.zoom_open;
 	zstack = 1;
 	rezoom();
+}
+
+/* The user's zoom window is parked (unzoom()) for as long as a view is
+ * attached, so zoom_disabled() holds and the zoom key, button and settings
+ * do nothing.  Neither unzoom() nor rezoom() keeps vs.zoomscale, and the pan
+ * tool's scroll_zoomwndo() writes vs.zcentx/zcenty, so they are saved here
+ * and put back by zoom_detach_view() before its rezoom(). */
+Errcode zoom_attach_view(Wndo* w, const Rectangle* box, SHORT scale, SHORT src_x, SHORT src_y)
+{
+	Rectangle zr;
+
+	if (w == NULL || box == NULL) {
+		return Err_null_ref;
+	}
+	if (zview.attached) {
+		return Err_in_use;
+	}
+	if (scale < 1 || scale > 16 || box->width <= 0 || box->height <= 0) {
+		return Err_bad_input;
+	}
+
+	unzoom();
+	zview.zoomscale = vs.zoomscale;
+	zview.zcentx = vs.zcentx;
+	zview.zcenty = vs.zcenty;
+	zview.zrect = vl.zrect;
+	zview.attached = true;
+
+	zr.x = src_x;
+	zr.y = src_y;
+	zr.width = (SHORT)((box->width + scale - 1) / scale);
+	zr.height = (SHORT)((box->height + scale - 1) / scale);
+	bclip0xy_rect(&zr, (Rectangle*)&(vb.pencel->RECTSTART));
+
+	/* a box wider or taller than the scaled pencel shows only the pencel */
+	zoom_box.x = box->x;
+	zoom_box.y = box->y;
+	zoom_box.width = box->width;
+	zoom_box.height = box->height;
+	if (zr.width * scale < zoom_box.width) {
+		zoom_box.width = (SHORT)(zr.width * scale);
+	}
+	if (zr.height * scale < zoom_box.height) {
+		zoom_box.height = (SHORT)(zr.height * scale);
+	}
+	/* no drag bar: zoom_handtool must not reach the closed zwinmenu */
+	zoom_box.next = NULL;
+
+	vl.zrect = zr;
+	vs.zoomscale = scale;
+	vl.zoomwndo = w;
+	vs.zoom_open = 1;
+	zview.dirty.width = zview.dirty.height = 0;
+	zoom_it();
+	return Success;
+}
+
+void zoom_detach_view(void)
+{
+	if (!zview.attached) {
+		return;
+	}
+	vl.zoomwndo = NULL;
+	vs.zoom_open = 0;
+	zoom_box.x = zoom_box.y = zoom_box.width = zoom_box.height = 0;
+	vs.zoomscale = zview.zoomscale;
+	vs.zcentx = zview.zcentx;
+	vs.zcenty = zview.zcenty;
+	vl.zrect = zview.zrect;
+	memset(&zview, 0, sizeof(zview));
+	rezoom();
+}
+
+bool zoom_view_attached(void)
+{
+	return zview.attached;
+}
+
+bool zoom_view_take_dirty(Rectangle* out)
+{
+	bool any = zview.dirty.width > 0 && zview.dirty.height > 0;
+
+	if (out != NULL) {
+		*out = zview.dirty;
+		if (!any) {
+			out->x = out->y = out->width = out->height = 0;
+		}
+	}
+	zview.dirty.x = zview.dirty.y = zview.dirty.width = zview.dirty.height = 0;
+	return any;
 }

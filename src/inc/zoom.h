@@ -48,8 +48,30 @@ extern void unzoom(void);
 extern void rezoom(void);
 extern void init_zoom(void);
 
-/* test-only: the static zoom_box rectangle */
 struct rectangle;
+struct wndo;
+
+/* A caller-owned window the zoom machinery draws into in place of the zoom
+ * window.  Attach parks the user's zoom window (unzoom()) and saves its
+ * scale and centre; box is the zoomed area inside w, scale 1 to 16, and
+ * (src_x, src_y) the top left pencel pixel shown, clipped to the pencel.
+ * Detach puts the user's settings back and calls rezoom().  The window
+ * should have userid ZOOM_WNDOID and procmouse zoom_view_procmouse. */
+extern Errcode zoom_attach_view(struct wndo* w, const struct rectangle* box, SHORT scale,
+								SHORT src_x, SHORT src_y);
+extern void zoom_detach_view(void);
+extern bool zoom_view_attached(void);
+
+/* The zoom window's mouse processor: makes icb.mx/my pencel coordinates and
+ * snaps the cursor to the fat pixel. */
+extern void zoom_view_procmouse(void);
+
+/* The pencel rectangle the mirror functions have drawn into an attached
+ * view since the last call, into *out (width 0 if none).  Clears it.
+ * Returns false when nothing was drawn. */
+extern bool zoom_view_take_dirty(struct rectangle* out);
+
+/* test-only: the static zoom_box rectangle */
 extern struct rectangle* zoom_box_rect_for_test(void);
 
 #endif
