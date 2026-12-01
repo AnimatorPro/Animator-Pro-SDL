@@ -62,6 +62,17 @@ extern Errcode zoom_attach_view(struct wndo* w, const struct rectangle* box, SHO
 extern void zoom_detach_view(void);
 extern bool zoom_view_attached(void);
 
+/* While a view is attached vs's zoom fields (zoom_open, zoomscale, zcentx,
+ * zcenty) are the view's, not the user's.  zoom_user_settings(v) puts the
+ * user's own, the ones detach restores, into v: a copy of vs about to be
+ * written to a settings file.  zoom_view_settings_loaded() is called after
+ * vs was loaded from a settings file: what the file says about the zoom
+ * becomes the user's, and vs gets the view's back.  Both do nothing when no
+ * view is attached. */
+struct vsettings;
+extern void zoom_user_settings(struct vsettings* v);
+extern void zoom_view_settings_loaded(void);
+
 /* The zoom window's mouse processor: makes icb.mx/my pencel coordinates and
  * snaps the cursor to the fat pixel. */
 extern void zoom_view_procmouse(void);

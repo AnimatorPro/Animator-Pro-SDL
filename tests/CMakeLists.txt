@@ -802,3 +802,25 @@ if (TARGET vpcore AND WITH_POCO)
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(test_smode_fullloop PROPERTIES TIMEOUT 120)
 endif()
+
+###############################################################################
+# Script mode: views.  The texture view covers the screen below the menus,
+# shows the pencel through the zoom machinery and runs the pen tool or
+# mode_click on a pen-down; the session closes it and gives the zoom back.
+###############################################################################
+if (TARGET vpcore AND WITH_POCO)
+	add_executable(test_smode_view
+		test_smode_view.c
+		undo_fixture.c
+	)
+	target_include_directories(test_smode_view PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_smode_view PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_smode_view PRIVATE vpcore ani_poco_adapter)
+	add_test(NAME test_smode_view COMMAND test_smode_view
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_smode_view PROPERTIES TIMEOUT 120)
+endif()

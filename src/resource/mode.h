@@ -18,4 +18,25 @@
 #define MODE_DIRTY_OVERLAY 0x0020 /* overlays were cleared or redrawn */
 #define MODE_DIRTY_ALL 0x003F
 
+/* ModeSetLayout(): the views on screen.  PROXY and SPLIT are not built yet;
+ * asking for them is an error. */
+#define MODE_LAYOUT_NONE 0    /* no view: the picture shows as usual */
+#define MODE_LAYOUT_TEXTURE 1 /* the texture view covers the screen */
+#define MODE_LAYOUT_PROXY 2
+#define MODE_LAYOUT_SPLIT 3
+
+/* View ids: mode_click()'s view, ModeViewAt(), ModeGetViewRect(), ... */
+#define MODE_VIEW_TEXTURE 0
+#define MODE_VIEW_PROXY 1
+
+/* Modifier bits: GetModifiers(), and the mods of mode_key() and
+ * mode_click(). */
+#define MODE_SHIFT 0x0001
+#define MODE_CTRL 0x0002
+#define MODE_ALT 0x0004
+
+/* mode_click()'s buttons. */
+#define MODE_BUTTON_PEN 0x0001
+#define MODE_BUTTON_RIGHT 0x0002
+
 #endif /* MODE_H */

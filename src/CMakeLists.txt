@@ -229,7 +229,7 @@ set(PJMAIN_SRC_FILES
 
 # Script modes need a live Poco activation.
 if (WITH_POCO)
-	list(APPEND PJMAIN_SRC_FILES smode.c smodedat.c)
+	list(APPEND PJMAIN_SRC_FILES smode.c smodedat.c smodeview.c)
 endif()
 
 if (WITH_ANI)

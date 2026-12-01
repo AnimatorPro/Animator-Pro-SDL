@@ -206,7 +206,9 @@ static Menuhdr zwinmenu = {
  * rectangle the mirror functions have drawn into it (width 0 if none). */
 static struct {
 	bool attached;
+	UBYTE zoom_open;
 	SHORT zoomscale, zcentx, zcenty;
+	SHORT view_scale;
 	Rectangle zrect;
 	Rectangle dirty;
 } zview;
@@ -1315,6 +1317,7 @@ Errcode zoom_attach_view(Wndo* w, const Rectangle* box, SHORT scale, SHORT src_x
 	}
 
 	unzoom();
+	zview.zoom_open = vs.zoom_open;
 	zview.zoomscale = vs.zoomscale;
 	zview.zcentx = vs.zcentx;
 	zview.zcenty = vs.zcenty;
@@ -1343,6 +1346,7 @@ Errcode zoom_attach_view(Wndo* w, const Rectangle* box, SHORT scale, SHORT src_x
 
 	vl.zrect = zr;
 	vs.zoomscale = scale;
+	zview.view_scale = scale;
 	vl.zoomwndo = w;
 	vs.zoom_open = 1;
 	zview.dirty.width = zview.dirty.height = 0;
@@ -1369,6 +1373,29 @@ void zoom_detach_view(void)
 bool zoom_view_attached(void)
 {
 	return zview.attached;
+}
+
+void zoom_user_settings(Vsettings* v)
+{
+	if (!zview.attached || v == NULL) {
+		return;
+	}
+	v->zoom_open = zview.zoom_open;
+	v->zoomscale = zview.zoomscale;
+	v->zcentx = zview.zcentx;
+	v->zcenty = zview.zcenty;
+}
+
+void zoom_view_settings_loaded(void)
+{
+	if (!zview.attached) {
+		return;
+	}
+	zview.zoomscale = vs.zoomscale;
+	zview.zcentx = vs.zcentx;
+	zview.zcenty = vs.zcenty;
+	vs.zoomscale = zview.view_scale;
+	vs.zoom_open = 1;
 }
 
 bool zoom_view_take_dirty(Rectangle* out)

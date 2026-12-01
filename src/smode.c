@@ -94,6 +94,7 @@ typedef struct smode_session {
 	bool in_callback; /* a named call is on the stack */
 	bool draining;    /* smode_drain is handing out the dirty mask */
 	bool in_loop;     /* the session's menu loop is running */
+	bool in_tool;     /* the host is running a pen tool in a view */
 	bool closing;     /* the loop is to end; smode_end closes */
 	bool failed;      /* a callback failed: no mode_exit */
 	Errcode result;   /* what smode_end returns */
@@ -238,6 +239,11 @@ bool smode_in_callback(void)
 bool smode_closing(void)
 {
 	return session.open && session.closing;
+}
+
+void smode_set_in_tool(bool in_tool)
+{
+	session.in_tool = session.open && in_tool;
 }
 
 /*----------------------------------------------------------------------------
@@ -437,7 +443,7 @@ void smode_drain(void)
 {
 	int bits;
 
-	if (!session.open || session.in_callback || session.draining) {
+	if (!session.open || session.in_callback || session.in_tool || session.draining) {
 		return;
 	}
 	session.draining = true;
@@ -859,6 +865,9 @@ static bool live_undo_keys(void)
 /* Put back what smode_begin changed. */
 static void restore_host(void)
 {
+	/* The views go first: their zoom is given back before the session's
+	 * rezoom() reopens the user's zoom window. */
+	smode_views_end();
 	remove_hooks();
 	if (vl.ptool != session.optool) {
 		restore_pentool(session.optool);
@@ -872,6 +881,7 @@ static void restore_host(void)
 	session.dirty = 0;
 	session.open = false;
 	session.in_loop = false;
+	session.in_tool = false;
 }
 
 Errcode smode_begin(struct PocoActivation* activation)
@@ -918,6 +928,7 @@ Errcode smode_begin(struct PocoActivation* activation)
 	session.omulti = vs.multi;
 	vs.multi = 0;
 	unzoom();
+	smode_views_begin();
 	install_hooks();
 	session.open = true;
 
@@ -962,7 +973,7 @@ static Errcode dispatch(int which, const int* args, int argc, bool* used)
 	if (used != NULL) {
 		*used = false;
 	}
-	if (!session.open || session.closing || session.in_callback) {
+	if (!session.open || session.closing || session.in_callback || session.in_tool) {
 		return Success;
 	}
 	err = call_script(which, args, argc, &result);
@@ -1020,7 +1031,7 @@ bool smode_keys(void)
 		return true;
 	}
 	if (JSTHIT(KEYHIT)) {
-		smode_dispatch_key(icb.inkey, icb.state, &used);
+		smode_dispatch_key(icb.inkey, smode_modifiers(), &used);
 		if (used || session.closing) {
 			return true;
 		}

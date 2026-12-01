@@ -180,6 +180,86 @@ int smode_string(const char* key, char* buf, int size);
  * menu-loop key handlers do; true if the key was used. */
 bool smode_keys(void);
 
+/* Views (smodeview.c).  A view is a window covering the screen, below the
+ * menus and above the pencel, which stays open (and paintable) under it.
+ * The texture view shows the pencel through the zoom machinery
+ * (zoom_attach_view) and runs the current pen tool on a pen-down; with Alt
+ * held, or paint off for the view, the pen-down goes to mode_click
+ * instead.  Values match mode.h's MODE_LAYOUT_*, MODE_VIEW_*, MODE_SHIFT
+ * ... and MODE_BUTTON_*. */
+#define SMODE_LAYOUT_NONE 0
+#define SMODE_LAYOUT_TEXTURE 1
+#define SMODE_LAYOUT_PROXY 2 /* not built yet: Err_unimpl */
+#define SMODE_LAYOUT_SPLIT 3 /* not built yet: Err_unimpl */
+
+#define SMODE_VIEW_TEXTURE 0
+#define SMODE_VIEW_PROXY 1
+#define SMODE_VIEW_COUNT 2
+
+#define SMODE_SHIFT 0x0001
+#define SMODE_CTRL 0x0002
+#define SMODE_ALT 0x0004
+
+#define SMODE_BUTTON_PEN 0x0001
+#define SMODE_BUTTON_RIGHT 0x0002
+
+struct rectangle;
+struct wndo;
+
+/* ModeSetLayout(): close the views and open the layout's.  The menus are
+ * not touched.  Sets SMODE_DIRTY_LAYOUT when the layout changes.
+ * Err_uninit outside a session, Err_bad_input for an unknown layout,
+ * Err_unimpl for PROXY and SPLIT. */
+Errcode smode_set_layout(int layout);
+int smode_layout(void);
+
+/* ModeViewAt(): the view whose window holds screen point x, y, or -1. */
+int smode_view_at(int x, int y);
+
+/* ModeGetViewRect(): view's window in screen coordinates; Err_not_found
+ * (and *r all zero) if it is not open. */
+Errcode smode_view_rect(int view, struct rectangle* r);
+
+/* The view's window, or NULL if it is not open. */
+struct wndo* smode_view_wndo(int view);
+
+/* ModeSetTextureZoom(): the texture view's scale (1 to 16) and the pencel
+ * pixel at its top left, kept inside the pencel.  Where the texture at
+ * that scale is smaller than the view it is centred in it, and only the
+ * texture's rectangle paints.  Applies now if the view is open, else when
+ * it opens.  Err_bad_input for a scale out of range, Err_uninit outside a
+ * session. */
+Errcode smode_set_texture_zoom(int scale, int src_x, int src_y);
+/* ModeGetTextureZoom(): what is shown (the source clipped to the pencel). */
+void smode_texture_zoom(int* scale, int* src_x, int* src_y);
+
+/* ModeSetPaint(): may a pen-down in view run the pen tool?  On for the
+ * texture view when a session opens. */
+Errcode smode_set_paint(int view, bool enabled);
+bool smode_paint(int view);
+
+/* ModeRedraw(): redraw view now. */
+Errcode smode_redraw(int view);
+
+/* GetModifiers(): SMODE_SHIFT | SMODE_CTRL | SMODE_ALT of the current
+ * input. */
+int smode_modifiers(void);
+
+/* The texture view's doit: a pen-down runs the pen tool in the view, or
+ * goes to mode_click (Alt, or paint off).  A pen-down outside the
+ * texture's rectangle does not paint. */
+int smode_texview_doit(void* wndo);
+
+/* Session glue: smode_views_begin() as the session opens (layout NONE,
+ * scale 1 at 0,0, texture paint on); smode_views_end() closes the views
+ * and gives the zoom back to the user, before the session's rezoom(). */
+void smode_views_begin(void);
+void smode_views_end(void);
+
+/* While the host runs a pen tool in a view no callback is made: host
+ * events only set dirty bits, drained once the tool returns. */
+void smode_set_in_tool(bool in_tool);
+
 /* The panel (smodedat.c): Tween's row of standard controls, then up to
  * SMODE_PANEL_BUTTONS script buttons and a status line.  Labels come from
  * "NameString <name>_panel { title "..." b1 "..." ... b8 "..." }"; a

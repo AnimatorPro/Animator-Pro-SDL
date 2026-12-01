@@ -511,3 +511,41 @@ void    GetUIColors(int *black, int *grey, int *light, int *bright, int *red);
  *  blitted, or saved and restored through a char buffer; redraw instead.
  *  GetPixel and GetBlock on the physical screen read a menu colour back as
  *  its closest palette index. */
+void    ModeSetLayout(int layout);
+int     ModeGetLayout(void);
+int     ModeViewAt(int screen_x, int screen_y);
+void    ModeGetViewRect(int view, int *x, int *y, int *w, int *h);
+void    ModeSetTextureZoom(int scale, int src_x, int src_y);
+void    ModeGetTextureZoom(int *scale, int *src_x, int *src_y);
+void    ModeSetPaint(int view, Boolean enabled);
+void    ModeRedraw(int view);
+int     GetModifiers(void);
+/*  Views, inside a script mode.  A view is a window covering the screen,
+ *  below the menu bar and the panel; the picture stays underneath it.
+ *  ModeSetLayout: MODE_LAYOUT_NONE (0), no view, the picture shows as
+ *      usual; MODE_LAYOUT_TEXTURE (1), the texture view, MODE_VIEW_TEXTURE
+ *      (0), covers the screen.  MODE_LAYOUT_PROXY and MODE_LAYOUT_SPLIT are
+ *      not built yet; they, and unknown layouts, are an error.  Ignored
+ *      outside a mode.  The menus stay as they are.
+ *  ModeGetLayout: the current layout.
+ *  ModeViewAt: the view holding a screen point, or -1.
+ *  ModeGetViewRect: the view's window on the screen; all zero if it is not
+ *      open.
+ *  ModeSetTextureZoom: the texture view shows the picture scale times (1 to
+ *      16; anything else is an error) from picture pixel src_x, src_y at
+ *      its top left, kept inside the picture.  Where the picture at that
+ *      scale is smaller than the view it is centred in it.  Remembered if
+ *      no texture view is open.
+ *  ModeGetTextureZoom: the scale and the source as shown.
+ *  ModeSetPaint: may a pen-down in the view run the current tool?  On for
+ *      the texture view when the mode starts.  A pen-down in the texture
+ *      view runs the tool at the picture pixel under it, exactly as in the
+ *      zoom window; outside the picture's rectangle it does nothing.  With
+ *      Alt held, or paint off, it calls the script's
+ *          Boolean mode_click(int view, int x, int y, int buttons, int mods)
+ *      instead: x, y relative to the view's window, buttons MODE_BUTTON_PEN
+ *      (1) and MODE_BUTTON_RIGHT (2).  It may loop on PhysicalPollInput
+ *      until the button is released.
+ *  ModeRedraw: redraw the view now.
+ *  GetModifiers: MODE_SHIFT (1), MODE_CTRL (2) and MODE_ALT (4) of the
+ *      current input; the same bits are mode_key's and mode_click's mods. */

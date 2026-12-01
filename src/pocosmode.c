@@ -192,6 +192,124 @@ static Errcode po_mode_undo_step(void)
 	return smode_undo_step();
 }
 
+/*****************************************************************************
+ * void ModeSetLayout(int layout)
+ *	MODE_LAYOUT_NONE or MODE_LAYOUT_TEXTURE: close the views and open the
+ *	layout's.  An unknown layout, or PROXY and SPLIT (not built yet), is an
+ *	error.
+ ****************************************************************************/
+static void po_mode_set_layout(int layout)
+{
+	Errcode err;
+
+	if (!smode_active()) {
+		return;
+	}
+	if ((err = smode_set_layout(layout)) < Success) {
+		builtin_err = err;
+	}
+}
+
+/*****************************************************************************
+ * int ModeGetLayout(void)
+ ****************************************************************************/
+static int po_mode_get_layout(void)
+{
+	return smode_layout();
+}
+
+/*****************************************************************************
+ * int ModeViewAt(int screen_x, int screen_y)
+ *	The view under a screen point, or -1.
+ ****************************************************************************/
+static int po_mode_view_at(int x, int y)
+{
+	return smode_view_at(x, y);
+}
+
+/*****************************************************************************
+ * void ModeGetViewRect(int view, int *x, int *y, int *w, int *h)
+ *	The view's window on the screen; all zero if it is not open.
+ ****************************************************************************/
+static void po_mode_get_view_rect(int view, int* x, int* y, int* w, int* h)
+{
+	Rectangle r;
+
+	if (x == NULL || y == NULL || w == NULL || h == NULL) {
+		builtin_err = Err_null_ref;
+		return;
+	}
+	smode_view_rect(view, &r);
+	*x = r.x;
+	*y = r.y;
+	*w = r.width;
+	*h = r.height;
+}
+
+/*****************************************************************************
+ * void ModeSetTextureZoom(int scale, int src_x, int src_y)
+ *	The texture view's scale (1 to 16) and the picture pixel at its top
+ *	left.  A scale out of range is an error.
+ ****************************************************************************/
+static void po_mode_set_texture_zoom(int scale, int src_x, int src_y)
+{
+	Errcode err;
+
+	if (!smode_active()) {
+		return;
+	}
+	if ((err = smode_set_texture_zoom(scale, src_x, src_y)) < Success) {
+		builtin_err = err;
+	}
+}
+
+/*****************************************************************************
+ * void ModeGetTextureZoom(int *scale, int *src_x, int *src_y)
+ *	What the texture view shows: the source as kept inside the picture.
+ ****************************************************************************/
+static void po_mode_get_texture_zoom(int* scale, int* src_x, int* src_y)
+{
+	if (scale == NULL || src_x == NULL || src_y == NULL) {
+		builtin_err = Err_null_ref;
+		return;
+	}
+	smode_texture_zoom(scale, src_x, src_y);
+}
+
+/*****************************************************************************
+ * void ModeSetPaint(int view, Boolean enabled)
+ *	May a pen-down in the view run the current tool?  If not, every
+ *	pen-down in it goes to mode_click.
+ ****************************************************************************/
+static void po_mode_set_paint(int view, int enabled)
+{
+	Errcode err;
+
+	if ((err = smode_set_paint(view, enabled != 0)) < Success) {
+		builtin_err = err;
+	}
+}
+
+/*****************************************************************************
+ * void ModeRedraw(int view)
+ *	Redraw the view now.  A view that is not open is left alone.
+ ****************************************************************************/
+static void po_mode_redraw(int view)
+{
+	if (smode_redraw(view) == Err_bad_input) {
+		builtin_err = Err_bad_input;
+	}
+}
+
+/*****************************************************************************
+ * int GetModifiers(void)
+ *	MODE_SHIFT, MODE_CTRL and MODE_ALT of the current input.
+ ****************************************************************************/
+static int po_get_modifiers(void)
+{
+	return smode_modifiers();
+}
+
 static const Lib_proto po_smode_protos[] = {
 	{po_enter_mode, "ErrCode EnterMode(char *name, int flags);"},
 	{po_in_mode, "Boolean InMode(void);"},
@@ -206,6 +324,15 @@ static const Lib_proto po_smode_protos[] = {
 	{po_mode_status, "void    ModeStatus(char *text);"},
 	{po_mode_undo_step, "ErrCode ModeUndoStep(void);"},
 	{po_get_ui_colors, "void    GetUIColors(int *black, int *grey, int *light, int *bright, int *red);"},
+	{po_mode_set_layout, "void    ModeSetLayout(int layout);"},
+	{po_mode_get_layout, "int     ModeGetLayout(void);"},
+	{po_mode_view_at, "int     ModeViewAt(int screen_x, int screen_y);"},
+	{po_mode_get_view_rect, "void    ModeGetViewRect(int view, int *x, int *y, int *w, int *h);"},
+	{po_mode_set_texture_zoom, "void    ModeSetTextureZoom(int scale, int src_x, int src_y);"},
+	{po_mode_get_texture_zoom, "void    ModeGetTextureZoom(int *scale, int *src_x, int *src_y);"},
+	{po_mode_set_paint, "void    ModeSetPaint(int view, Boolean enabled);"},
+	{po_mode_redraw, "void    ModeRedraw(int view);"},
+	{po_get_modifiers, "int     GetModifiers(void);"},
 };
 
 Poco_lib po_smode_lib = {
