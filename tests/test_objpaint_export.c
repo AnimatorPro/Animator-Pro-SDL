@@ -367,6 +367,88 @@ MU_TEST(export_writes_indexed_png_with_the_frame_palette)
 	mu_check(no_temporaries(undo_fixture_dir()));
 }
 
+/* A PCX's size, indices (w * h, malloc'd) and 256-entry palette. */
+static int read_pcx(const char* path, int* w, int* h, unsigned char** pixels,
+					unsigned char pal[256][3])
+{
+	size_t size, pos = 128;
+	unsigned char* data = slurp(path, &size);
+	int bpl, x, y;
+
+	*pixels = NULL;
+	if (data == NULL || size < 128 + 769 || data[0] != 10 || data[3] != 8 || data[65] != 1) {
+		free(data);
+		return -1;
+	}
+	*w = (data[8] | data[9] << 8) - (data[4] | data[5] << 8) + 1;
+	*h = (data[10] | data[11] << 8) - (data[6] | data[7] << 8) + 1;
+	bpl = data[66] | data[67] << 8;
+	*pixels = malloc((size_t)*w * (size_t)*h);
+	for (y = 0; y < *h; y++) {
+		x = 0;
+		while (x < bpl && pos < size) {
+			int run = 1, v = data[pos++];
+
+			if ((v & 0xC0) == 0xC0 && pos < size) {
+				run = v & 0x3F;
+				v = data[pos++];
+			}
+			while (run-- > 0 && x < bpl) {
+				if (x < *w) {
+					(*pixels)[y * *w + x] = (unsigned char)v;
+				}
+				x++;
+			}
+		}
+	}
+	if (size - 769 < pos || data[size - 769] != 12) {
+		free(data);
+		free(*pixels);
+		*pixels = NULL;
+		return -1;
+	}
+	memcpy(pal, data + size - 768, 768);
+	free(data);
+	return 0;
+}
+
+/* An indexed PCX texture comes back out of export with the same indices and
+ * its palette entries first, through the host's PCX writer. */
+MU_TEST(export_round_trips_an_indexed_pcx_index_exact)
+{
+	RunSpec spec = {"quad.obj", "", 0, -1, -1, 1, -1};
+	char report[8192];
+	unsigned char* px = NULL;
+	unsigned char pal[256][3];
+	int w = 0, h = 0, x, y, i, bad_ix = 0, bad_pal = 0;
+
+	mu_check(start() == 0);
+	mu_check(op_fixture_pcx(at("a.pcx"), 6, 7) == 0);
+	mu_check(op_fixture_bmp(at("b.bmp"), 6, 7) == 0);
+	mu_check(op_fixture_model(undo_fixture_dir(), "a.pcx", "b.bmp") == 0);
+	mu_assert_int_eq(0, run(&spec, report, sizeof(report)));
+	mu_check(strstr(report, "export 0\n") != NULL);
+
+	mu_assert_int_eq(0, read_pcx(at("a.pcx"), &w, &h, &px, pal));
+	mu_assert_int_eq(6, w);
+	mu_assert_int_eq(7, h);
+	for (y = 0; y < 7; y++) {
+		for (x = 0; x < 6; x++) {
+			bad_ix += px[y * 6 + x] != op_fixture_bmp_index(x, y);
+		}
+	}
+	for (i = 0; i < 16; i++) {
+		unsigned long c = ((unsigned long)pal[i][0] << 16) | ((unsigned long)pal[i][1] << 8) |
+						  pal[i][2];
+
+		bad_pal += c != op_fixture_bmp_pal(i);
+	}
+	free(px);
+	mu_assert_int_eq(0, bad_ix);
+	mu_assert_int_eq(0, bad_pal);
+	mu_check(no_temporaries(undo_fixture_dir()));
+}
+
 #define QUAD_MTL "newmtl A\nKd 1 0 0\n%snewmtl B\nKd 0 1 0\n%s"
 
 MU_TEST(export_of_tga_source_writes_png_and_mtl_names_it)
@@ -737,6 +819,7 @@ MU_TEST_SUITE(objpaint_export_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
 	MU_RUN_TEST(export_writes_indexed_png_with_the_frame_palette);
+	MU_RUN_TEST(export_round_trips_an_indexed_pcx_index_exact);
 	MU_RUN_TEST(export_of_tga_source_writes_png_and_mtl_names_it);
 	MU_RUN_TEST(export_writes_cropped_texture_at_cropped_size);
 	MU_RUN_TEST(export_follows_per_texture_alpha_and_restores_user_setting);

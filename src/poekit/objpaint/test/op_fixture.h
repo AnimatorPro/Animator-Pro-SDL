@@ -9,6 +9,8 @@
  *   op_fixture_bmp_pal(i).
  * - op_fixture_png: w x h, 8-bit indexed PNG with the BMP's 16 entries and
  *   indices (op_fixture_bmp_index, op_fixture_bmp_pal), stored uncompressed.
+ * - op_fixture_pcx: w x h, 8-bit PCX with the BMP's indices and its 16
+ *   entries at the start of the 256-entry palette (the rest black).
  * - op_fixture_model: a unit quad of two triangles with UVs over all of
  *   0..1; the first uses material A, the second B; the MTL maps A's and B's
  *   map_Kd to the files named (no map line for a NULL name). */
@@ -215,6 +217,53 @@ static inline int op_fixture_png(const char* path, int w, int h)
 	o += 4;
 	op_fixture_chunk(f, "IDAT", idat, o);
 	op_fixture_chunk(f, "IEND", NULL, 0);
+	return fclose(f) == 0 ? 0 : -1;
+}
+
+static inline int op_fixture_pcx(const char* path, int w, int h)
+{
+	FILE* f = fopen(path, "wb");
+	int bpl = (w + 1) & ~1; /* bytes per line are even */
+	int i, x, y;
+
+	if (f == NULL) {
+		return -1;
+	}
+	fputc(10, f); /* magic */
+	fputc(5, f);  /* version */
+	fputc(1, f);  /* run-length encoded */
+	fputc(8, f);  /* bits per pixel */
+	op_fixture_put16(f, 0);
+	op_fixture_put16(f, 0);
+	op_fixture_put16(f, (unsigned)(w - 1));
+	op_fixture_put16(f, (unsigned)(h - 1));
+	op_fixture_put16(f, 72);
+	op_fixture_put16(f, 72);
+	for (i = 0; i < 48 + 1; i++) { /* 16-colour palette, reserved */
+		fputc(0, f);
+	}
+	fputc(1, f); /* planes */
+	op_fixture_put16(f, (unsigned)bpl);
+	op_fixture_put16(f, 1); /* colour palette */
+	for (i = 0; i < 58; i++) {
+		fputc(0, f);
+	}
+	for (y = 0; y < h; y++) {
+		for (x = 0; x < bpl; x++) {
+			int v = x < w ? op_fixture_bmp_index(x, y) : 0;
+
+			fputc(0xC1, f); /* a run of one, which any value may use */
+			fputc(v, f);
+		}
+	}
+	fputc(12, f);
+	for (i = 0; i < 256; i++) {
+		unsigned long c = i < 16 ? op_fixture_bmp_pal(i) : 0;
+
+		fputc((int)((c >> 16) & 0xff), f);
+		fputc((int)((c >> 8) & 0xff), f);
+		fputc((int)(c & 0xff), f);
+	}
 	return fclose(f) == 0 ? 0 : -1;
 }
 
