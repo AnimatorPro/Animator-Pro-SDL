@@ -1,0 +1,10 @@
+/* & cannot take the address of a ?: result. */
+main()
+{
+	int a = 0;
+	int b = 0;
+	int c = 1;
+	int* p;
+
+	p = &(c ? a : b);
+}

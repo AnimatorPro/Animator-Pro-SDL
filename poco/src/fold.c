@@ -31,6 +31,7 @@
 #include "code.h"
 #include "pocotype.h"
 #include "runops.h"
+#include <string.h>
 
 void po_fold_const(Poco_cb* pcb, Exp_frame* exp)
 /*****************************************************************************
@@ -78,6 +79,7 @@ int po_eval_const_expression(Poco_cb* pcb, Exp_frame* exp)
 {
 	Code_buf* cb;
 	Errcode err;
+	int value;
 	char fold_stack[16 * sizeof(double)] = {0};
 	const Poco_program_code fold_code = {.stack_size = sizeof(fold_stack)};
 	PocoActivation foldenv = {
@@ -101,7 +103,10 @@ int po_eval_const_expression(Poco_cb* pcb, Exp_frame* exp)
 		PO_CHECK_ABORT(pcb, 0);
 	}
 
-	return *(fold_stack + sizeof(fold_stack) - sizeof(int) - sizeof(void*));
+	/* the result is a whole int: reading it through the char buffer would
+	 * keep only its first byte, making 256 false and an enum of 300 be 44. */
+	memcpy(&value, fold_stack + sizeof(fold_stack) - sizeof(int) - sizeof(void*), sizeof(value));
+	return value;
 }
 
 bool po_is_static_init_const(Poco_cb* pcb, Code_buf* cb)

@@ -36,10 +36,10 @@ void po_freelist(void* l)
  ****************************************************************************/
 int po_hashfunc(UBYTE* s)
 {
-	int acc;
+	int acc = 0;
 	int c;
 
-	acc = *s++;
+	/* the sum of the bytes; an unnamed prototype parameter hashes "" */
 	while ((c = *s++) != 0) {
 		acc = (acc /* <<1 */) + c;
 	}

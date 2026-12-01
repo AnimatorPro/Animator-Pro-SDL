@@ -742,3 +742,16 @@ Changes made in each Poco version...
                       deleted.
                     > libpoco itself is unversioned; the public API is
                       POCO_API_VERSION 2.0.0.
+
+    192  12/01/26   > The ?: conditional operator, with C's grammar,
+                      precedence and typing: the condition is tested by C
+                      truth, exactly one arm is evaluated, and a constant
+                      condition selects its arm at compile time, so ?: works
+                      in static initializers, enum values and case labels.
+                      #if expressions accept ?: too.
+                    > && and || short-circuit, and their result is int 0 or 1.
+                    > Folded integer constants keep every bit: an enum value
+                      of 300 was 44, and 256 && 1 was 0.
+                    > A pointer that is not itself an lvalue can be indexed,
+                      eg (c ? p : q)[i].
+                    > POCO_API_VERSION is 2.1.0.

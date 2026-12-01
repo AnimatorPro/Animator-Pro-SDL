@@ -1,0 +1,12 @@
+/* ?: does not select between structure values; select pointers. */
+struct pair { int a; int b; };
+
+main()
+{
+	struct pair s1;
+	struct pair s2;
+	struct pair r;
+	int c = 1;
+
+	r = c ? s1 : s2;
+}

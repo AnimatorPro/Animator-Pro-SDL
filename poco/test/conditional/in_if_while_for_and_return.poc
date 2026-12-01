@@ -1,0 +1,80 @@
+/* ?: as the condition of if, while, do-while and for, and as a return
+ * value. */
+/* check() ends the run with an out-of-bounds store when a case fails, so the
+ * CLI exits non-zero and the failing case is printed first. */
+void check(int ok, char* what)
+{
+	int trap[1];
+	int i = 1;
+
+	if (!ok) {
+		printf("FAIL: %s\n", what);
+		trap[i] = 0;
+	}
+}
+
+int sign(int v)
+{
+	return v < 0 ? -1 : v > 0 ? 1 : 0;
+}
+
+double half_or_zero(int v)
+{
+	return v ? 0.5 : 0;
+}
+
+char* name(int v)
+{
+	return v ? "on" : "off";
+}
+
+main()
+{
+	int buf[3];
+	int n = 3;
+	int i;
+	int hits;
+	int one = 1;
+	int zero = 0;
+
+	buf[0] = 1;
+	buf[1] = 2;
+	buf[2] = 0;
+
+	hits = 0;
+	if (one ? zero : one) {
+		hits = 10;
+	} else {
+		hits = 20;
+	}
+	check(hits == 20, "if");
+
+	i = 0;
+	while (i < n ? buf[i] : 0) {
+		i++;
+	}
+	check(i == 2, "while");
+
+	i = 0;
+	do {
+		i++;
+	} while (i < n ? buf[i] : 0);
+	check(i == 2, "do-while");
+
+	hits = 0;
+	for (i = 0; i < n ? buf[i] != 0 : 0; i++) {
+		hits++;
+	}
+	check(hits == 2, "for condition");
+
+	hits = 0;
+	for (i = one ? 1 : 0; i < 3; i += zero ? 5 : 1) {
+		hits++;
+	}
+	check(hits == 2, "for init and step");
+
+	check(sign(-5) == -1 && sign(0) == 0 && sign(8) == 1, "return chain");
+	check(half_or_zero(1) == 0.5 && half_or_zero(0) == 0.0, "return converts to the function type");
+	check(strcmp(name(0), "off") == 0, "return pointer");
+	printf("conditional_in_if_while_for_and_return OK\n");
+}

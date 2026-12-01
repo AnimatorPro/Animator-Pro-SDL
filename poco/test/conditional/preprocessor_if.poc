@@ -1,0 +1,56 @@
+/* #if accepts ?: with C precedence and associativity. */
+/* check() ends the run with an out-of-bounds store when a case fails, so the
+ * CLI exits non-zero and the failing case is printed first. */
+void check(int ok, char* what)
+{
+	int trap[1];
+	int i = 1;
+
+	if (!ok) {
+		printf("FAIL: %s\n", what);
+		trap[i] = 0;
+	}
+}
+
+#define TWO 2
+
+main()
+{
+	int a = 0;
+	int b = 0;
+	int c = 0;
+	int d = 0;
+	int e = 0;
+	int f = 0;
+	int g = 0;
+
+#if 1 ? 1 : 0
+	a = 1;
+#endif
+#if 0 ? 1 : 0
+	b = 1;
+#endif
+#if 0 ? 0 : 1 ? TWO : 0
+	c = 1;
+#endif
+#if (TWO ? 3 : 4) == 3
+	d = 1;
+#endif
+#if 1 || 0 ? 0 : 1
+	e = 1;
+#endif
+#if defined(NOT_DEFINED) ? NOT_DEFINED : 1
+	f = 1;
+#endif
+#if 0 ? 1 : TWO == 2
+	g = 1;
+#endif
+	check(a == 1, "#if 1 ? 1 : 0");
+	check(b == 0, "#if 0 ? 1 : 0");
+	check(c == 1, "#if right-associative");
+	check(d == 1, "#if parenthesized conditional");
+	check(e == 0, "#if || binds tighter than ?:");
+	check(f == 1, "#if defined() as the condition");
+	check(g == 1, "#if == binds tighter than ?:");
+	printf("preprocessor_if_accepts_the_conditional_operator OK\n");
+}

@@ -23,11 +23,13 @@ foreach(required_file
     endif()
 endforeach()
 
-# External modules continue to use the public 2.0.0 API contract.
+# External modules use the public 2.1.0 API contract.
 file(READ "${POCO_PUBLIC_HEADER}" public_header)
 foreach(version_component IN ITEMS MAJOR MINOR PATCH)
     if(version_component STREQUAL "MAJOR")
         set(expected_component 2)
+    elseif(version_component STREQUAL "MINOR")
+        set(expected_component 1)
     else()
         set(expected_component 0)
     endif()

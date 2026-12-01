@@ -1,0 +1,30 @@
+/* An integer constant expression keeps every bit when it is folded: enum
+ * values and the constant operand of && and || used to keep only the low
+ * byte, so 256 was false and an enum of 300 was 44. */
+/* check() ends the run with an out-of-bounds store when a case fails, so the
+ * CLI exits non-zero and the failing case is printed first. */
+void check(int ok, char* what)
+{
+	int trap[1];
+	int i = 1;
+
+	if (!ok) {
+		printf("FAIL: %s\n", what);
+		trap[i] = 0;
+	}
+}
+
+enum { WIDE = 300, NEG = -200 };
+
+int g_and = 256 && 1;
+int g_or = 512 || 0;
+
+main()
+{
+	check(WIDE == 300, "enum 300");
+	check(NEG == -200, "enum -200");
+	check(g_and == 1, "256 && 1");
+	check(g_or == 1, "512 || 0");
+	check((256 ? 1 : 2) == 1, "256 ? 1 : 2");
+	printf("constant_int_expressions_keep_every_bit OK\n");
+}

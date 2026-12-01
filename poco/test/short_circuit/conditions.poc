@@ -1,5 +1,5 @@
-/* && and || short-circuit inside if, while, do-while and for conditions.
- * Poco has no ?: operator, so there is no conditional-operator case here. */
+/* && and || short-circuit inside if, while, do-while and for conditions, and
+ * in the condition of the ?: operator. */
 /* check() ends the run with an out-of-bounds store when a case fails, so the
  * CLI exits non-zero and the failing case is printed first. */
 void check(int ok, char* what)
@@ -72,5 +72,18 @@ main()
 		}
 	}
 	check(calls == 3, "for: f skipped exactly when i == 2");
+
+	calls = 0;
+	hits = zero && f(1) ? 10 : 20;
+	check(hits == 20 && calls == 0, "?: false && condition");
+	hits = one || f(1) ? 10 : 20;
+	check(hits == 10 && calls == 0, "?: true || condition");
+	hits = p != NULL && *p == 'x' ? 10 : 20;
+	check(hits == 20, "?: null guard condition");
+	i = 3;
+	hits = i < n && buf[i] > 0 ? buf[i] : -1;
+	check(hits == -1, "?: guarded index condition");
+	hits = one && f(4) ? f(5) : f(6);
+	check(hits == 5 && calls == 2, "?: && condition then one arm");
 	printf("short_circuit_in_if_while_for_and_ternary_conditions OK\n");
 }

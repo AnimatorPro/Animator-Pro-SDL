@@ -1,0 +1,9 @@
+/* ++ needs an lvalue; a ?: result is not one. */
+main()
+{
+	int a = 0;
+	int b = 0;
+	int c = 1;
+
+	(c ? a : b)++;
+}

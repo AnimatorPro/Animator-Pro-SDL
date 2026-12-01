@@ -4,7 +4,9 @@ Poco is a standalone C embedding library.  An external host needs one public
 header, `<poco/poco.h>`, and one CMake target, `Poco::poco`; it never needs an
 Animator header, target, or private Poco dependency.  The complete embedding
 and Animator-maintainer migration guide is in
-[`docs/poco-embedding.md`](docs/poco-embedding.md).
+[`docs/poco-embedding.md`](docs/poco-embedding.md).  Where the script language
+needs a note beyond "it is C" (truth, `&&`/`||`, the `?:` operator), see
+[`docs/poco-language.md`](docs/poco-language.md).
 
 ## Build and install
 

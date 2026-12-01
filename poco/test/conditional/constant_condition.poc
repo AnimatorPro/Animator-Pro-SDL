@@ -1,0 +1,69 @@
+/* A constant condition selects its arm at compile time: the other arm is
+ * type-checked but emits no code, so the result can be a static initializer
+ * and a constant expression. */
+/* check() ends the run with an out-of-bounds store when a case fails, so the
+ * CLI exits non-zero and the failing case is printed first. */
+void check(int ok, char* what)
+{
+	int trap[1];
+	int i = 1;
+
+	if (!ok) {
+		printf("FAIL: %s\n", what);
+		trap[i] = 0;
+	}
+}
+
+#define DEBUG 0
+#define LEVEL 2
+
+int calls = 0;
+int f(void) { calls++; return 99; }
+
+int g_debug = DEBUG ? 1 : 0;
+int g_level = LEVEL > 1 ? 300 : 3;
+double g_double = 1 ? 2 : 0.5;
+char* g_name = DEBUG ? "debug" : "release";
+int g_chain = 0 ? 1 : 0 ? 2 : 3;
+int g_arr[LEVEL ? 4 : 8];
+enum { E_BIG = LEVEL ? 1000 : 1, E_NEXT };
+
+main()
+{
+	static int s_init = DEBUG ? 5 : 6;
+	int x = 0;
+	int r;
+	int k;
+
+	check(g_debug == 0, "global initializer");
+	check(g_level == 300, "global initializer wider than a byte");
+	check(g_double == 2.0, "global double initializer from int arm");
+	check(strcmp(g_name, "release") == 0, "global string initializer");
+	check(g_chain == 3, "global chained initializer");
+	check(sizeof(g_arr) == 4 * sizeof(int), "array dimension");
+	check(E_BIG == 1000 && E_NEXT == 1001, "enum value");
+	check(s_init == 6, "static local initializer");
+
+	r = 0 ? f() : 5;
+	check(r == 5 && calls == 0, "constant false skips the call");
+	r = 1 ? 7 : f();
+	check(r == 7 && calls == 0, "constant true skips the call");
+	r = DEBUG ? (x = 4) : x;
+	check(r == 0 && x == 0, "constant false skips the assignment");
+	r = 1 ? x : x++;
+	check(r == 0 && x == 0, "constant true skips the increment");
+	r = 1 ? f() : 0;
+	check(r == 99 && calls == 1, "selected arm still runs");
+
+	k = 0;
+	switch (LEVEL) {
+		case DEBUG ? 1 : 2:
+			k = 1;
+			break;
+		default:
+			k = 2;
+			break;
+	}
+	check(k == 1, "case label");
+	printf("conditional_constant_condition_folds_and_works_in_static_initializers OK\n");
+}

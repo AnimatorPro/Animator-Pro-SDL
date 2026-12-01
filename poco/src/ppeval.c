@@ -327,12 +327,40 @@ static long pp_log_or(Poco_cb* pcb)
 	}
 }
 
+static long pp_conditional(Poco_cb* pcb)
+/*****************************************************************************
+ * cond ? a : b, right-associative as in C.  both arms are parsed; the
+ * evaluator has no side effects, so only the selected value matters.
+ ****************************************************************************/
+{
+	long cond;
+	long a;
+	long b;
+
+	cond = pp_log_or(pcb);
+	if (!pp_token(pcb)) {
+		return cond;
+	}
+	if (pcb->pp_eval_ttype != '?') {
+		pcb->pp_eval_reuse = 1;
+		return cond;
+	}
+	a = pp_conditional(pcb);
+	PO_CHECK_ABORT(pcb, 0);
+	if (!pp_token(pcb) || pcb->pp_eval_ttype != ':') {
+		pp_say_fatal(pcb, "missing : in ?: expression");
+		PO_CHECK_ABORT(pcb, 0);
+	}
+	b = pp_conditional(pcb);
+	return cond ? a : b;
+}
+
 static long pp_exp(Poco_cb* pcb)
 /*****************************************************************************
  *
  ****************************************************************************/
 {
-	return (pp_log_or(pcb));
+	return (pp_conditional(pcb));
 }
 
 long po_pp_eval(Poco_cb* pcb, char* line, char* buf)

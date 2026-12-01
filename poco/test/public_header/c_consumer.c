@@ -4,7 +4,7 @@
 #error "Poco's binding-context embedding API must be major version 2"
 #endif
 
-#if POCO_API_VERSION != POCO_MAKE_API_VERSION(2, 0, 0)
+#if POCO_API_VERSION != POCO_MAKE_API_VERSION(2, 1, 0)
 #error "Poco API version macros must encode the declared version"
 #endif
 

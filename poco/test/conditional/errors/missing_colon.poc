@@ -1,0 +1,8 @@
+/* ? without : is a syntax error. */
+main()
+{
+	int c = 1;
+	int r;
+
+	r = c ? 1;
+}
