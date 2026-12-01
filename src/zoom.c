@@ -1,5 +1,7 @@
 /* zoom.c - help simulate fat-bits.  Position zoom window on screen. */
 
+#include <string.h>
+
 #include "jimk.h"
 #include "errcodes.h"
 #include "ftextf.h"
@@ -934,6 +936,75 @@ void zoom_put_vseg(Raster* r, Pixel* pixbuf, Coor x, Coor y, Ucoor height)
 	pj_class_pop();
 }
 
+#define ZOOM_CLASS_CHUNK 256
+
+/* Classes of width source pixels of src's row y from x.  False when src
+ * carries none. */
+static bool zoom_src_classes(Raster* src, UBYTE* cls, Coor x, Coor y, Ucoor width)
+{
+	UBYTE* plane;
+
+	if (src->type == RT_WINDOW || src->type == RT_ROOTWNDO) {
+		wndo_get_class_hseg((Wndo*)src, cls, x, y, width);
+		return true;
+	}
+	if ((plane = pj_tagrast_class_plane(src)) == NULL) {
+		return false;
+	}
+	memcpy(cls, plane + (size_t)y * src->hw.bm.bpr + x, width);
+	return true;
+}
+
+/* After zoom_blitrect's PIC copy: copy again, in UI class, the runs of
+ * source pixels that are UI class in the source (marks drawn into the
+ * pencel with no zoom-side mirror, such as rub_wpoints' point marks).
+ * zx, zy, width, height are the zoom-box rectangle the copy of the
+ * source from sx, sy filled. */
+static void zoom_ui_runs(Raster* src, Coor sx, Coor sy, Coor zx, Coor zy, Coor width, Coor height)
+{
+	UBYTE cls[ZOOM_CLASS_CHUNK];
+	Coor s = vs.zoomscale;
+	Coor sw = (width + s - 1) / s;
+	Coor sh = (height + s - 1) / s;
+	Coor row, col, n, i, end;
+
+	if (sx < 0 || sy < 0 || sx + sw > (Coor)src->width || sy + sh > (Coor)src->height) {
+		return;
+	}
+	for (row = 0; row < sh; row++) {
+		for (col = 0; col < sw; col += n) {
+			n = sw - col < ZOOM_CLASS_CHUNK ? sw - col : ZOOM_CLASS_CHUNK;
+			if (!zoom_src_classes(src, cls, sx + col, sy + row, (Ucoor)n)) {
+				return;
+			}
+			for (i = 0; i < n; i = end) {
+				Coor dx, dy, dw, dh;
+
+				if (cls[i] != PJ_CLASS_UI) {
+					end = i + 1;
+					continue;
+				}
+				for (end = i + 1; end < n && cls[end] == PJ_CLASS_UI; end++) {
+				}
+				dx = (col + i) * s;
+				dy = row * s;
+				dw = (end - i) * s;
+				dh = s;
+				if (dx + dw > width) {
+					dw = width - dx;
+				}
+				if (dy + dh > height) {
+					dh = height - dy;
+				}
+				pj_class_push(PJ_CLASS_UI);
+				pj_zoomblit(src, sx + col + i, sy + row, vl.zoomwndo, zx + zoom_box.x + dx,
+							zy + zoom_box.y + dy, dw, dh, s, s);
+				pj_class_pop();
+			}
+		}
+	}
+}
+
 void zoom_blitrect(Raster* src, Coor sx, Coor sy, Coor x, Coor y, Coor width, Coor height)
 /* does not clip to source rectangle only to zoom window since zoom window
  * is within vb.pencel it is safe for that others must be valid source
@@ -989,6 +1060,7 @@ void zoom_blitrect(Raster* src, Coor sx, Coor sy, Coor x, Coor y, Coor width, Co
 	pj_zoomblit(src, sx, sy, vl.zoomwndo, zx + zoom_box.x, zy + zoom_box.y, width, height,
 				vs.zoomscale, vs.zoomscale);
 	pj_class_pop();
+	zoom_ui_runs(src, sx, sy, zx, zy, width, height);
 }
 
 /* like zoom_it() but does small rects */

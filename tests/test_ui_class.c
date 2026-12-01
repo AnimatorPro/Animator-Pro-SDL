@@ -50,6 +50,8 @@
 #include "menus.h"
 #include "palmenu.h"
 #include "picfile.h"
+#include "poly.h"
+#include "polyrub.h"
 #include "pjbasics.h"
 #include "present.h"
 #include "rastcall.h"
@@ -1736,6 +1738,81 @@ MU_TEST(marquee_in_zoom_window_is_ui_class_over_pic_pixels)
 	close_zwinmenu();
 }
 
+/* The point marks of rub_poly_points are drawn UI into the pencel and
+ * reach the zoom window only through rect_zoom_it, a copy of the pencel:
+ * the copy carries the pencel's classes, so the marks are UI there too
+ * and the picture round them PIC. */
+MU_TEST(poly_point_marks_in_zoom_window_are_ui_class)
+{
+	Wndo* pen = PENWNDO;
+	Wndo* zw;
+	Rectangle* box;
+	LLpoint pts[2];
+	Poly poly;
+	int s, i, x, y, zx, zy;
+	long ui = 0, mismatched = 0;
+
+	mu_check(begin());
+	mu_check(distinct_palette());
+	stripe_pencel();
+	vs.zoom_open = 1;
+	init_zoom();
+	mu_check(vl.zoomwndo != NULL);
+	if (vl.zoomwndo == NULL) {
+		return;
+	}
+	zw = vl.zoomwndo;
+	box = zoom_box_rect_for_test();
+	s = vs.zoomscale;
+	vl.zrect.x = vl.zrect.y = 0;
+	zoom_it();
+	zx = zw->x + box->x;
+	zy = zw->y + box->y;
+	mu_check(box->width >= 16 * s && box->height >= 10 * s);
+
+	pts[0].x = 4;
+	pts[0].y = 4;
+	pts[1].x = 11;
+	pts[1].y = 6;
+	pts[0].z = pts[1].z = 0;
+	pts[0].next = &pts[1];
+	pts[1].next = &pts[0];
+	poly.pt_count = 2;
+	poly.clipped_list = pts;
+	poly.reserved = poly.polymagic = 0;
+	rub_poly_points(&poly, false, 9, 9, 253, 251);
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+	/* The marks sit on the pencel outside the zoom window. */
+	mu_check(pen->x + 16 <= zw->x || pen->y + 10 <= zw->y || zw->x + zw->width <= pen->x);
+	for (i = 0; i < 2; i++) {
+		for (y = pts[i].y - 2; y <= pts[i].y + 2; y++) {
+			for (x = pts[i].x - 2; x <= pts[i].x + 2; x++) {
+				UBYTE c = cls_at(pen->x + x, pen->y + y);
+
+				if (c == PJ_CLASS_UI) {
+					ui++;
+				}
+				if (wrong_class(zx + x * s, zy + y * s, s, s, c) != 0 ||
+					idx_at(zx + x * s, zy + y * s) != idx_at(pen->x + x, pen->y + y)) {
+					mismatched++;
+				}
+			}
+		}
+	}
+	mu_check(ui > 0);
+	mu_check(mismatched == 0);
+	/* The stripes off the marks are picture in the zoom window. */
+	mu_check(wrong_class(zx, zy, 16 * s, 2 * s, PJ_CLASS_PIC) == 0);
+
+	/* Undrawn from the undo buffer: PIC in both windows again. */
+	for (i = 0; i < 2; i++) {
+		zoom_undo_rect(pts[i].x - 2, pts[i].y - 2, 5, 5);
+	}
+	mu_check(wrong_class(zx, zy, 16 * s, 10 * s, PJ_CLASS_PIC) == 0);
+	mu_check(wrong_class(pen->x, pen->y, 16, 10, PJ_CLASS_PIC) == 0);
+	close_zwinmenu();
+}
+
 static int make_test_cel(int w, int h, Pixel color)
 {
 	Rcel* rc = NULL;
@@ -2638,6 +2715,7 @@ MU_TEST_SUITE(ui_class_suite)
 	MU_RUN_TEST(rubber_band_is_visible_over_a_palette_with_no_light_colours);
 	MU_RUN_TEST(rubber_band_erase_restores_pic_class_and_index);
 	MU_RUN_TEST(marquee_in_zoom_window_is_ui_class_over_pic_pixels);
+	MU_RUN_TEST(poly_point_marks_in_zoom_window_are_ui_class);
 	MU_RUN_TEST(cel_outline_is_ui_class_and_erases_clean);
 	MU_RUN_TEST(flic_border_is_ui_class);
 	MU_RUN_TEST(cut_cursor_lines_are_ui_class_and_erase_clean);
