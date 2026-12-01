@@ -801,6 +801,21 @@ PocoStatus poco_activation_set_cancel_callback(PocoActivation* activation,
 											   PocoCancelCallback callback, void* user_data);
 
 /*
+ * Set the file the error trace goes to when a run on this activation fails
+ * and the run names no trace file of its own: poco_activation_init(),
+ * poco_activation_run_main() and poco_call_invoke(), which take no run
+ * options, and poco_activation_run() when PocoRunOptions.trace_file is NULL.
+ * The trace is the text a failed PocoRunOptions.trace_file run writes.
+ *
+ * Opt-in: with none set - the default - those traces go to stdout, as they
+ * always have.  Passing NULL clears it again.  The path is copied.  Like the
+ * cancel callback it is host configuration and survives
+ * poco_activation_reset().  Returns POCO_STATUS_OUT_OF_MEMORY if the copy
+ * cannot be made, leaving the previous setting in place.
+ */
+PocoStatus poco_activation_set_trace_file(PocoActivation* activation, const char* path);
+
+/*
  * When an activation's libraries are initialised and cleaned up.  Cleanup is
  * what frees a script's malloc blocks and closes its files, so it bounds how
  * long script-held state lives.

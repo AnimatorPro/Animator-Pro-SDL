@@ -424,6 +424,23 @@ A cancel callback runs inside the interpreter, between two instructions.  Keep
 it cheap and side-effect free — read a deadline, check a flag — and in
 particular do not call back into Poco from it.
 
+## Where a failed call's trace goes
+
+`PocoRunOptions.trace_file` names the file a failed run writes its error trace
+to, but `poco_call_invoke()`, `poco_activation_run_main()` and
+`poco_activation_init()` take no run options.  A host that wants their traces
+in a file sets it on the activation:
+
+```c
+poco_activation_set_trace_file(activation, "/tmp/script.err");
+```
+
+With none set those traces go to stdout, as before.  The path is copied, the
+setting survives `poco_activation_reset()`, and a `poco_activation_run()`
+whose options name a trace file still uses its own.  The trace is in addition
+to the diagnostic callback, which reports every failed run with its reason,
+source name and line whether or not a trace file is set.
+
 ## Keeping script state between named calls
 
 Library cleanup is what frees a script's `malloc` blocks, closes its files and
