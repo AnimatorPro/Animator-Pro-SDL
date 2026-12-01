@@ -61,7 +61,18 @@
 #define VRSN_TO_STR(a) #a
 #define VRSN_STR (VRSN_TO_STR(VRSN_NUM))
 
-#define MAX_STACK 14336         /* 14k stack, used in overflow checking */
+/* 14k stack, used in overflow checking.  AddressSanitizer pads every frame
+ * with redzones, so the same nesting takes several times the stack there. */
+#if defined(__SANITIZE_ADDRESS__)
+#define MAX_STACK (14336 * 8)
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define MAX_STACK (14336 * 8)
+#endif
+#endif
+#ifndef MAX_STACK
+#define MAX_STACK 14336
+#endif
 #define HASH_SIZE 256           /* hash table size, must change pocoutil.asm if this changes!!! */
 #define SZTOKE 512              /* max line length, token length */
 #define MAX_SYM_LEN 40          /* max significant chars in sym name */
