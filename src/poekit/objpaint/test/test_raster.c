@@ -3,7 +3,8 @@
  * alpha discard, per-texture palettes, the item and texel buffers against
  * the picture, back-face culling, the background gradient, and the corner
  * cases a camera can produce (degenerate, huge and NaN coordinates, empty
- * and one-pixel views).
+ * and one-pixel views); then the wireframe and vertex dots over it, the
+ * active part's highlight, picking and isolate (op_view.c).
  *
  * Goldens are 64 x 48 files in test/golden/ (OBJPAINT_GOLDEN_DIR): the
  * picture, item and texel buffers, compared byte for byte.  With
@@ -29,6 +30,7 @@
 
 #include "op_model.h"
 #include "op_raster.h"
+#include "op_view.h"
 #include "smode.h"
 
 #ifndef OBJPAINT_TEST_DIR
@@ -128,6 +130,7 @@ static struct {
 	OpUv uv[MAXV];
 	OpTri tri[MAXV];
 	int np, nu, nt;
+	int part; /* of the triangles mb_tri adds */
 } mb;
 
 static void mb_begin(void)
@@ -160,6 +163,7 @@ static void mb_tri(uint32_t a, uint32_t b, uint32_t c, uint32_t ta, uint32_t tb,
 	t->t[1] = tb;
 	t->t[2] = tc;
 	t->material = (uint16_t)material;
+	t->part = (uint16_t)mb.part;
 	t->island = ta == OP_NO_UV ? OP_NO_ISLAND : 0;
 }
 
@@ -208,6 +212,12 @@ static void mb_finish(int materials, int textures, int tw, int th)
 	model.pos_count = (uint32_t)mb.np;
 	model.uv_count = (uint32_t)mb.nu;
 	model.tri_count = (uint32_t)mb.nt;
+	for (i = 0; i < mb.nt; i++) {
+		if (mb.tri[i].part >= model.part_count) {
+			model.part_count = (uint16_t)(mb.tri[i].part + 1);
+		}
+	}
+	model.parts = (OpPart*)calloc((size_t)model.part_count + 1, sizeof(OpPart));
 	model.material_count = (uint16_t)materials;
 	model.materials = (OpMaterial*)calloc((size_t)materials, sizeof(OpMaterial));
 	for (i = 0; i < materials; i++) {
@@ -1245,6 +1255,507 @@ MU_TEST(raster_handles_zero_and_one_pixel_views)
 	mu_check(px[0] == GUARD);
 }
 
+/*----------------------------------------------------------------------------
+ * Wireframe, vertex dots, parts, picking and isolate
+ *--------------------------------------------------------------------------*/
+
+#define HI_RGB 0x00FF00u /* an active colour no texture here shows */
+
+static OpView view;
+
+/* The pixel of model point (x, y, z) through mvp, as the rasterizer
+ * projects it. */
+static void project(const float* mvp, float x, float y, float z, int* px_, int* py_)
+{
+	double c[4];
+	int row;
+
+	for (row = 0; row < 4; row++) {
+		c[row] = (double)mvp[row] * x + (double)mvp[4 + row] * y + (double)mvp[8 + row] * z +
+				 (double)mvp[12 + row];
+	}
+	*px_ = (int)floor((c[0] / c[3] + 1.0) * (0.5 * (double)out.width));
+	*py_ = (int)floor((1.0 - c[1] / c[3]) * (0.5 * (double)out.height));
+}
+
+/* A camera on +z looking down at the xy plane from 5 units. */
+static void mat_front(float* mvp)
+{
+	mat_camera(mvp, 1.0f, 0.0f, 1.0f, 0.0f, 5.0f);
+}
+
+/* A small quad at z = 0.5 (part 0, material 0) in front of a larger one at
+ * z = -0.5 (part 1, material 1) whose right and bottom edges and one
+ * corner pass behind it. */
+static void two_layer_model(void)
+{
+	mb_begin();
+	mb.part = 0;
+	mb_quad(op_v3(-0.5f, -0.5f, 0.5f), op_v3(0.5f, -0.5f, 0.5f), op_v3(0.5f, 0.5f, 0.5f),
+			op_v3(-0.5f, 0.5f, 0.5f), 0);
+	mb.part = 1;
+	mb_quad(op_v3(-1.2f, -0.3f, -0.5f), op_v3(0.2f, -0.3f, -0.5f), op_v3(0.2f, 1.2f, -0.5f),
+			op_v3(-1.2f, 1.2f, -0.5f), 1);
+	mb_finish(2, 2, 8, 8);
+}
+
+/* Two quads side by side in the xy plane sharing the edge x = 0 (and its
+ * positions): the left one part 0 with material 1, the right one part 1
+ * with material 0. */
+static void side_by_side_model(void)
+{
+	uint32_t p[6], u[4];
+	int i;
+
+	mb_begin();
+	for (i = 0; i < 6; i++) {
+		p[i] = mb_pos((float)(i % 3 - 1), i < 3 ? -1.0f : 1.0f, 0.0f);
+	}
+	u[0] = mb_uv(0, 0);
+	u[1] = mb_uv(1, 0);
+	u[2] = mb_uv(1, 1);
+	u[3] = mb_uv(0, 1);
+	mb.part = 0;
+	mb_tri(p[0], p[1], p[4], u[0], u[1], u[2], 1);
+	mb_tri(p[0], p[4], p[3], u[0], u[2], u[3], 1);
+	mb.part = 1;
+	mb_tri(p[1], p[2], p[5], u[0], u[1], u[2], 0);
+	mb_tri(p[1], p[5], p[4], u[0], u[2], u[3], 0);
+	mb_finish(2, 2, 8, 8);
+}
+
+/* The cube of cube_model with its corners shared between faces, as an OBJ
+ * has them. */
+static void shared_cube_model(void)
+{
+	static const int face[6][5] = {
+		{0, 3, 2, 1, 0}, {4, 5, 6, 7, 1}, {0, 1, 5, 4, 0},
+		{1, 2, 6, 5, 1}, {2, 3, 7, 6, 0}, {3, 0, 4, 7, 1},
+	};
+	int i;
+
+	mb_begin();
+	for (i = 0; i < 8; i++) {
+		mb_pos((i == 1 || i == 2 || i == 5 || i == 6) ? 1.0f : -1.0f,
+			   (i == 2 || i == 3 || i == 6 || i == 7) ? 1.0f : -1.0f, i >= 4 ? 1.0f : -1.0f);
+	}
+	mb_uv(0, 0);
+	mb_uv(1, 0);
+	mb_uv(1, 1);
+	mb_uv(0, 1);
+	for (i = 0; i < 6; i++) {
+		const int* f = face[i];
+
+		mb_tri((uint32_t)f[0], (uint32_t)f[1], (uint32_t)f[2], 0, 1, 2, f[4]);
+		mb_tri((uint32_t)f[0], (uint32_t)f[2], (uint32_t)f[3], 0, 2, 3, f[4]);
+	}
+	mb_finish(2, 2, 8, 8);
+}
+
+static bool is_chrome(uint32_t c, const OpWireOpts* w)
+{
+	return c == w->wire_rgb || c == w->active_rgb || c == w->dot_rgb;
+}
+
+/* A quad's two triangles share their diagonal: 5 edges and 4 dots.  A third
+ * triangle on that diagonal (an edge of three triangles) adds two edges and
+ * a vertex; turned to face away, nothing. */
+MU_TEST(wire_draws_each_shared_edge_once)
+{
+	float mvp[16];
+	OpWireOpts w;
+	uint32_t a, c, e;
+
+	mat_front(mvp);
+	op_raster_default_wire(&w);
+	mb_begin();
+	mb_quad(op_v3(-1, -1, 0), op_v3(1, -1, 0), op_v3(1, 1, 0), op_v3(-1, 1, 0), 0);
+	mb_finish(1, 1, 8, 8);
+	mu_assert_int_eq(Success, op_raster_render(&ras, &model, mvp, &out, &opts));
+	mu_assert_int_eq(Success, op_raster_wire(&ras, &model, &out, &w));
+	mu_assert_int_eq(5, (int)ras.wire_edges);
+	mu_assert_int_eq(4, (int)ras.wire_dots);
+	mu_assert_int_eq(5, (int)model.edge_count);
+
+	/* a, c are the diagonal's ends (positions 0 and 2) */
+	a = 0;
+	c = 2;
+	e = mb_pos(1.5f, 0.0f, 0.5f);
+	mb_tri(a, e, c, 0, 1, 2, 0);
+	mb_finish(1, 1, 8, 8);
+	mu_assert_int_eq(Success, op_raster_render(&ras, &model, mvp, &out, &opts));
+	mu_assert_int_eq(Success, op_raster_wire(&ras, &model, &out, &w));
+	mu_assert_int_eq(7, (int)ras.wire_edges);
+	mu_assert_int_eq(5, (int)ras.wire_dots);
+
+	mb.nt--;
+	mb_tri(c, e, a, 0, 1, 2, 0);
+	mb_finish(1, 1, 8, 8);
+	mu_assert_int_eq(Success, op_raster_render(&ras, &model, mvp, &out, &opts));
+	mu_assert_int_eq(Success, op_raster_wire(&ras, &model, &out, &w));
+	mu_assert_int_eq(5, (int)ras.wire_edges);
+	mu_assert_int_eq(4, (int)ras.wire_dots);
+	mu_assert_int_eq(7, (int)model.edge_count);
+	mu_check(guards_intact());
+}
+
+/* The far quad's wire (in a colour of its own) shows around the near quad
+ * and on no pixel the near quad covers; picture, items and texels equal
+ * the golden.  The textured cube's hidden edges are not drawn either. */
+MU_TEST(wire_is_hidden_behind_nearer_surfaces)
+{
+	float mvp[16];
+	OpWireOpts w;
+	int x, y, shown = 0;
+
+	two_layer_model();
+	mat_front(mvp);
+	op_raster_default_wire(&w);
+	w.dots = false;
+	w.active_rgb = HI_RGB;
+	w.part_kind = OP_PART_GROUP;
+	w.part_ix = 1;
+	mu_assert_int_eq(Success, op_raster_render(&ras, &model, mvp, &out, &opts));
+	mu_assert_int_eq(Success, op_raster_wire(&ras, &model, &out, &w));
+	for (y = 0; y < VH; y++) {
+		for (x = 0; x < VW; x++) {
+			if (pix(x, y) == HI_RGB) {
+				uint32_t it = item_at(x, y);
+
+				mu_check(it == 0 || model.tris[it - 1].part == 1);
+				shown++;
+			}
+		}
+	}
+	mu_check(shown > 20);
+	mu_assert_int_eq(0, golden_check("wire_hidden"));
+
+	shared_cube_model();
+	mat_camera(mvp, 0.8f, 0.6f, 0.6f, -0.8f, 5.0f);
+	op_raster_default_wire(&w);
+	mu_assert_int_eq(Success, op_raster_render(&ras, &model, mvp, &out, &opts));
+	mu_assert_int_eq(Success, op_raster_wire(&ras, &model, &out, &w));
+	/* three faces seen: 3 x 5 edges, 3 of them shared; 7 corners */
+	mu_assert_int_eq(12, (int)ras.wire_edges);
+	mu_assert_int_eq(7, (int)ras.wire_dots);
+	mu_assert_int_eq(0, golden_check("wire_cube"));
+	mu_check(guards_intact());
+}
+
+/* Dots are 3 x 3 in the dot colour on visible vertices; the far quad's
+ * corner behind the near quad has none, the texture shows there. */
+MU_TEST(vertex_dots_are_red_and_z_tested)
+{
+	float mvp[16];
+	OpWireOpts w;
+	int x, y, dx, dy;
+
+	two_layer_model();
+	mat_front(mvp);
+	op_raster_default_wire(&w);
+	mu_check(w.dots);
+	mu_assert_int_eq(0xFF0000, (int)w.dot_rgb);
+	mu_assert_int_eq(Success, op_raster_render(&ras, &model, mvp, &out, &opts));
+	mu_assert_int_eq(Success, op_raster_wire(&ras, &model, &out, &w));
+	/* the far quad's top-left corner, in the open */
+	project(mvp, -1.2f, 1.2f, -0.5f, &x, &y);
+	for (dy = -1; dy <= 1; dy++) {
+		for (dx = -1; dx <= 1; dx++) {
+			mu_assert_int_eq(0xFF0000, (int)pix(x + dx, y + dy));
+		}
+	}
+	/* the near quad's corners */
+	project(mvp, 0.5f, 0.5f, 0.5f, &x, &y);
+	mu_assert_int_eq(0xFF0000, (int)pix(x, y));
+	project(mvp, -0.5f, -0.5f, 0.5f, &x, &y);
+	mu_assert_int_eq(0xFF0000, (int)pix(x, y));
+	/* the far quad's bottom-right corner, behind the near quad */
+	project(mvp, 0.2f, -0.3f, -0.5f, &x, &y);
+	mu_check(item_at(x, y) >= 1 && item_at(x, y) <= 2);
+	for (dy = -1; dy <= 1; dy++) {
+		for (dx = -1; dx <= 1; dx++) {
+			mu_check(pix(x + dx, y + dy) != 0xFF0000u);
+		}
+	}
+	mu_check(pixel_agrees(x, y));
+	mu_assert_int_eq(7, (int)ras.wire_dots); /* of 8 */
+	mu_assert_int_eq(0, golden_check("wire_dots"));
+	mu_check(guards_intact());
+}
+
+/* Drawing the wireframe writes only wire and dot pixels: depth, items and
+ * texels are what the render left. */
+MU_TEST(wire_never_changes_item_or_texel_buffers)
+{
+	float mvp[16];
+	OpWireOpts w;
+	size_t n = (size_t)VW * VH;
+	float* depth = (float*)malloc(n * sizeof(float));
+	uint32_t* item = (uint32_t*)malloc(n * sizeof(uint32_t));
+	uint16_t* texel = (uint16_t*)malloc(n * 2 * sizeof(uint16_t));
+	uint32_t* pic = (uint32_t*)malloc(sizeof(px));
+	int x, y, changed = 0;
+
+	shared_cube_model();
+	mat_camera(mvp, 0.8f, 0.6f, 0.6f, -0.8f, 5.0f);
+	op_raster_default_wire(&w);
+	w.part_kind = OP_PART_MATERIAL;
+	w.part_ix = 1;
+	mu_assert_int_eq(Success, op_raster_render(&ras, &model, mvp, &out, &opts));
+	memcpy(depth, ras.depth, n * sizeof(float));
+	memcpy(item, ras.item, n * sizeof(uint32_t));
+	memcpy(texel, ras.texel, n * 2 * sizeof(uint16_t));
+	memcpy(pic, px, sizeof(px));
+	mu_assert_int_eq(Success, op_raster_wire(&ras, &model, &out, &w));
+	mu_check(memcmp(depth, ras.depth, n * sizeof(float)) == 0);
+	mu_check(memcmp(item, ras.item, n * sizeof(uint32_t)) == 0);
+	mu_check(memcmp(texel, ras.texel, n * 2 * sizeof(uint16_t)) == 0);
+	for (y = 0; y < VH; y++) {
+		for (x = 0; x < VW; x++) {
+			if (pix(x, y) != pic[y * VP + x]) {
+				mu_check(is_chrome(pix(x, y), &w));
+				changed++;
+			}
+		}
+	}
+	mu_check(changed > 50);
+	mu_check(guards_intact());
+	free(depth);
+	free(item);
+	free(texel);
+	free(pic);
+}
+
+/* With the right quad (part 1, material 0) active, its edges, the shared
+ * one included, are in the highlight colour and the left quad's outer
+ * edge in the wire colour; the active part follows the view's
+ * ObjSetActivePart and its colour option. */
+MU_TEST(active_part_edges_use_the_highlight_colour)
+{
+	float mvp[16];
+	OpWireOpts w;
+	int xl, xm, xr, y, y2, kind;
+
+	side_by_side_model();
+	mat_front(mvp);
+	project(mvp, -1, 0, 0, &xl, &y);
+	project(mvp, 0, 0, 0, &xm, &y2);
+	project(mvp, 1, 0, 0, &xr, &y2);
+	op_view_init(&view);
+	mu_check(op_view_get_option(&view, OBJ_OPT_ACTIVE_WIRE_RGB) == (double)0xFFFFFF);
+	for (kind = OBJ_PART_GROUP; kind <= OBJ_PART_MATERIAL; kind++) {
+		mu_check(op_view_set_active_part(&view, &model, kind, kind == OBJ_PART_GROUP ? 1 : 0));
+		op_view_wire_opts(&view, &w);
+		mu_assert_int_eq(0xDCDCDC, (int)w.wire_rgb);
+		mu_assert_int_eq(0xFFFFFF, (int)w.active_rgb);
+		set_view(VW, VH);
+		mu_assert_int_eq(Success, op_raster_render(&ras, &model, mvp, &out, &opts));
+		mu_assert_int_eq(Success, op_raster_wire(&ras, &model, &out, &w));
+		mu_assert_int_eq(0xDCDCDC, (int)pix(xl, y));
+		mu_assert_int_eq(0xFFFFFF, (int)pix(xm, y));
+		mu_assert_int_eq(0xFFFFFF, (int)pix(xr, y));
+		mu_assert_int_eq(9, (int)ras.wire_edges);
+	}
+	/* the colour is an option; none active: all in the wire colour */
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_ACTIVE_WIRE_RGB, (double)HI_RGB));
+	op_view_wire_opts(&view, &w);
+	mu_assert_int_eq((int)HI_RGB, (int)w.active_rgb);
+	mu_check(op_view_set_active_part(&view, &model, OBJ_PART_GROUP, -1));
+	mu_check(!op_view_set_active_part(&view, &model, OBJ_PART_GROUP, 2));
+	mu_check(!op_view_set_active_part(&view, &model, 7, 0));
+	op_view_wire_opts(&view, &w);
+	mu_assert_int_eq(-1, w.part_ix);
+	set_view(VW, VH);
+	mu_assert_int_eq(Success, op_raster_render(&ras, &model, mvp, &out, &opts));
+	mu_assert_int_eq(Success, op_raster_wire(&ras, &model, &out, &w));
+	mu_assert_int_eq(0xDCDCDC, (int)pix(xm, y));
+	mu_assert_int_eq(0xDCDCDC, (int)pix(xr, y));
+}
+
+/* The part under a pixel of the last render, by group and by material;
+ * -1 on the background, outside the view, with an unknown kind and with
+ * no render. */
+MU_TEST(pick_returns_group_and_material_under_a_pixel_and_minus_one_on_background)
+{
+	float mvp[16];
+	int xl, xr, y, y2;
+
+	side_by_side_model();
+	mat_front(mvp);
+	project(mvp, -0.8f, -0.5f, 0, &xl, &y);
+	project(mvp, 0.8f, -0.5f, 0, &xr, &y2);
+	op_view_init(&view);
+	mu_assert_int_eq(-1, op_view_pick(&view, &model, xl, y, OBJ_PART_GROUP));
+	view.raster = &ras;
+	mu_assert_int_eq(-1, op_view_pick(&view, &model, xl, y, OBJ_PART_GROUP));
+	mu_assert_int_eq(Success, op_raster_render(&ras, &model, mvp, &out, &opts));
+	mu_assert_int_eq(0, op_view_pick(&view, &model, xl, y, OBJ_PART_GROUP));
+	mu_assert_int_eq(1, op_view_pick(&view, &model, xr, y, OBJ_PART_GROUP));
+	mu_assert_int_eq(1, op_view_pick(&view, &model, xl, y, OBJ_PART_MATERIAL));
+	mu_assert_int_eq(0, op_view_pick(&view, &model, xr, y, OBJ_PART_MATERIAL));
+	mu_assert_int_eq(-1, op_view_pick(&view, &model, xl, y, 2));
+	mu_assert_int_eq(-1, op_view_pick(&view, &model, 0, 0, OBJ_PART_GROUP));
+	mu_assert_int_eq(-1, op_view_pick(&view, &model, 0, 0, OBJ_PART_MATERIAL));
+	mu_assert_int_eq(-1, op_view_pick(&view, &model, -1, y, OBJ_PART_GROUP));
+	mu_assert_int_eq(-1, op_view_pick(&view, &model, VW, y, OBJ_PART_GROUP));
+	mu_assert_int_eq(-1, op_view_pick(&view, &model, xl, VH, OBJ_PART_GROUP));
+	/* wires are not in the item buffer: a pixel on one picks the surface */
+	{
+		OpWireOpts w;
+		int xm, ym;
+
+		project(mvp, 0, -0.5f, 0, &xm, &ym);
+		op_raster_default_wire(&w);
+		mu_assert_int_eq(Success, op_raster_wire(&ras, &model, &out, &w));
+		mu_assert_int_eq(0xDCDCDC, (int)pix(xm, ym));
+		mu_check(op_view_pick(&view, &model, xm, ym, OBJ_PART_GROUP) >= 0);
+	}
+}
+
+/* Isolate with the left quad active: the right quad is not in the picture,
+ * the item buffer or the wireframe, and cannot be picked; without an
+ * active part, or with isolate off, both are drawn. */
+MU_TEST(isolate_removes_other_parts_from_direct_and_item_buffer)
+{
+	float mvp[16];
+	OpWireOpts w;
+	int xl, xr, xe, y, y2, x, yy;
+
+	side_by_side_model();
+	mat_front(mvp);
+	project(mvp, -0.8f, -0.5f, 0, &xl, &y);
+	project(mvp, 0.8f, -0.5f, 0, &xr, &y2);
+	project(mvp, 1, -0.5f, 0, &xe, &y2);
+	op_view_init(&view);
+	view.raster = &ras;
+	mu_check(op_view_get_option(&view, OBJ_OPT_ISOLATE) == 0.0);
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_ISOLATE, 1.0));
+	mu_check(op_view_get_option(&view, OBJ_OPT_ISOLATE) == 1.0);
+	/* no active part: everything */
+	op_view_raster_opts(&view, &model, &opts);
+	mu_assert_int_eq(0, (int)(opts.flags & OP_RASTER_ISOLATE));
+
+	mu_check(op_view_set_active_part(&view, &model, OBJ_PART_GROUP, 0));
+	op_view_raster_opts(&view, &model, &opts);
+	mu_check((opts.flags & OP_RASTER_ISOLATE) != 0);
+	op_view_wire_opts(&view, &w);
+	mu_assert_int_eq(Success, op_raster_render(&ras, &model, mvp, &out, &opts));
+	mu_assert_int_eq(Success, op_raster_wire(&ras, &model, &out, &w));
+	for (yy = 0; yy < VH; yy++) {
+		for (x = 0; x < VW; x++) {
+			uint32_t it = item_at(x, yy);
+
+			mu_check(it == 0 || model.tris[it - 1].part == 0);
+		}
+	}
+	mu_assert_int_eq(0, op_view_pick(&view, &model, xl, y, OBJ_PART_GROUP));
+	mu_assert_int_eq(-1, op_view_pick(&view, &model, xr, y, OBJ_PART_GROUP));
+	mu_assert_int_eq(0, (int)item_at(xr, y));
+	mu_check(pix(xr, y) == op_raster_gradient(opts.grad_top, opts.grad_bottom, y, VH));
+	mu_check(pix(xe, y) == op_raster_gradient(opts.grad_top, opts.grad_bottom, y, VH));
+	mu_assert_int_eq(5, (int)ras.wire_edges);
+
+	/* isolate by material: the left quad is material 1 */
+	mu_check(op_view_set_active_part(&view, &model, OBJ_PART_MATERIAL, 0));
+	op_view_raster_opts(&view, &model, &opts);
+	mu_assert_int_eq(Success, op_raster_render(&ras, &model, mvp, &out, &opts));
+	mu_assert_int_eq(-1, op_view_pick(&view, &model, xl, y, OBJ_PART_MATERIAL));
+	mu_assert_int_eq(0, op_view_pick(&view, &model, xr, y, OBJ_PART_MATERIAL));
+
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_ISOLATE, 0.0));
+	op_view_raster_opts(&view, &model, &opts);
+	mu_assert_int_eq(Success, op_raster_render(&ras, &model, mvp, &out, &opts));
+	mu_assert_int_eq(0, op_view_pick(&view, &model, xl, y, OBJ_PART_GROUP));
+	mu_assert_int_eq(1, op_view_pick(&view, &model, xr, y, OBJ_PART_GROUP));
+}
+
+/* Edges through the near plane are cut at it, ends far off the view are
+ * clipped to it, and NaN or huge corners draw nothing: no write leaves
+ * the view.  Before any render, or after the model changed, nothing is
+ * drawn. */
+MU_TEST(wire_survives_near_clip_and_huge_coordinates)
+{
+	float mvp[16];
+	OpWireOpts w;
+	uint32_t a, b, c;
+
+	mat_front(mvp);
+	op_raster_default_wire(&w);
+	mb_begin();
+	mb_finish(1, 1, 8, 8);
+	mu_assert_int_eq(Success, op_raster_wire(&ras, &model, &out, &w));
+	mu_assert_int_eq(0, (int)ras.wire_edges);
+	mb_begin();
+	/* a floor from in front of the eye (z = 5) to behind it */
+	mb_quad(op_v3(-1, -1, -1), op_v3(-1, -1, 9), op_v3(1, -1, 9), op_v3(1, -1, -1), 0);
+	/* huge and NaN corners */
+	a = mb_pos(-1e30f, 0, 0);
+	b = mb_pos(1e30f, 0.5f, 0);
+	c = mb_pos(0, 1e30f, 0);
+	mb_tri(a, b, c, 0, 1, 2, 0);
+	a = mb_pos(NAN, 0, 0);
+	mb_tri(a, b, c, 0, 1, 2, 0);
+	mb_finish(1, 1, 8, 8);
+	mu_assert_int_eq(Success, op_raster_render(&ras, &model, mvp, &out, &opts));
+	mu_assert_int_eq(Success, op_raster_wire(&ras, &model, &out, &w));
+	mu_check(ras.wire_edges >= 3);
+	mu_check(guards_intact());
+	/* a model that is not the one rendered: nothing */
+	mb.nt--;
+	mb_finish(1, 1, 8, 8);
+	mu_assert_int_eq(Success, op_raster_wire(&ras, &model, &out, &w));
+	mu_assert_int_eq(0, (int)ras.wire_edges);
+	mu_assert_int_eq(Err_bad_input, op_raster_wire(&ras, &model, &out, NULL));
+}
+
+/* The proxy view through op_view_render: rendered clean, the picture is the
+ * one with the wire option off; not clean, it has wires and dots, which
+ * are the only pixels that differ. */
+MU_TEST(render_clean_has_no_wire_or_dots_in_direct)
+{
+	OpSphere scene;
+	OpWireOpts w;
+	uint32_t* clean = (uint32_t*)malloc(sizeof(px));
+	uint32_t* bare = (uint32_t*)malloc(sizeof(px));
+	int x, y, chrome = 0, dots = 0;
+
+	shared_cube_model();
+	op_view_init(&view);
+	view.raster = &ras;
+	op_view_scene_sphere(&view, &model, &scene);
+	mu_check(op_camera_frame(&view.camera, &scene, scene.r, VW, VH));
+	op_view_wire_opts(&view, &w);
+
+	op_view_render(&view, &model, SMODE_VIEW_PROXY, &out, NULL, SMODE_RENDER_CLEAN);
+	memcpy(clean, px, sizeof(px));
+	mu_assert_int_eq(0, (int)ras.wire_edges);
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_WIRE, 0.0));
+	op_view_render(&view, &model, SMODE_VIEW_PROXY, &out, NULL, 0);
+	memcpy(bare, px, sizeof(px));
+	mu_check(memcmp(clean, bare, sizeof(px)) == 0);
+	for (y = 0; y < VH; y++) {
+		for (x = 0; x < VW; x++) {
+			mu_check(!is_chrome(pix(x, y), &w));
+		}
+	}
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_WIRE, 1.0));
+	op_view_render(&view, &model, SMODE_VIEW_PROXY, &out, NULL, 0);
+	for (y = 0; y < VH; y++) {
+		for (x = 0; x < VW; x++) {
+			if (pix(x, y) != bare[y * VP + x]) {
+				mu_check(is_chrome(pix(x, y), &w));
+				chrome++;
+				dots += pix(x, y) == w.dot_rgb;
+			}
+		}
+	}
+	mu_check(chrome > 50);
+	mu_check(dots >= 9);
+	mu_check(guards_intact());
+	free(clean);
+	free(bare);
+}
+
 MU_TEST_SUITE(raster_suite)
 {
 	MU_SUITE_CONFIGURE(&raster_setup, &raster_teardown);
@@ -1264,6 +1775,15 @@ MU_TEST_SUITE(raster_suite)
 	MU_RUN_TEST(raster_survives_degenerate_nan_and_huge_coordinates);
 	MU_RUN_TEST(raster_huge_triangles_clipped_to_the_guard_band_stay_watertight);
 	MU_RUN_TEST(raster_handles_zero_and_one_pixel_views);
+	MU_RUN_TEST(wire_draws_each_shared_edge_once);
+	MU_RUN_TEST(wire_is_hidden_behind_nearer_surfaces);
+	MU_RUN_TEST(vertex_dots_are_red_and_z_tested);
+	MU_RUN_TEST(wire_never_changes_item_or_texel_buffers);
+	MU_RUN_TEST(active_part_edges_use_the_highlight_colour);
+	MU_RUN_TEST(pick_returns_group_and_material_under_a_pixel_and_minus_one_on_background);
+	MU_RUN_TEST(isolate_removes_other_parts_from_direct_and_item_buffer);
+	MU_RUN_TEST(render_clean_has_no_wire_or_dots_in_direct);
+	MU_RUN_TEST(wire_survives_near_clip_and_huge_coordinates);
 }
 
 int test_raster_run(void)

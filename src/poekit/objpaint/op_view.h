@@ -8,6 +8,9 @@
  * and above a 3 x 3 dot on each of their vertices.  All of it is direct
  * colour: nothing is matched to a palette.
  *
+ * The active part (ObjSetActivePart) is drawn in the highlight wire colour
+ * in both views; with isolate on, the 3D view draws only it.
+ *
  * The active texture is the current frame's (frame index = texture index).
  * The host reports pencel changes (texture_changed) before it reports a new
  * frame (frame_changed), so a changed rectangle is only remembered when it
@@ -37,9 +40,16 @@
 /* Read only: 1 once the camera was framed, moved or restored, 0 while it
  * is the default. */
 #define OBJ_OPT_CAMERA_PLACED 9
+#define OBJ_OPT_ISOLATE 10 /* 3D view: only the active part (1) */
+#define OBJ_OPT_ACTIVE_WIRE_RGB 11 /* the active part's wire colour */
+
+/* ObjPartCount, ObjSetActivePart, ObjPick kinds. */
+#define OBJ_PART_GROUP OP_PART_GROUP
+#define OBJ_PART_MATERIAL OP_PART_MATERIAL
 
 /* Defaults (design 6.5). */
 #define OP_WIRE_RGB 0xDCDCDCu
+#define OP_ACTIVE_WIRE_RGB 0xFFFFFFu
 #define OP_DOT_RGB 0xFF0000u
 #define OP_SURROUND_RGB 0x303030u
 
@@ -53,6 +63,9 @@ typedef struct OpView {
 	bool backfaces, affine;
 	uint32_t grad_top_rgb, grad_bottom_rgb;
 	bool up_y;
+	bool isolate;
+	uint32_t active_wire_rgb;
+	int part_kind, part_ix; /* the active part; part_ix -1 for none */
 	OpCamera camera; /* the 3D view's */
 	OpRaster* raster; /* the 3D view's buffers; NULL: it shows the surround */
 	/* pencel rectangle changed since it was last read */
@@ -73,10 +86,26 @@ double op_view_get_option(const OpView* v, int option);
  * gradient's ends, and the slot of the active texture (Kd without one). */
 void op_view_raster_opts(const OpView* v, const OpModel* m, OpRasterOpts* o);
 
+/* The rasterizer's wireframe options for the 3D view. */
+void op_view_wire_opts(const OpView* v, OpWireOpts* w);
+
+/* ObjSetActivePart: part ix of kind (OBJ_PART_GROUP, OBJ_PART_MATERIAL)
+ * becomes the active one; ix -1, an unknown kind or a part m does not have
+ * leave none active (false for the last two). */
+bool op_view_set_active_part(OpView* v, const OpModel* m, int kind, int ix);
+
+/* ObjPick: the part of kind under pixel (x, y) of the 3D view's last
+ * render, from its item buffer; -1 on the background, outside the view,
+ * with no render, or for an unknown kind.  x, y are in the rendered
+ * picture: in the split layout, mode_click's x less the divider's 2
+ * columns. */
+int op_view_pick(const OpView* v, const OpModel* m, int x, int y, int kind);
+
 /* ObjGetState / ObjSetState: the view options and the camera as one line
  * of "key=value" words, "wire=1 wire_rgb=dcdcdc dot_rgb=ff0000
  * surround_rgb=303030 backfaces=0 affine=0 grad_top=87ceeb
- * grad_bottom=0047ab up_y=0" (colours in hex) and, once the camera is
+ * grad_bottom=0047ab up_y=0 isolate=0 active_wire_rgb=ffffff" (colours in
+ * hex) and, once the camera is
  * placed, its words (op_camera_state), for the script to keep between runs.
  * Setting takes the words it knows and skips the others, so a state written
  * by a later version still loads; a known word with a bad value is
@@ -107,7 +136,8 @@ void op_view_scene_sphere(const OpView* v, const OpModel* m, OpSphere* s);
 /* render: the picture of a view of kind SMODE_VIEW_TEXTURE or
  * SMODE_VIEW_PROXY into out.  flags SMODE_RENDER_CLEAN: no wires or dots.
  * The proxy view is the model rasterized into v->raster through the camera
- * (op_camera_mvp at out's size, the scene sphere) over the gradient; with
+ * (op_camera_mvp at out's size, the scene sphere) over the gradient, then,
+ * with the wire option on and not clean, its wireframe; with
  * no raster, or when the rasterizer cannot render, the gradient alone (the
  * surround with no raster at all). */
 void op_view_render(OpView* v, OpModel* m, int kind, const AniModeDirect* out,

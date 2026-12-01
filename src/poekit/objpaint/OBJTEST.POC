@@ -16,7 +16,7 @@ void check_int(int expected, int actual)
 
 void test_ObjModuleVersion()
 {
-	check_int(6, ObjModuleVersion());
+	check_int(7, ObjModuleVersion());
 }
 
 void test_ObjProbePixel()
@@ -31,7 +31,7 @@ void test_ObjViewAttach_without_a_session()
 	/* no session: no service, nothing registered, and the module goes on */
 	check_int(0, ObjViewAttach());
 	check_int(0, ObjViewAttach());
-	check_int(6, ObjModuleVersion());
+	check_int(7, ObjModuleVersion());
 }
 
 void test_camera_builtins_without_a_session()
@@ -47,11 +47,23 @@ void test_camera_builtins_without_a_session()
 	ObjNavDrag(90, 10);	/* after the end: nothing */
 }
 
+void test_parts_without_a_render()
+{
+	/* nothing rendered: no part under any pixel; no model: no part to
+	 * make active, and isolate is off */
+	check_int(-1, ObjPick(1, 0, 0, 0));
+	check_int(-1, ObjPick(0, 0, 0, 1));
+	ObjSetActivePart(0, 3);
+	ObjSetActivePart(1, -1);
+	check_int(0, (int)ObjGetOption(10));	/* OBJ_OPT_ISOLATE */
+}
+
 int main()
 {
 	test_ObjModuleVersion();
 	test_ObjProbePixel();
 	test_ObjViewAttach_without_a_session();
 	test_camera_builtins_without_a_session();
+	test_parts_without_a_render();
 	return errors;
 }

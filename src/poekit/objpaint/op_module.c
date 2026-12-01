@@ -202,10 +202,6 @@ static int obj_view_attach(void)
  * takes the undo step first (ModeUndoStep).
  *--------------------------------------------------------------------------*/
 
-/* ObjPartCount / ObjPartName kinds */
-#define OBJ_PART_GROUP 0
-#define OBJ_PART_MATERIAL 1
-
 static OpModel* model(void)
 {
 	return &op_mod.model;
@@ -242,6 +238,7 @@ static int obj_load(char* path)
 	OpModel* m = model();
 	Errcode err;
 
+	op_view_set_active_part(&op_mod.view, m, OBJ_PART_GROUP, -1);
 	if (path == NULL) {
 		op_model_free(m);
 		return Err_bad_input;
@@ -260,6 +257,7 @@ static int obj_load(char* path)
 /* void ObjFree(void); */
 static void obj_free(void)
 {
+	op_view_set_active_part(&op_mod.view, model(), OBJ_PART_GROUP, -1);
 	op_model_free(model());
 }
 
@@ -650,6 +648,30 @@ static int obj_set_state(char* state)
 	return op_view_set_state(&op_mod.view, state);
 }
 
+/* void ObjSetActivePart(int kind, int ix);  Part ix of kind
+ * (OBJ_PART_GROUP, OBJ_PART_MATERIAL) is drawn in the highlight wire
+ * colour, and alone with isolate on; -1, or a part the model does not
+ * have, for none.  Loading or freeing the model sets none.  The script
+ * redraws (ModeInvalidate). */
+static void obj_set_active_part(int kind, int ix)
+{
+	op_view_set_active_part(&op_mod.view, model(), kind, ix);
+}
+
+/* int ObjPick(int view, int x, int y, int kind);  The part of kind under
+ * pixel (x, y) of the 3D view's picture as last rendered (its item
+ * buffer): wires and dots are not in it, nor, with isolate on, the other
+ * parts.  -1 on the background or for any other view.  x, y are relative
+ * to the rendered picture (the service's get_view_rect), which in the
+ * split layout starts right of the divider: mode_click's x less 2 there. */
+static int obj_pick(int view, int x, int y, int kind)
+{
+	if (view != SMODE_VIEW_PROXY) {
+		return -1;
+	}
+	return op_view_pick(&op_mod.view, model(), x, y, kind);
+}
+
 /*----------------------------------------------------------------------------
  * Camera builtins (op_camera.c)
  *
@@ -855,6 +877,8 @@ static const PocoBinding op_bindings[] = {
 	/* view */
 	{"void    ObjSetOption(int option, double value);", (PocoNativeFunction)obj_set_option},
 	{"double  ObjGetOption(int option);", (PocoNativeFunction)obj_get_option},
+	{"void    ObjSetActivePart(int kind, int ix);", (PocoNativeFunction)obj_set_active_part},
+	{"int     ObjPick(int view, int x, int y, int kind);", (PocoNativeFunction)obj_pick},
 	{"void    ObjFrame(int view, int kind, int ix);", (PocoNativeFunction)obj_frame},
 	{"void    ObjNavBegin(int view, int nav, int x, int y);", (PocoNativeFunction)obj_nav_begin},
 	{"void    ObjNavDrag(int x, int y);", (PocoNativeFunction)obj_nav_drag},

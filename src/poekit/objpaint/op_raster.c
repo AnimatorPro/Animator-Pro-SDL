@@ -16,7 +16,13 @@
  *      row's span found exactly from the integer edge functions with the
  *      top-left rule;
  *   6. per pixel: 1/w from its plane, the z-test, u and v divided out, the
- *      nearest texel, alpha discard, and the writes. */
+ *      nearest texel, alpha discard, and the writes.
+ *
+ * The wireframe (op_raster_wire) goes over the finished render: the edges
+ * come from a table of the model's unique edges, built once, and each is
+ * clipped to the near plane in clip space, projected as the rasterizer
+ * projects corners, clipped to the view and stepped one pixel centre at a
+ * time along its longer axis, 1/w interpolated linearly on the screen. */
 #include "op_raster.h"
 
 #include <math.h>
@@ -60,6 +66,9 @@ void op_raster_free(OpRaster* r)
 	free(r->grad);
 	free(r->planes);
 	free(r->clip);
+	free(r->edge_mark);
+	free(r->vert_mark);
+	free(r->scr);
 	op_raster_init(r);
 }
 
@@ -69,6 +78,7 @@ void op_raster_default_opts(OpRasterOpts* o)
 	o->slot = OP_SLOT_KD;
 	o->grad_top = OP_GRAD_TOP_RGB;
 	o->grad_bottom = OP_GRAD_BOTTOM_RGB;
+	o->part_ix = -1;
 }
 
 const OpRasterPlane* op_raster_plane(const OpRaster* r, uint32_t tri)
@@ -281,6 +291,7 @@ static bool setup_planes(const double* c[3], const double u[3], const double v[3
 	if (!(d != 0.0) || !isfinite(d) || (cull && !(d > 0.0))) {
 		return false;
 	}
+	pl->front = d > 0.0;
 	rd = 1.0 / d;
 	f[0] = ones;
 	f[1] = u;
@@ -579,7 +590,11 @@ static void draw_tri(OpRaster* r, const OpModel* m, const AniModeDirect* out,
 	bool any = false, guard = false;
 
 	pl->valid = false;
+	pl->front = false;
 	pl->texture = -1;
+	if ((o->flags & OP_RASTER_ISOLATE) != 0 && !op_tri_in_part(t, o->part_kind, o->part_ix)) {
+		return;
+	}
 	for (k = 0; k < 3; k++) {
 		if (t->v[k] >= m->pos_count) {
 			return;
@@ -673,6 +688,7 @@ Errcode op_raster_render(OpRaster* r, const OpModel* m, const float mvp[16],
 		return Err_bad_input;
 	}
 	r->plane_count = 0;
+	r->clip_count = 0;
 	if (out->width <= 0 || out->height <= 0) {
 		r->w = r->h = 0;
 		return Success;
@@ -707,12 +723,450 @@ Errcode op_raster_render(OpRaster* r, const OpModel* m, const float mvp[16],
 			c[row] = M[row] * x + M[4 + row] * y + M[8 + row] * z + M[12 + row];
 		}
 	}
+	r->clip_count = m->pos_count;
 	/* |x / w| <= gx keeps a corner within GUARD_PX pixels of the centre */
 	gx = 2.0 * GUARD_PX / (double)r->w;
 	gy = 2.0 * GUARD_PX / (double)r->h;
 	r->plane_count = m->tri_count;
 	for (i = 0; i < m->tri_count; i++) {
 		draw_tri(r, m, out, o, i, gx, gy);
+	}
+	return Success;
+}
+
+
+/*----------------------------------------------------------------------------
+ * Edges
+ *--------------------------------------------------------------------------*/
+
+typedef struct {
+	uint64_t key; /* lower position << 32 | higher */
+	uint32_t slot; /* triangle * 3 + corner */
+} EdgeKey;
+
+static int edge_key_cmp(const void* a, const void* b)
+{
+	const EdgeKey* x = (const EdgeKey*)a;
+	const EdgeKey* y = (const EdgeKey*)b;
+
+	if (x->key != y->key) {
+		return x->key < y->key ? -1 : 1;
+	}
+	return x->slot < y->slot ? -1 : (x->slot > y->slot ? 1 : 0);
+}
+
+Errcode op_model_build_edges(OpModel* m)
+{
+	size_t n = (size_t)m->tri_count * 3, nk = 0, i;
+	EdgeKey* keys;
+	uint32_t e = 0;
+
+	if (m->edges_built) {
+		return Success;
+	}
+	free(m->tri_edges);
+	free(m->edge_verts);
+	free(m->edge_tris);
+	m->tri_edges = m->edge_verts = m->edge_tris = NULL;
+	m->edge_count = 0;
+	if (n == 0) {
+		m->edges_built = true;
+		return Success;
+	}
+	keys = (EdgeKey*)malloc(n * sizeof(EdgeKey));
+	m->tri_edges = (uint32_t*)malloc(n * sizeof(uint32_t));
+	m->edge_verts = (uint32_t*)malloc(n * 2 * sizeof(uint32_t));
+	m->edge_tris = (uint32_t*)malloc(n * 2 * sizeof(uint32_t));
+	if (keys == NULL || m->tri_edges == NULL || m->edge_verts == NULL || m->edge_tris == NULL) {
+		free(keys);
+		free(m->tri_edges);
+		free(m->edge_verts);
+		free(m->edge_tris);
+		m->tri_edges = m->edge_verts = m->edge_tris = NULL;
+		return Err_no_memory;
+	}
+	for (i = 0; i < n; i++) {
+		const OpTri* t = &m->tris[i / 3];
+		uint32_t a = t->v[i % 3], b = t->v[(i % 3 + 1) % 3];
+
+		m->tri_edges[i] = UINT32_MAX;
+		if (a >= m->pos_count || b >= m->pos_count || a == b) {
+			continue;
+		}
+		if (a > b) {
+			uint32_t tmp = a;
+
+			a = b;
+			b = tmp;
+		}
+		keys[nk].key = ((uint64_t)a << 32) | b;
+		keys[nk].slot = (uint32_t)i;
+		nk++;
+	}
+	qsort(keys, nk, sizeof(EdgeKey), edge_key_cmp);
+	for (i = 0; i < nk; i++) {
+		uint32_t tri = keys[i].slot / 3;
+
+		if (i == 0 || keys[i].key != keys[i - 1].key) {
+			m->edge_verts[e * 2] = (uint32_t)(keys[i].key >> 32);
+			m->edge_verts[e * 2 + 1] = (uint32_t)(keys[i].key & 0xFFFFFFFFu);
+			m->edge_tris[e * 2] = tri;
+			m->edge_tris[e * 2 + 1] = UINT32_MAX;
+			e++;
+		} else if (m->edge_tris[(e - 1) * 2 + 1] == UINT32_MAX && m->edge_tris[(e - 1) * 2] != tri) {
+			m->edge_tris[(e - 1) * 2 + 1] = tri;
+		}
+		m->tri_edges[keys[i].slot] = e - 1;
+	}
+	free(keys);
+	m->edge_count = e;
+	m->edges_built = true;
+	return Success;
+}
+
+/*----------------------------------------------------------------------------
+ * Wireframe
+ *--------------------------------------------------------------------------*/
+
+/* Projected points beyond this are not drawn (no view is near it). */
+#define WIRE_LIMIT 1e12
+
+void op_raster_default_wire(OpWireOpts* w)
+{
+	memset(w, 0, sizeof(*w));
+	w->wire_rgb = 0xDCDCDCu;
+	w->active_rgb = 0xFFFFFFu;
+	w->dot_rgb = 0xFF0000u;
+	w->dots = true;
+	w->part_kind = OP_PART_GROUP;
+	w->part_ix = -1;
+}
+
+/* Grow a mark array to n bytes and clear it. */
+static bool marks(uint8_t** p, uint32_t* cap, uint32_t n)
+{
+	if (n > *cap || *p == NULL) {
+		if (!grow((void**)p, n, 1)) {
+			*cap = 0;
+			return false;
+		}
+		*cap = n;
+	}
+	memset(*p, 0, n == 0 ? 1 : n);
+	return true;
+}
+
+/* A line or dot pixel at 1/w iw over pixel i passes the z-test: the pixel
+ * is background, shows triangle t0 or t1 (UINT32_MAX for none), or is not
+ * nearer than iw by more than the bias. */
+static bool wire_visible(const OpRaster* r, size_t i, double iw, uint32_t t0, uint32_t t1)
+{
+	uint32_t it = r->item[i];
+	const OpRasterPlane* pl;
+	double d;
+
+	if (it == 0 || it - 1 == t0 || it - 1 == t1) {
+		return true;
+	}
+	d = (double)r->depth[i];
+	if (it - 1 < r->plane_count) {
+		pl = &r->planes[it - 1];
+		d -= fabs(pl->inv_w.a) + fabs(pl->inv_w.b);
+	}
+	return iw >= d - (double)r->depth[i] * (1.0 / 1024.0);
+}
+
+/* A corner in screen pixels with its 1/w; false behind the eye or far off
+ * the view. */
+static bool wire_project(const OpRaster* r, const double* c, double* sx, double* sy, double* iw)
+{
+	if (!(c[3] > 0.0)) {
+		return false;
+	}
+	*sx = (c[0] / c[3] + 1.0) * (0.5 * (double)r->w);
+	*sy = (1.0 - c[1] / c[3]) * (0.5 * (double)r->h);
+	*iw = 1.0 / c[3];
+	return fabs(*sx) < WIRE_LIMIT && fabs(*sy) < WIRE_LIMIT && isfinite(*iw);
+}
+
+/* Each position's screen point and 1/w (op_raster_wire), 1/w 0 for one that
+ * is behind the near plane, not finite or far off the view. */
+static void wire_points(OpRaster* r, uint32_t n)
+{
+	uint32_t i;
+
+	for (i = 0; i < n; i++) {
+		const double* c = &r->clip[(size_t)i * 4];
+		double* p = &r->scr[(size_t)i * 3];
+
+		if (!finite3(c) || !(c[2] + c[3] >= 0.0) || !wire_project(r, c, &p[0], &p[1], &p[2])) {
+			p[0] = p[1] = p[2] = 0.0;
+		}
+	}
+}
+
+static void wire_line(OpRaster* r, const OpModel* m, const AniModeDirect* out, uint32_t e,
+					  uint32_t rgb)
+{
+	uint32_t va = m->edge_verts[e * 2], vb = m->edge_verts[e * 2 + 1];
+	const double* pa = &r->scr[(size_t)va * 3];
+	const double* pb = &r->scr[(size_t)vb * 3];
+	uint32_t t0 = m->edge_tris[e * 2], t1 = m->edge_tris[e * 2 + 1];
+	double x0, y0, w0, x1, y1, w1, dx, dy, dw, t_in = 0.0, t_out = 1.0;
+	int k;
+
+	if (pa[2] > 0.0 && pb[2] > 0.0) {
+		x0 = pa[0], y0 = pa[1], w0 = pa[2];
+		x1 = pb[0], y1 = pb[1], w1 = pb[2];
+	} else {
+		/* an end behind the near plane: the new end from the inside one */
+		const double* ca = &r->clip[(size_t)va * 4];
+		const double* cb = &r->clip[(size_t)vb * 4];
+		double a[4], b[4], da, db, din, dout, t;
+		double* in;
+		double* outp;
+
+		if (!finite3(ca) || !finite3(cb)) {
+			return;
+		}
+		memcpy(a, ca, sizeof(a));
+		memcpy(b, cb, sizeof(b));
+		da = a[2] + a[3];
+		db = b[2] + b[3];
+		if (!(da < 0.0) == !(db < 0.0)) {
+			return; /* both behind, or an end far off the view */
+		}
+		in = da < 0.0 ? b : a;
+		outp = da < 0.0 ? a : b;
+		din = da < 0.0 ? db : da;
+		dout = da < 0.0 ? da : db;
+		t = din / (din - dout);
+		for (k = 0; k < 4; k++) {
+			outp[k] = in[k] + t * (outp[k] - in[k]);
+		}
+		if (!wire_project(r, a, &x0, &y0, &w0) || !wire_project(r, b, &x1, &y1, &w1)) {
+			return;
+		}
+	}
+	r->wire_edges++;
+	dx = x1 - x0;
+	dy = y1 - y0;
+	dw = w1 - w0;
+	/* clip to the view (Liang-Barsky) when an end is off it */
+	if (!(x0 >= 0.0 && x0 <= (double)r->w && y0 >= 0.0 && y0 <= (double)r->h && x1 >= 0.0 &&
+		  x1 <= (double)r->w && y1 >= 0.0 && y1 <= (double)r->h)) {
+		double pp[4], qq[4];
+
+		pp[0] = -dx;
+		qq[0] = x0;
+		pp[1] = dx;
+		qq[1] = (double)r->w - x0;
+		pp[2] = -dy;
+		qq[2] = y0;
+		pp[3] = dy;
+		qq[3] = (double)r->h - y0;
+		for (k = 0; k < 4; k++) {
+			if (pp[k] == 0.0) {
+				if (qq[k] < 0.0) {
+					return;
+				}
+			} else {
+				double q = qq[k] / pp[k];
+
+				if (pp[k] < 0.0) {
+					t_in = q > t_in ? q : t_in;
+				} else {
+					t_out = q < t_out ? q : t_out;
+				}
+			}
+		}
+		if (t_in > t_out) {
+			return;
+		}
+	}
+	{
+		double ax = x0 + t_in * dx, ay = y0 + t_in * dy;
+		double bx = x0 + t_out * dx, by = y0 + t_out * dy;
+		bool major_x = fabs(dx) >= fabs(dy);
+		double lo = major_x ? (ax < bx ? ax : bx) : (ay < by ? ay : by);
+		double hi = major_x ? (ax < bx ? bx : ax) : (ay < by ? by : ay);
+		double d = major_x ? dx : dy, s0 = major_x ? x0 : y0, rd;
+		int lim = major_x ? r->w : r->h;
+		long i0 = -(long)floor(0.5 - lo), i1 = (long)floor(hi - 0.5), i;
+
+		if (d == 0.0) {
+			return;
+		}
+		rd = 1.0 / d;
+		i0 = i0 < 0 ? 0 : i0;
+		i1 = i1 > lim - 1 ? lim - 1 : i1;
+		for (i = i0; i <= i1; i++) {
+			double t = ((double)i + 0.5 - s0) * rd;
+			long j = (long)floor(major_x ? y0 + t * dy : x0 + t * dx);
+			size_t at;
+
+			if (major_x) {
+				if (j < 0 || j >= r->h) {
+					continue;
+				}
+				at = (size_t)j * (size_t)r->w + (size_t)i;
+				if (wire_visible(r, at, w0 + t * dw, t0, t1)) {
+					out->pixels[(size_t)j * (size_t)out->pitch + (size_t)i] = rgb;
+				}
+			} else {
+				if (j < 0 || j >= r->w) {
+					continue;
+				}
+				at = (size_t)i * (size_t)r->w + (size_t)j;
+				if (wire_visible(r, at, w0 + t * dw, t0, t1)) {
+					out->pixels[(size_t)i * (size_t)out->pitch + (size_t)j] = rgb;
+				}
+			}
+		}
+	}
+}
+
+/* Does pixel i show a triangle using position v? */
+static bool shows_vertex(const OpRaster* r, const OpModel* m, size_t i, uint32_t v)
+{
+	uint32_t it = r->item[i];
+	const OpTri* t;
+
+	if (it == 0 || it - 1 >= m->tri_count) {
+		return false;
+	}
+	t = &m->tris[it - 1];
+	return t->v[0] == v || t->v[1] == v || t->v[2] == v;
+}
+
+static void wire_dot(OpRaster* r, const OpModel* m, const AniModeDirect* out, uint32_t v,
+					 uint32_t rgb)
+{
+	const double* p = &r->scr[(size_t)v * 3];
+	double iw = p[2], fx, fy;
+	int x, y, dx, dy;
+	size_t at;
+
+	if (!(iw > 0.0)) {
+		return;
+	}
+	fx = floor(p[0]);
+	fy = floor(p[1]);
+	if (!(fx >= 0.0 && fx < (double)r->w && fy >= 0.0 && fy < (double)r->h)) {
+		return;
+	}
+	x = (int)fx;
+	y = (int)fy;
+	at = (size_t)y * (size_t)r->w + (size_t)x;
+	if (!shows_vertex(r, m, at, v) && !wire_visible(r, at, iw, UINT32_MAX, UINT32_MAX)) {
+		return;
+	}
+	r->wire_dots++;
+	for (dy = -1; dy <= 1; dy++) {
+		for (dx = -1; dx <= 1; dx++) {
+			if (x + dx >= 0 && x + dx < r->w && y + dy >= 0 && y + dy < r->h) {
+				out->pixels[(size_t)(y + dy) * (size_t)out->pitch + (size_t)(x + dx)] = rgb;
+			}
+		}
+	}
+}
+
+/* Was triangle ti drawn, facing the eye? */
+static bool wire_tri(const OpRaster* r, uint32_t ti)
+{
+	return r->planes[ti].valid && r->planes[ti].front;
+}
+
+Errcode op_raster_wire(OpRaster* r, OpModel* m, const AniModeDirect* out, const OpWireOpts* w)
+{
+	bool active;
+	uint32_t ti;
+	int k;
+	Errcode err;
+
+	if (r == NULL || m == NULL || out == NULL || w == NULL) {
+		return Err_bad_input;
+	}
+	r->wire_edges = r->wire_dots = 0;
+	/* nothing rendered of this model in this view */
+	if (r->w <= 0 || r->h <= 0 || r->plane_count == 0 || r->plane_count != m->tri_count ||
+		r->clip_count != m->pos_count || out->width != r->w || out->height != r->h ||
+		out->pixels == NULL || out->pitch < out->width) {
+		return Success;
+	}
+	err = op_model_build_edges(m);
+	if (err < Success) {
+		return err;
+	}
+	if (!marks(&r->edge_mark, &r->edge_mark_cap, m->edge_count) ||
+		!marks(&r->vert_mark, &r->vert_mark_cap, m->pos_count)) {
+		return Err_no_memory;
+	}
+	if (m->pos_count > r->scr_cap || r->scr == NULL) {
+		if ((size_t)m->pos_count > SIZE_MAX / 3 ||
+			!grow((void**)&r->scr, (size_t)m->pos_count * 3, sizeof(double))) {
+			r->scr_cap = 0;
+			return Err_no_memory;
+		}
+		r->scr_cap = m->pos_count;
+	}
+	wire_points(r, m->pos_count);
+	active = w->part_ix >= 0;
+	/* the active part's edges are marked 2, drawn last, over the rest */
+	if (active) {
+		for (ti = 0; ti < m->tri_count; ti++) {
+			if (wire_tri(r, ti) && op_tri_in_part(&m->tris[ti], w->part_kind, w->part_ix)) {
+				for (k = 0; k < 3; k++) {
+					uint32_t e = m->tri_edges[ti * 3 + (uint32_t)k];
+
+					if (e != UINT32_MAX) {
+						r->edge_mark[e] = 2;
+					}
+				}
+			}
+		}
+	}
+	for (ti = 0; ti < m->tri_count; ti++) {
+		if (!wire_tri(r, ti)) {
+			continue;
+		}
+		for (k = 0; k < 3; k++) {
+			uint32_t e = m->tri_edges[ti * 3 + (uint32_t)k];
+			uint32_t v = m->tris[ti].v[k];
+
+			if (v < m->pos_count) {
+				r->vert_mark[v] = 1;
+			}
+			if (e != UINT32_MAX && r->edge_mark[e] == 0) {
+				r->edge_mark[e] = 1;
+				wire_line(r, m, out, e, w->wire_rgb & 0xFFFFFFu);
+			}
+		}
+	}
+	if (active) {
+		for (ti = 0; ti < m->tri_count; ti++) {
+			if (!wire_tri(r, ti)) {
+				continue;
+			}
+			for (k = 0; k < 3; k++) {
+				uint32_t e = m->tri_edges[ti * 3 + (uint32_t)k];
+
+				if (e != UINT32_MAX && r->edge_mark[e] == 2) {
+					r->edge_mark[e] = 3;
+					wire_line(r, m, out, e, w->active_rgb & 0xFFFFFFu);
+				}
+			}
+		}
+	}
+	/* the vertices of the triangles above */
+	if (w->dots) {
+		uint32_t v;
+
+		for (v = 0; v < m->pos_count; v++) {
+			if (r->vert_mark[v] != 0) {
+				wire_dot(r, m, out, v, w->dot_rgb & 0xFFFFFFu);
+			}
+		}
 	}
 	return Success;
 }

@@ -75,6 +75,9 @@ static void free_content(OpModel* m)
 	free(m->textures);
 	free(m->obj_path);
 	free(m->island_map);
+	free(m->tri_edges);
+	free(m->edge_verts);
+	free(m->edge_tris);
 	keep = *m;
 	memset(m, 0, sizeof(*m));
 	m->warnings = keep.warnings;

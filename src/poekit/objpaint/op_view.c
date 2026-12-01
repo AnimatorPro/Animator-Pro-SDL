@@ -8,7 +8,10 @@
  * one texel row copied, then the wires.
  *
  * The 3D view: the model rasterized (op_raster.c) through the camera over
- * the gradient. */
+ * the gradient, then its wireframe.
+ *
+ * Both draw the active part's wires in the highlight colour, over the
+ * others. */
 #include "op_view.h"
 
 #include <math.h>
@@ -28,7 +31,56 @@ void op_view_init(OpView* v)
 	v->surround_rgb = OP_SURROUND_RGB;
 	v->grad_top_rgb = OP_GRAD_TOP_RGB;
 	v->grad_bottom_rgb = OP_GRAD_BOTTOM_RGB;
+	v->active_wire_rgb = OP_ACTIVE_WIRE_RGB;
+	v->part_kind = OBJ_PART_GROUP;
+	v->part_ix = -1;
 	op_camera_init(&v->camera);
+}
+
+static bool part_ok(const OpModel* m, int kind, int ix)
+{
+	if (kind == OBJ_PART_GROUP) {
+		return ix >= 0 && ix < m->part_count;
+	}
+	return kind == OBJ_PART_MATERIAL && ix >= 0 && ix < m->material_count;
+}
+
+bool op_view_set_active_part(OpView* v, const OpModel* m, int kind, int ix)
+{
+	bool ok = ix == -1 ? (kind == OBJ_PART_GROUP || kind == OBJ_PART_MATERIAL)
+					   : part_ok(m, kind, ix);
+
+	v->part_kind = ok ? kind : OBJ_PART_GROUP;
+	v->part_ix = ok ? ix : -1;
+	return ok;
+}
+
+int op_view_pick(const OpView* v, const OpModel* m, int x, int y, int kind)
+{
+	const OpRaster* r = v->raster;
+	uint32_t it;
+	const OpTri* t;
+
+	if (r == NULL || r->item == NULL || x < 0 || y < 0 || x >= r->w || y >= r->h ||
+		(kind != OBJ_PART_GROUP && kind != OBJ_PART_MATERIAL)) {
+		return -1;
+	}
+	it = r->item[(size_t)y * (size_t)r->w + (size_t)x];
+	if (it == 0 || it - 1 >= m->tri_count || r->plane_count != m->tri_count) {
+		return -1;
+	}
+	t = &m->tris[it - 1];
+	return kind == OBJ_PART_GROUP ? (int)t->part : (int)t->material;
+}
+
+void op_view_wire_opts(const OpView* v, OpWireOpts* w)
+{
+	op_raster_default_wire(w);
+	w->wire_rgb = v->wire_rgb;
+	w->active_rgb = v->active_wire_rgb;
+	w->dot_rgb = v->dot_rgb;
+	w->part_kind = v->part_kind;
+	w->part_ix = v->part_ix;
 }
 
 void op_view_raster_opts(const OpView* v, const OpModel* m, OpRasterOpts* o)
@@ -37,6 +89,11 @@ void op_view_raster_opts(const OpView* v, const OpModel* m, OpRasterOpts* o)
 	o->flags = (v->backfaces ? OP_RASTER_BACKFACES : 0u) | (v->affine ? OP_RASTER_AFFINE : 0u);
 	o->grad_top = v->grad_top_rgb;
 	o->grad_bottom = v->grad_bottom_rgb;
+	if (v->isolate && v->part_ix >= 0) {
+		o->flags |= OP_RASTER_ISOLATE;
+		o->part_kind = v->part_kind;
+		o->part_ix = v->part_ix;
+	}
 	if (v->active >= 0 && v->active < m->texture_count && m->textures[v->active].slot < OP_SLOT_COUNT) {
 		o->slot = m->textures[v->active].slot;
 	}
@@ -76,6 +133,11 @@ Errcode op_view_set_option(OpView* v, int option, double value)
 		case OBJ_OPT_UP_Y:
 			v->up_y = value != 0.0;
 			return Success;
+		case OBJ_OPT_ISOLATE:
+			v->isolate = value != 0.0;
+			return Success;
+		case OBJ_OPT_ACTIVE_WIRE_RGB:
+			return rgb_value(value, &v->active_wire_rgb) ? Success : Err_bad_input;
 		default: /* OBJ_OPT_CAMERA_PLACED is read only */
 			return Err_bad_input;
 	}
@@ -104,6 +166,10 @@ double op_view_get_option(const OpView* v, int option)
 			return v->up_y ? 1.0 : 0.0;
 		case OBJ_OPT_CAMERA_PLACED:
 			return v->camera.placed ? 1.0 : 0.0;
+		case OBJ_OPT_ISOLATE:
+			return v->isolate ? 1.0 : 0.0;
+		case OBJ_OPT_ACTIVE_WIRE_RGB:
+			return (double)v->active_wire_rgb;
 		default:
 			return -1.0;
 	}
@@ -124,11 +190,12 @@ Errcode op_view_get_state(const OpView* v, char* buf, int size)
 	buf[0] = '\0';
 	n = snprintf(s, sizeof(s),
 				 "wire=%d wire_rgb=%06lx dot_rgb=%06lx surround_rgb=%06lx backfaces=%d "
-				 "affine=%d grad_top=%06lx grad_bottom=%06lx up_y=%d",
+				 "affine=%d grad_top=%06lx grad_bottom=%06lx up_y=%d isolate=%d "
+				 "active_wire_rgb=%06lx",
 				 v->wire ? 1 : 0, (unsigned long)v->wire_rgb, (unsigned long)v->dot_rgb,
 				 (unsigned long)v->surround_rgb, v->backfaces ? 1 : 0, v->affine ? 1 : 0,
 				 (unsigned long)v->grad_top_rgb, (unsigned long)v->grad_bottom_rgb,
-				 v->up_y ? 1 : 0);
+				 v->up_y ? 1 : 0, v->isolate ? 1 : 0, (unsigned long)v->active_wire_rgb);
 	if (n >= 0 && n < (int)sizeof(s) - 1 && v->camera.placed) {
 		int k;
 
@@ -176,6 +243,8 @@ Errcode op_view_set_state(OpView* v, const char* state)
 		{"grad_top", OBJ_OPT_GRAD_TOP_RGB},
 		{"grad_bottom", OBJ_OPT_GRAD_BOTTOM_RGB},
 		{"up_y", OBJ_OPT_UP_Y},
+		{"isolate", OBJ_OPT_ISOLATE},
+		{"active_wire_rgb", OBJ_OPT_ACTIVE_WIRE_RGB},
 	};
 	OpView next;
 	const char* p = state;
@@ -220,7 +289,8 @@ Errcode op_view_set_state(OpView* v, const char* state)
 				continue;
 			}
 			if (keys[i].option == OBJ_OPT_WIRE || keys[i].option == OBJ_OPT_BACKFACES ||
-				keys[i].option == OBJ_OPT_AFFINE || keys[i].option == OBJ_OPT_UP_Y) {
+				keys[i].option == OBJ_OPT_AFFINE || keys[i].option == OBJ_OPT_UP_Y ||
+				keys[i].option == OBJ_OPT_ISOLATE) {
 				if (!state_number(eq + 1, vlen, 10, &value) || value > 1) {
 					return Err_bad_input;
 				}
@@ -631,21 +701,29 @@ static void render_wires(const OpView* v, const OpModel* m, const AniModeDirect*
 						 const Place* p)
 {
 	bool dots = p->s >= OP_DOT_MIN_SCALE;
+	bool active = v->part_ix >= 0;
 	uint32_t i;
 	int pass;
 
-	/* the wires, then the dots over them */
-	for (pass = 0; pass < (dots ? 2 : 1); pass++) {
+	/* the wires, the active part's over them, then the dots over both */
+	for (pass = 0; pass < 3; pass++) {
+		if ((pass == 1 && !active) || (pass == 2 && !dots)) {
+			continue;
+		}
 		for (i = 0; i < m->tri_count; i++) {
 			const OpTri* t = &m->tris[i];
 			int cx[3], cy[3], k;
 
+			if (pass < 2 && active && op_tri_in_part(t, v->part_kind, v->part_ix) != (pass == 1)) {
+				continue;
+			}
 			if (!tri_uses(m, t, v->active) || !tri_corners(m, p, t, cx, cy)) {
 				continue;
 			}
 			for (k = 0; k < 3; k++) {
-				if (pass == 0) {
-					line(out, p, cx[k], cy[k], cx[(k + 1) % 3], cy[(k + 1) % 3], v->wire_rgb);
+				if (pass < 2) {
+					line(out, p, cx[k], cy[k], cx[(k + 1) % 3], cy[(k + 1) % 3],
+						 pass == 1 ? v->active_wire_rgb : v->wire_rgb);
 				} else {
 					int dx, dy;
 
@@ -669,8 +747,9 @@ void op_view_scene_sphere(const OpView* v, const OpModel* m, OpSphere* s)
 	}
 }
 
-/* The 3D view: the model through the camera over the gradient. */
-static void render_proxy(OpView* v, const OpModel* m, const AniModeDirect* out)
+/* The 3D view: the model through the camera over the gradient, then the
+ * wireframe unless clean. */
+static void render_proxy(OpView* v, OpModel* m, const AniModeDirect* out, unsigned flags)
 {
 	OpRasterOpts o;
 	OpSphere scene;
@@ -681,6 +760,12 @@ static void render_proxy(OpView* v, const OpModel* m, const AniModeDirect* out)
 	op_view_scene_sphere(v, m, &scene);
 	op_camera_mvp(&v->camera, &scene, v->up_y, out->width, out->height, mvp);
 	if (op_raster_render(v->raster, m, mvp, out, &o) >= Success) {
+		if (v->wire && (flags & SMODE_RENDER_CLEAN) == 0) {
+			OpWireOpts w;
+
+			op_view_wire_opts(v, &w);
+			op_raster_wire(v->raster, m, out, &w);
+		}
 		return;
 	}
 	for (y = 0; y < out->height; y++) {
@@ -704,7 +789,7 @@ void op_view_render(OpView* v, OpModel* m, int kind, const AniModeDirect* out,
 	}
 	op_view_flush(v, m);
 	if (kind == SMODE_VIEW_PROXY && v->raster != NULL) {
-		render_proxy(v, m, out);
+		render_proxy(v, m, out, flags);
 		return;
 	}
 	if (kind != SMODE_VIEW_TEXTURE || tx == NULL || !active_ok(v, m) ||
@@ -717,3 +802,4 @@ void op_view_render(OpView* v, OpModel* m, int kind, const AniModeDirect* out,
 		render_wires(v, m, out, &p);
 	}
 }
+

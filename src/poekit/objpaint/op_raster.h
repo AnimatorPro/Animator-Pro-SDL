@@ -32,6 +32,14 @@
  *   a face without UVs is flat (128, 128, 128).
  * - Behind the model is a vertical gradient, one colour per row,
  *   interpolated in 8-bit RGB from the top colour to the bottom one.
+ * - OP_RASTER_ISOLATE draws only the triangles of one part: the others are
+ *   not in the picture, the depth or the item buffer, as if not there.
+ *
+ * Over the render, op_raster_wire draws the wireframe (design 6.6): each
+ * unique edge of the drawn front-facing triangles once, as a line z-tested
+ * against the depth buffer, and a 3 x 3 dot on each of their vertices that
+ * passes the same test.  Wires and dots are written to the picture only,
+ * never to the depth, item or texel buffers.
  *
  * Arithmetic after projection is integer or IEEE double without contraction
  * (the module is built with -ffp-contract=off, /fp:precise), and no libm
@@ -50,6 +58,7 @@
 /* Flags of OpRasterOpts. */
 #define OP_RASTER_BACKFACES 1u /* draw back faces too */
 #define OP_RASTER_AFFINE 2u    /* affine texture mapping */
+#define OP_RASTER_ISOLATE 4u   /* only part part_ix of part_kind */
 
 /* The gradient's default ends (design 6.5). */
 #define OP_GRAD_TOP_RGB 0x87CEEBu
@@ -69,7 +78,16 @@ typedef struct OpRasterOpts {
 	int slot;           /* OP_SLOT_* shown; materials without it show Kd */
 	uint32_t grad_top;  /* 0xRRGGBB */
 	uint32_t grad_bottom;
+	int part_kind, part_ix; /* OP_RASTER_ISOLATE's part (op_tri_in_part) */
 } OpRasterOpts;
+
+/* The wireframe's colours (0xRRGGBB) and the active part, whose edges are
+ * drawn in active_rgb; part_ix -1 for none. */
+typedef struct OpWireOpts {
+	uint32_t wire_rgb, active_rgb, dot_rgb;
+	bool dots;
+	int part_kind, part_ix;
+} OpWireOpts;
 
 /* A function of the pixel centre: a * (x + 0.5) + (b * (y + 0.5) + c),
  * evaluated in that order (op_plane_at) by the rasterizer. */
@@ -91,6 +109,7 @@ typedef struct OpRasterPlane {
 	OpPlane inv_w, u_w, v_w;
 	int16_t texture; /* sampled texture, -1 for a flat face */
 	bool valid;      /* set up by the last render */
+	bool front;      /* counter-clockwise on the screen */
 } OpRasterPlane;
 
 typedef struct OpRaster {
@@ -107,6 +126,14 @@ typedef struct OpRaster {
 	uint32_t plane_count; /* triangles of the last render */
 	double* clip;     /* 4 per position: the vertices in clip space */
 	uint32_t clip_cap;
+	uint32_t clip_count; /* positions transformed by the last render */
+	uint8_t* edge_mark;  /* per edge, and per position, for op_raster_wire */
+	uint32_t edge_mark_cap;
+	uint8_t* vert_mark;
+	uint32_t vert_mark_cap;
+	double* scr; /* 3 per position: screen x, y and 1/w, for op_raster_wire */
+	uint32_t scr_cap;
+	uint32_t wire_edges, wire_dots; /* drawn by the last op_raster_wire */
 } OpRaster;
 
 void op_raster_init(OpRaster* r);
@@ -129,6 +156,25 @@ Errcode op_raster_render(OpRaster* r, const OpModel* m, const float mvp[16],
 /* The setup of triangle tri from the last render, NULL when it was not
  * drawn (culled, clipped away, skipped) or out of range. */
 const OpRasterPlane* op_raster_plane(const OpRaster* r, uint32_t tri);
+
+/* The wireframe's defaults: wire (220, 220, 220), active part (255, 255,
+ * 255), dots red and on, no active part. */
+void op_raster_default_wire(OpWireOpts* w);
+
+/* Draw the wireframe of m over the last render into out (the view it was
+ * rendered to): the edges of the triangles it drew front-facing, each
+ * unique edge once, those of the active part in active_rgb over the rest,
+ * then, with dots, a dot on each of their vertices.  A wire or dot pixel
+ * is drawn where the line (vertex) is not behind the surface there: the
+ * pixel shows background, one of the edge's own triangles (one using the
+ * vertex), or a surface no nearer than the line's 1/w less a bias of one
+ * pixel's slope of that surface and 1/1024 of its 1/w.  Counts what it drew
+ * in wire_edges and wire_dots.  Builds m's edge table the first time
+ * (Err_no_memory if it cannot). */
+Errcode op_raster_wire(OpRaster* r, OpModel* m, const AniModeDirect* out, const OpWireOpts* w);
+
+/* Build m's unique edges (tri_edges, edge_verts, edge_tris), once. */
+Errcode op_model_build_edges(OpModel* m);
 
 /* The gradient's colour on row y of a view h rows high. */
 uint32_t op_raster_gradient(uint32_t top, uint32_t bottom, int y, int h);

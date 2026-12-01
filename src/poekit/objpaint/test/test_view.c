@@ -285,6 +285,37 @@ MU_TEST(uv_wire_edges_land_on_scaled_uv_coordinates)
 	mu_check(pix(13, 9) == 0x123456u);
 }
 
+/* The UV wire of the active part's triangles is in the highlight colour;
+ * of any other part's, in the wire colour. */
+MU_TEST(uv_wire_of_the_active_part_uses_the_highlight_colour)
+{
+	AniModeTexXform tx;
+
+	tri_model();
+	tx = xform(2, 0, 0, 0, 0, 32, 32);
+	mu_check(op_view_set_active_part(&view, &model, OBJ_PART_MATERIAL, 0));
+	op_view_render(&view, &model, SMODE_VIEW_TEXTURE, &out, &tx, 0);
+	mu_check(pix(16, 16) == OP_ACTIVE_WIRE_RGB);
+	mu_check(pix(8, 12) == OP_ACTIVE_WIRE_RGB);
+	mu_check(op_view_set_active_part(&view, &model, OBJ_PART_GROUP, 0));
+	clear_px();
+	op_view_render(&view, &model, SMODE_VIEW_TEXTURE, &out, &tx, 0);
+	mu_check(pix(16, 16) == OP_ACTIVE_WIRE_RGB);
+	/* B is active: A's wire is the normal one */
+	mu_check(op_view_set_active_part(&view, &model, OBJ_PART_MATERIAL, 1));
+	clear_px();
+	op_view_render(&view, &model, SMODE_VIEW_TEXTURE, &out, &tx, 0);
+	mu_check(pix(16, 16) == OP_WIRE_RGB);
+	mu_check(pix(8, 12) == OP_WIRE_RGB);
+	/* dots stay the dot colour */
+	mu_check(op_view_set_active_part(&view, &model, OBJ_PART_MATERIAL, 0));
+	clear_px();
+	tx = xform(4, 0, 0, 0, 0, 48, 40);
+	op_view_render(&view, &model, SMODE_VIEW_TEXTURE, &out, &tx, 0);
+	mu_check(pix(16, 16) == OP_DOT_RGB);
+	mu_check(pix(24, 16) == OP_ACTIVE_WIRE_RGB);
+}
+
 MU_TEST(vertex_dots_appear_only_at_zoom_4_and_above)
 {
 	AniModeTexXform tx;
@@ -445,6 +476,9 @@ typedef int (*FnPPI)(int*, int*);
 typedef int (*FnImport)(int, void*, int*, int);
 typedef void (*FnSetOpt)(int, double);
 typedef double (*FnGetOpt)(int);
+typedef void (*FnIII)(int, int, int);
+typedef void (*FnII)(int, int);
+typedef int (*FnPick)(int, int, int, int);
 
 #define CALL(type, name) ((type)binding(name))
 
@@ -737,7 +771,8 @@ MU_TEST(view_state_string_round_trips_and_skips_unknown_words)
 	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_WIRE_RGB, (double)0x123456));
 	mu_assert_int_eq(Success, op_view_get_state(&view, buf, sizeof(buf)));
 	mu_assert_string_eq("wire=0 wire_rgb=123456 dot_rgb=ff0000 surround_rgb=303030 backfaces=0 "
-						"affine=0 grad_top=87ceeb grad_bottom=0047ab up_y=0",
+						"affine=0 grad_top=87ceeb grad_bottom=0047ab up_y=0 isolate=0 "
+						"active_wire_rgb=ffffff",
 						buf);
 	op_view_init(&other);
 	mu_assert_int_eq(Success, op_view_set_state(&other, buf));
@@ -794,6 +829,52 @@ MU_TEST(view_3d_options_have_defaults_and_feed_the_rasterizer)
 	mu_check(op_view_get_option(&other, OBJ_OPT_GRAD_TOP_RGB) == (double)0x010203);
 	mu_check(op_view_get_option(&other, OBJ_OPT_GRAD_BOTTOM_RGB) == (double)0xA0B0C0);
 	mu_assert_int_eq(Err_bad_input, op_view_set_state(&other, "affine=2"));
+
+	/* isolate and the active wire colour round-trip too */
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_ISOLATE, 1.0));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_ACTIVE_WIRE_RGB, (double)0xFFEE00));
+	mu_assert_int_eq(Err_bad_input, op_view_set_option(&view, OBJ_OPT_ACTIVE_WIRE_RGB, -2.0));
+	mu_assert_int_eq(Success, op_view_get_state(&view, buf, sizeof(buf)));
+	op_view_init(&other);
+	mu_assert_int_eq(Success, op_view_set_state(&other, buf));
+	mu_check(op_view_get_option(&other, OBJ_OPT_ISOLATE) == 1.0);
+	mu_check(op_view_get_option(&other, OBJ_OPT_ACTIVE_WIRE_RGB) == (double)0xFFEE00);
+	mu_assert_int_eq(Err_bad_input, op_view_set_state(&other, "isolate=3"));
+}
+
+/* ObjSetActivePart and ObjPick through the builtins on the 3D view's last
+ * render: the two triangles of the quad are materials A and B of the one
+ * group; the background picks -1; a new model clears the active part. */
+MU_TEST(obj_pick_and_set_active_part_builtins)
+{
+	OpView* v = op_module_view();
+	FnPick pick = CALL(FnPick, "ObjPick");
+	int l, r, cx = VW / 2, cy = VH / 2;
+
+	mu_check(quad_session(4, 4, 0));
+	drain_full(0);
+	mu_check(pick != NULL);
+	mu_assert_int_eq(-1, pick(SMODE_VIEW_PROXY, cx, cy, OBJ_PART_GROUP));
+	CALL(FnIII, "ObjFrame")(SMODE_VIEW_PROXY, OBJ_PART_GROUP, -1);
+	svc_ops->render(svc_ud, SMODE_VIEW_PROXY, SMODE_VIEW_PROXY, &out, NULL, 0);
+	mu_assert_int_eq(0, pick(SMODE_VIEW_PROXY, cx - 6, cy, OBJ_PART_GROUP));
+	mu_assert_int_eq(0, pick(SMODE_VIEW_PROXY, cx + 6, cy, OBJ_PART_GROUP));
+	l = pick(SMODE_VIEW_PROXY, cx - 6, cy, OBJ_PART_MATERIAL);
+	r = pick(SMODE_VIEW_PROXY, cx + 6, cy, OBJ_PART_MATERIAL);
+	mu_check((l == 0 && r == 1) || (l == 1 && r == 0));
+	mu_assert_int_eq(-1, pick(SMODE_VIEW_PROXY, 0, 0, OBJ_PART_GROUP));
+	mu_assert_int_eq(-1, pick(SMODE_VIEW_TEXTURE, cx - 6, cy, OBJ_PART_GROUP));
+	mu_assert_int_eq(-1, pick(SMODE_VIEW_PROXY, cx - 6, cy, 9));
+
+	CALL(FnII, "ObjSetActivePart")(OBJ_PART_MATERIAL, 1);
+	mu_assert_int_eq(OBJ_PART_MATERIAL, v->part_kind);
+	mu_assert_int_eq(1, v->part_ix);
+	CALL(FnII, "ObjSetActivePart")(OBJ_PART_MATERIAL, 2);
+	mu_assert_int_eq(-1, v->part_ix);
+	CALL(FnII, "ObjSetActivePart")(OBJ_PART_GROUP, 0);
+	mu_assert_int_eq(0, v->part_ix);
+	CALL(FnS, "ObjLoad")((char*)at("quad.obj"));
+	mu_assert_int_eq(-1, v->part_ix);
 }
 
 MU_TEST_SUITE(view_unit_suite)
@@ -801,6 +882,7 @@ MU_TEST_SUITE(view_unit_suite)
 	MU_SUITE_CONFIGURE(&view_setup, &view_teardown);
 	MU_RUN_TEST(texture_view_pan_and_zoom_follow_the_transform);
 	MU_RUN_TEST(uv_wire_edges_land_on_scaled_uv_coordinates);
+	MU_RUN_TEST(uv_wire_of_the_active_part_uses_the_highlight_colour);
 	MU_RUN_TEST(vertex_dots_appear_only_at_zoom_4_and_above);
 	MU_RUN_TEST(render_clean_draws_no_wire_or_dots);
 	MU_RUN_TEST(view_options_have_the_design_defaults_and_refuse_bad_values);
@@ -814,6 +896,7 @@ MU_TEST_SUITE(view_ops_suite)
 	MU_RUN_TEST(texture_view_picture_equals_palette_lookup_of_the_frame);
 	MU_RUN_TEST(texture_changed_rect_updates_only_that_part_of_the_shadow);
 	MU_RUN_TEST(frame_changed_switches_active_texture_and_rebuilds_rgb);
+	MU_RUN_TEST(obj_pick_and_set_active_part_builtins);
 }
 
 int test_view_run(void)

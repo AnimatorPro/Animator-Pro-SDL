@@ -65,6 +65,12 @@ typedef struct OpTri {
 	OpVec3 normal;     /* geometric, unit length; zero for a degenerate triangle */
 } OpTri;
 
+/* Part kinds: objects / groups (OpTri.part) and materials (OpTri.material);
+ * ObjPartCount, ObjSetActivePart and ObjPick take them as OBJ_PART_GROUP and
+ * OBJ_PART_MATERIAL. */
+#define OP_PART_GROUP 0
+#define OP_PART_MATERIAL 1
+
 typedef struct OpPart {
 	char* name; /* as written after o / g; the OBJ's file name for an unnamed part */
 	uint32_t first_tri, tri_count;
@@ -129,7 +135,23 @@ typedef struct OpModel {
 	int tex_w, tex_h;     /* one size for all textures */
 	uint16_t* island_map; /* tex_w * tex_h: island id + 1 covering each texel, 0 = none */
 	OpVec3 bmin, bmax;
+	/* The unique edges, built on first use by the 3D wireframe
+	 * (op_model_build_edges) and freed with the model. */
+	uint32_t* tri_edges;  /* 3 per triangle: edge v[k] - v[(k + 1) % 3], UINT32_MAX none */
+	uint32_t* edge_verts; /* 2 per edge: its positions, lower first */
+	uint32_t* edge_tris;  /* 2 per edge: its first two triangles, UINT32_MAX none */
+	uint32_t edge_count;
+	bool edges_built;
 } OpModel;
+
+/* Is triangle t in part ix of kind (OP_PART_GROUP, OP_PART_MATERIAL)? */
+static inline bool op_tri_in_part(const OpTri* t, int kind, int ix)
+{
+	if (kind == OP_PART_GROUP) {
+		return (int)t->part == ix;
+	}
+	return kind == OP_PART_MATERIAL && (int)t->material == ix;
+}
 
 void op_model_init(OpModel* m);
 

@@ -8,9 +8,14 @@
  * triangles) with one blank texture the pencel's size, so the texture is
  * the fixture's frame.  The camera is the default one framed on the model.
  *
+ * A Ctrl+click in the split layout's 3D view picks the part under it
+ * (ObjPick, with the divider's columns taken off mode_click's x) and makes
+ * it the active one, whose wires then show in the highlight colour.
+ *
  * With OBJPAINT_PNG_DIR set in the environment the tests write
- * objpaint_3d_proxy.png and objpaint_3d_split.png there: the screen in the
- * proxy layout and in the split layout. */
+ * objpaint_3d_proxy.png, objpaint_3d_split.png and objpaint_3d_pick.png
+ * there: the screen in the proxy layout, in the split layout, and in the
+ * split layout with the picked part highlighted. */
 
 #define INPUT_INTERNALS
 #include "minunit.h"
@@ -53,12 +58,15 @@
 
 /* mode_menu: 1 the layout layout_to; 2 frame the whole model in the proxy
  * view; 3 and 4 keep the module's state in s1 and s2, 4 then compares
- * them; 5 orbit the camera by a drag. */
+ * them; 5 orbit the camera by a drag; 6 wires off, 7 on.  mode_click:
+ * Ctrl+click in the 3D view picks the group and the material under the
+ * click and makes the group the active part. */
 #define SCRIPT                                      \
 	"#pragma poco library \"objpaint.poe\"\n"       \
 	"int start_layout, tw, th, layout_to;\n"        \
 	"int loaded = -99, attached = -1, same = -1;\n" \
 	"int err1 = -99, err2 = -99;\n"                 \
+	"int picked_g = -9, picked_m = -9;\n"           \
 	"char s1[512], s2[512];\n"                      \
 	"void mode_enter(void)\n{\n"                    \
 	"\tModeSetLayout(start_layout);\n"              \
@@ -82,6 +90,21 @@
 	"\t\tObjNavEnd();\n"                            \
 	"\t\tModeRedraw(1);\n"                          \
 	"\t}\n"                                         \
+	"\tif (id == 6 || id == 7) {\n"                 \
+	"\t\tObjSetOption(0, id == 7);\n"              \
+	"\t\tModeRedraw(1);\n"                          \
+	"\t}\n"                                         \
+	"}\n"                                           \
+	"Boolean mode_click(int view, int x, int y, int buttons, int mods)\n{\n" \
+	"\tif (view != 1 || (mods & 2) == 0)\n"         \
+	"\t\treturn 0;\n"                               \
+	"\tif (ModeGetLayout() == 3)\n"                  \
+	"\t\tx -= 2;\n"                                 \
+	"\tpicked_g = ObjPick(view, x, y, 0);\n"         \
+	"\tpicked_m = ObjPick(view, x, y, 1);\n"         \
+	"\tObjSetActivePart(0, picked_g);\n"            \
+	"\tModeRedraw(1);\n"                             \
+	"\treturn 1;\n"                                  \
 	"}\n"                                           \
 	"void main(void)\n{\n"                          \
 	"\tloaded = ObjLoad(\"%s\");\n"                 \
@@ -445,6 +468,75 @@ MU_TEST(painting_in_the_2d_view_refreshes_the_3d_picture_within_one_waitask_tick
 }
 
 /*----------------------------------------------------------------------------
+ * Picking
+ *--------------------------------------------------------------------------*/
+
+static void ctrl_click(int x, int y)
+{
+	bool used = false;
+
+	smode_dispatch_click(SMODE_VIEW_PROXY, x, y, SMODE_BUTTON_PEN, SMODE_CTRL, &used);
+	smode_drain();
+}
+
+static void body_pick(PocoActivation* activation)
+{
+	Wndo* p;
+	int x, w, h, n = 0;
+
+	(void)activation;
+	if (!open_framed() || (p = smode_view_wndo(SMODE_VIEW_PROXY)) == NULL) {
+		return;
+	}
+	w = p->width;
+	h = p->height;
+	/* no active part: no wire is white */
+	for (x = 2; x < w; x++) {
+		seen.n[7] += proxy_px(x, h / 2) == 0xFFFFFFu;
+	}
+	/* wires off: the model's last column on the middle row is a model
+	 * pixel, and the next column right of it is background */
+	smode_dispatch_menu(6);
+	smode_drain();
+	for (x = w - 1; x > 2 && proxy_px(x, h / 2) == proxy_px(w - 1, h / 2); x--) {
+	}
+	seen.n[0] = x;
+	ctrl_click(x, h / 2);
+	seen.n[1] = global_int("picked_g");
+	seen.n[2] = global_int("picked_m");
+	/* the gradient, and the divider */
+	ctrl_click(w - 1, h / 2);
+	seen.n[3] = global_int("picked_g");
+	ctrl_click(0, h / 2);
+	seen.n[4] = global_int("picked_g");
+	/* the model again, then wires on: the active part's are white */
+	ctrl_click(2 + (w - 2) / 2, h / 2);
+	seen.n[5] = global_int("picked_g");
+	smode_dispatch_menu(7);
+	smode_drain();
+	for (x = 2; x < w; x++) {
+		n += proxy_px(x, h / 2) == 0xFFFFFFu;
+	}
+	seen.n[6] = n;
+	dump_png("objpaint_3d_pick");
+}
+
+MU_TEST(ctrl_click_in_the_split_3d_view_picks_the_part_under_the_click)
+{
+	mu_check(begin());
+	memset(&seen, 0, sizeof(seen));
+	run_script(body_pick, SMODE_LAYOUT_SPLIT, 0);
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(seen.n[0] > 2);
+	mu_assert_int_eq(0, seen.n[1]);
+	mu_assert_int_eq(0, seen.n[2]);
+	mu_assert_int_eq(-1, seen.n[3]);
+	mu_assert_int_eq(-1, seen.n[4]);
+	mu_assert_int_eq(0, seen.n[5]);
+	mu_check(seen.n[6] >= seen.n[7] + 2);
+}
+
+/*----------------------------------------------------------------------------
  * Layout switches
  *--------------------------------------------------------------------------*/
 
@@ -629,6 +721,7 @@ MU_TEST_SUITE(objpaint_3d_suite)
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
 	MU_RUN_TEST(proxy_layout_shows_the_rasterized_model_over_the_whole_screen);
 	MU_RUN_TEST(painting_in_the_2d_view_refreshes_the_3d_picture_within_one_waitask_tick);
+	MU_RUN_TEST(ctrl_click_in_the_split_3d_view_picks_the_part_under_the_click);
 	MU_RUN_TEST(layout_switch_between_texture_proxy_and_split_keeps_camera_and_zoom);
 	MU_RUN_TEST(split_drain_cost_is_reported);
 }
