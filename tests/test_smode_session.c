@@ -7,6 +7,11 @@
 
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 
 #include <poco/poco.h>
 
@@ -809,6 +814,136 @@ MU_TEST(second_session_is_refused_while_one_is_open)
 	mu_check(!seen.active[1]);
 }
 
+/* What the run reported (headless, error boxes print to stderr), and what it
+ * left in the error file. */
+static char reported[2048];
+static char error_file[2048];
+
+static void read_into(const char* path, char* buf, size_t size)
+{
+	size_t n = 0;
+	FILE* f = fopen(path, "r");
+
+	if (f != NULL) {
+		n = fread(buf, 1, size - 1, f);
+		fclose(f);
+	}
+	buf[n] = '\0';
+}
+
+static Errcode run_reporting(const char* name, const char* text, Session_body body)
+{
+	char capture[1024];
+	char errpath[1024];
+	Errcode err;
+	int saved;
+
+	fixture_path(capture, sizeof(capture), "stderr.txt");
+	fixture_path(errpath, sizeof(errpath), "AATEMP.ERR");
+	fflush(stderr);
+	saved = dup(2);
+	if (saved < 0 || freopen(capture, "w", stderr) == NULL) {
+		return Err_create;
+	}
+	err = body != NULL ? run_session_script(name, text, body) : run_script(name, text);
+	fflush(stderr);
+	dup2(saved, 2);
+	close(saved);
+	read_into(capture, reported, sizeof(reported));
+	read_into(errpath, error_file, sizeof(error_file));
+	fputs(reported, stderr);
+	return err;
+}
+
+/* A callback's run-time error names its reason, function, file and line in
+ * the box the user sees, and the error file holds the stack trace. */
+static void body_menu_once(PocoActivation* activation)
+{
+	seen.begin = smode_begin(activation);
+	seen.dispatch[0] = smode_dispatch_menu(1);
+	seen.end = smode_end();
+}
+
+MU_TEST(callback_runtime_error_reports_its_reason_file_and_line)
+{
+	mu_check(begin());
+	reset_seen();
+	mu_check(run_reporting("cbfail.poc",
+						   "void mode_enter(void)\n{\n}\n"
+						   "void mode_menu(int id)\n{\n"
+						   "\tint *p = NULL;\n"
+						   "\t*p = id;\n"
+						   "}\n"
+						   "void main(void)\n{\n"
+						   "\tEnterMode(\"cbfail\", 0);\n"
+						   "}\n",
+						   body_menu_once) >= Success);
+	mu_check(seen.begin == Success);
+	mu_check(seen.dispatch[0] < Success);
+	mu_check(strstr(reported, "Trying to use a NULL pointer (in mode_menu)") != NULL);
+	mu_check(strstr(reported, "near line 7 of cbfail.poc") != NULL);
+	mu_check(strstr(error_file, "Stack trace") != NULL);
+	mu_check(strstr(error_file, "mode_menu(") != NULL);
+	mu_check(strstr(reported, "Error code") == NULL);
+}
+
+/* main(int argc, char **argv) runs through poco_activation_run_main, not a
+ * plain run: its errors report the same way. */
+MU_TEST(argv_main_runtime_error_reports_its_reason_file_and_line)
+{
+	mu_check(begin());
+	mu_check(run_reporting("argvfail.poc",
+						   "int main(int argc, char **argv)\n{\n"
+						   "\tint z = argc - 1;\n"
+						   "\treturn 10 / z;\n"
+						   "}\n",
+						   NULL) < Success);
+	mu_check(strstr(reported, "Attempt to divide by zero (in main)") != NULL);
+	mu_check(strstr(reported, "near line 4 of argvfail.poc") != NULL);
+	mu_check(strstr(error_file, "Stack trace") != NULL);
+	mu_check(strstr(reported, "Error code") == NULL);
+}
+
+/* ModeRestart's main(2, {script, arg}) runs on a reset activation. */
+MU_TEST(restarted_main_runtime_error_reports_its_reason_file_and_line)
+{
+	mu_check(begin());
+	probe.call_first_only = "again";
+	mu_check(run_reporting("restartfail.poc",
+						   MODE_CALLBACKS "int again(void)\n{\n"
+										  "\tModeRestart(\"second\");\n"
+										  "\treturn 1;\n"
+										  "}\n"
+										  "int main(int argc, char **argv)\n{\n"
+										  "\tint x;\n"
+										  "\tint *p = &x;\n"
+										  "\tif (argc == 2) { p = NULL; }\n"
+										  "\t*p = 1;\n"
+										  "\tEnterMode(\"restartfail\", 0);\n"
+										  "\treturn 0;\n"
+										  "}\n",
+						   NULL) < Success);
+	mu_check(probe.sessions == 1);
+	mu_check(strstr(reported, "Trying to use a NULL pointer (in main)") != NULL);
+	mu_check(strstr(reported, "near line 17 of restartfail.poc") != NULL);
+	mu_check(strstr(error_file, "Stack trace") != NULL);
+}
+
+/* A plain void main goes through poco_activation_run with run options. */
+MU_TEST(plain_main_runtime_error_reports_its_reason_file_and_line)
+{
+	mu_check(begin());
+	mu_check(run_reporting("plainfail.poc",
+						   "void main(void)\n{\n"
+						   "\tint *p = NULL;\n"
+						   "\t*p = 1;\n"
+						   "}\n",
+						   NULL) < Success);
+	mu_check(strstr(reported, "Trying to use a NULL pointer (in main)") != NULL);
+	mu_check(strstr(reported, "near line 4 of plainfail.poc") != NULL);
+	mu_check(strstr(error_file, "Stack trace") != NULL);
+}
+
 MU_TEST_SUITE(smode_session_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -830,6 +965,10 @@ MU_TEST_SUITE(smode_session_suite)
 	MU_RUN_TEST(frame_seek_during_a_session_sets_dirty_frame_and_cmap);
 	MU_RUN_TEST(host_state_is_identical_before_and_after_a_session);
 	MU_RUN_TEST(second_session_is_refused_while_one_is_open);
+	MU_RUN_TEST(callback_runtime_error_reports_its_reason_file_and_line);
+	MU_RUN_TEST(argv_main_runtime_error_reports_its_reason_file_and_line);
+	MU_RUN_TEST(restarted_main_runtime_error_reports_its_reason_file_and_line);
+	MU_RUN_TEST(plain_main_runtime_error_reports_its_reason_file_and_line);
 }
 
 int main(void)

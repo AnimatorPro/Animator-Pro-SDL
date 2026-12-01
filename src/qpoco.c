@@ -166,11 +166,14 @@ void report_err_in_file(char* filename)
 		return;
 	}
 
-	size = xfread(err_buf, sizeof(err_buf) - 1, 1, f);
+	/* Bytes, not one whole buffer-sized item: a report shorter than the
+	 * buffer would otherwise read as nothing. */
+	size = xfread(err_buf, 1, sizeof(err_buf) - 1, f);
 	err_buf[size] = 0;
 	xfclose(f);
 	trunc_to_5_lines(err_buf);
-	continu_box(err_buf);
+	/* The report is text, not a format: a '%' in it is shown as is. */
+	continu_box("%s", err_buf);
 }
 
 /*****************************************************************************
@@ -192,6 +195,13 @@ static const char* resolved_poco_err_name(void)
 	static char resolved[PATH_SIZE];
 	get_full_path(poco_err_name, resolved);
 	return resolved;
+}
+
+/* A run, by-name call or main that met a run-time error: Poco has written its
+ * trace and reported the reason, unit and line through the diagnostic. */
+static bool is_run_failure(PocoStatus status)
+{
+	return status == POCO_STATUS_ERROR_FILE;
 }
 
 typedef struct AniPocoDiagnosticState {
@@ -216,6 +226,39 @@ static void clear_adapter_error_file(const char* filename)
 	}
 }
 
+/* A failed run's report: the reason and where it happened, then the trace
+ * the run wrote to the error file (less its first line, which says the same
+ * thing with less detail). */
+static void write_run_failure(const AniPocoDiagnosticState* state)
+{
+	char trace[1024];
+	size_t size = 0;
+	const char* rest = NULL;
+	FILE* file;
+
+	file = fopen(state->error_file, "r");
+	if (file != NULL) {
+		size = fread(trace, 1, sizeof(trace) - 1, file);
+		fclose(file);
+	}
+	trace[size] = '\0';
+	/* Only a trace this failure wrote: it starts with the same location. */
+	if (state->source_name[0] != '\0' && strstr(trace, state->source_name) != NULL &&
+		strstr(trace, "near line") != NULL) {
+		rest = strchr(trace, '\n');
+	}
+	file = fopen(state->error_file, "w");
+	if (file == NULL) {
+		return;
+	}
+	fputs(state->message, file);
+	if (state->source_name[0] != '\0' && state->line > 0) {
+		fprintf(file, "\nnear line %ld of %s", state->line, state->source_name);
+	}
+	fputs(rest != NULL ? rest : "\n", file);
+	fclose(file);
+}
+
 static void capture_adapter_diagnostic(void* user_data, const PocoDiagnostic* diagnostic)
 {
 	AniPocoDiagnosticState* state = user_data;
@@ -227,6 +270,7 @@ static void capture_adapter_diagnostic(void* user_data, const PocoDiagnostic* di
 	state->status = diagnostic->status;
 	state->line = diagnostic->line;
 	state->column = diagnostic->column;
+	state->source_name[0] = '\0';
 	if (diagnostic->source_name != NULL) {
 		strncpy(state->source_name, diagnostic->source_name, sizeof(state->source_name) - 1);
 		state->source_name[sizeof(state->source_name) - 1] = '\0';
@@ -238,6 +282,10 @@ static void capture_adapter_diagnostic(void* user_data, const PocoDiagnostic* di
 	if (state->error_file[0] == '\0' || state->message[0] == '\0') {
 		return;
 	}
+	if (is_run_failure(diagnostic->status)) {
+		write_run_failure(state);
+		return;
+	}
 	file = fopen(state->error_file, "w");
 	if (file != NULL) {
 		fputs(state->message, file);
@@ -247,10 +295,30 @@ static void capture_adapter_diagnostic(void* user_data, const PocoDiagnostic* di
 
 static Errcode animator_status(PocoStatus status, const AniPocoDiagnosticState* diagnostic)
 {
-	if (status == POCO_STATUS_REPORTED && diagnostic != NULL && diagnostic->message[0] != '\0') {
+	if ((status == POCO_STATUS_REPORTED || is_run_failure(status)) && diagnostic != NULL &&
+		diagnostic->message[0] != '\0') {
 		return Err_in_err_file;
 	}
 	return (Errcode)status;
+}
+
+/* The line the editor opens the program at for an error: a run-time error
+ * in another source unit (a '#pragma poco use'd file) has its line counted
+ * in that unit, so the program opens at the top instead. */
+static long line_in_program(const AniPocoDiagnosticState* diagnostic, const char* program_path)
+{
+	const char* base = program_path;
+	const char* p;
+
+	if (!is_run_failure(diagnostic->status) || diagnostic->source_name[0] == '\0') {
+		return diagnostic->line;
+	}
+	for (p = program_path; *p != '\0'; ++p) {
+		if (*p == '/' || *p == '\\' || *p == ':') {
+			base = p + 1;
+		}
+	}
+	return strcmp(diagnostic->source_name, base) == 0 ? diagnostic->line : 0;
 }
 
 static Errcode compile_animator_program(const char* source_name, PocoVm** out_vm,
@@ -406,6 +474,11 @@ static Errcode execute_poco(PocoVm* vm, PocoProgram* program, AniPocoDiagnosticS
 	status = poco_activation_acquire(program, &activation);
 	if (status == POCO_STATUS_OK) {
 		status = poco_activation_set_library_scope(activation, POCO_LIBRARY_SCOPE_ACTIVATION);
+	}
+	if (status == POCO_STATUS_OK) {
+		/* main(argc, argv) and the mode's callbacks take no run options:
+		 * their traces go to the error file a plain run writes. */
+		status = poco_activation_set_trace_file(activation, resolved_poco_err_name());
 	}
 	if (status != POCO_STATUS_OK) {
 		poco_activation_release(activation);
@@ -572,7 +645,7 @@ CHAIN_ANOTHER_PROGRAM:                  // loop point for chaining programs
 		if (err == Err_in_err_file) {
 			report_err_in_file(resolved_poco_err_name());
 			if (edit_err) {
-				qedit_note_changes(diagnostic.line, diagnostic.column);
+				qedit_note_changes(line_in_program(&diagnostic, sourcename), diagnostic.column);
 			}
 		} else {
 			poco_report_err(phase, err);
