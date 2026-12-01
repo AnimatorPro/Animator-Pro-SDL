@@ -1,0 +1,16 @@
+/*
+ * Scripts include Animator's errcodes.h (CRLF, with a continued #define whose
+ * comment spans the continuation).  Every group must come through.
+ */
+#include "errcodes.h"
+
+int main()
+{
+	if (Success != 0 || Err_no_memory != -2 || Err_file_access >= 0
+		|| Err_no_display != -201 || Err_unknown_font_type != -300) {
+		printf("FAIL errcodes.h values\n");
+		return 1;
+	}
+	printf("errcodes_include: all passed\n");
+	return 0;
+}

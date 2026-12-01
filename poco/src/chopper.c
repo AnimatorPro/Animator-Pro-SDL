@@ -134,6 +134,11 @@ char* po_get_csource_line(Poco_cb* pcb)
 				if ('\n' == buf[icount]) /* If the last char is a \n,    */
 				{                        /* truncate at the \n; count has*/
 					buf[icount] = '\0';  /* already been adjusted above. */
+					/* A CRLF line ends at the CR too, as in C, so a
+					   backslash before it still continues the line. */
+					if (icount > 0 && '\r' == buf[icount - 1]) {
+						buf[--icount] = '\0';
+					}
 				} else {
 					if (buflen == 2 + icount)               /* If there is no \n at */
 					{                                       /* EOL, check for buffer*/
@@ -234,8 +239,9 @@ char* po_get_csource_line(Poco_cb* pcb)
 							goto ENDLOOP;
 						} else {
 							subbuf -= 2;
-							*(++endcomment) = ' ';      /* In-line comment, */
-							strcpy(subbuf, endcomment); /* replace w/space. */
+							*(++endcomment) = ' '; /* In-line comment, */
+							/* replace w/space; the two overlap. */
+							memmove(subbuf, endcomment, strlen(endcomment) + 1);
 						}
 						break;
 

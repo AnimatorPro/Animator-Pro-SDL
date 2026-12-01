@@ -383,6 +383,19 @@ target_link_libraries(
 		)
 		set_tests_properties(ani_poco_char_array PROPERTIES TIMEOUT 30)
 
+		# Scripts can #include Animator's errcodes.h (CRLF, continued #define
+		# with a comment across the continuation).
+		add_test(
+			NAME ani_poco_errcodes_include
+			COMMAND $<TARGET_FILE:poco_cli> -I ${CMAKE_CURRENT_SOURCE_DIR}/resource
+				${CMAKE_CURRENT_SOURCE_DIR}/test/errcodes_include/errcodes_include.poc
+		)
+		set_tests_properties(ani_poco_errcodes_include PROPERTIES
+			PASS_REGULAR_EXPRESSION "errcodes_include: all passed"
+			FAIL_REGULAR_EXPRESSION "FAIL |Error"
+			TIMEOUT 30
+		)
+
 		# Verify the built Poco-enabled Animator runtime.  Its no-Poco dependency
 		# configures a separate Animator build; this verifier checks the installed
 		# generic/Ani module locations and the category inventory.
