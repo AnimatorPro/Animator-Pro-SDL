@@ -34,7 +34,6 @@ typedef struct tbox {
 	va_list args;
 	char* extratext; /* bottom text */
 	UBYTE rastopen;
-	UBYTE reset_colors;
 	Wiostate ios;
 	Raster r;
 	Tbclicker* clicks;
@@ -283,9 +282,6 @@ static void remclose_tbox(Tbox* tbox)
 	}
 	wait_penup();
 	rest_wiostate(&(tbox->ios));
-	if (tbox->reset_colors && tbox->tbs) {
-		uncheck_mucmap(tbox->tbs);
-	}
 	enable_wtasks(); /* ahhh.. back to normal */
 	if (!tbox->mouse_was_up) {
 		hide_mouse();
@@ -321,13 +317,6 @@ static Errcode openput_tbox(Tbox* tbox)
 	save_wiostate(&(tbox->ios));
 	load_wndo_iostate(NULL);
 
-	/* make sure swhite etc are set to valid values */
-
-	if (!(tbs->flags & WS_MUCOLORS_UP)) {
-		tbox->reset_colors = 1;
-	}
-
-	find_mucolors(tbs);
 	copy_rasthdr(tbs->viscel, &tbox->r);
 
 	/* get font based character dimensions */

@@ -7,6 +7,11 @@
  * window, unless the caller has a class scope open.  Window backing store is
  * tagged as well, so classes go with the pixels when a window opens, moves,
  * hides and closes.
+ *
+ * The menu colours are fixed at 251-255 and presented from the UI table:
+ * the picture palette with 251-255 replaced by the configured menu colours
+ * and 250 following the current colour.  No palette search, no override of
+ * the picture's 251-255, no menu redraw on a palette change.
  */
 
 #include <stdarg.h>
@@ -16,13 +21,17 @@
 #include "minunit.h"
 
 #include "cmap.h"
+#include "input.h"
 #include "jimk.h"
 #include "menus.h"
+#include "palmenu.h"
 #include "pjbasics.h"
+#include "present.h"
 #include "rastcall.h"
 #include "rastcurs.h"
 #include "rastext.h"
 #include "tagrast.h"
+#include "vpsubs.h"
 #include "wndo.h"
 
 #include "golden_frame.h"
@@ -223,6 +232,20 @@ static long menu_class_errors(Menuhdr* m)
 	return n;
 }
 
+static int redraw_count;
+
+static void count_seebg(Menuwndo* m)
+{
+	++redraw_count;
+	test_seebg(m);
+}
+
+static Menuhdr menu_c = MENU_INIT0(100, 40, 30, 30, 0, PANELMENU, NULL, NULL, NULL, count_seebg,
+								   NULL, NULL, 0, 0, NULL, NULL, NULL);
+
+static Rgb3 saved_ideals[NUM_MUCOLORS];
+static bool ideals_saved;
+
 /*--------------------------------------------------------------*/
 /* Tests.                                                       */
 /*--------------------------------------------------------------*/
@@ -234,7 +257,7 @@ static bool pencel_flags_saved;
  * leaves no window open and no scope pushed for the tests after it. */
 static void teardown(void)
 {
-	Menuhdr* menus[2] = {&menu_b, &menu_a};
+	Menuhdr* menus[3] = {&menu_c, &menu_b, &menu_a};
 	int i;
 
 	for (i = 0; i < PJ_CLASS_STACK_MAX; i++) {
@@ -244,7 +267,7 @@ static void teardown(void)
 		cleanup_wait_wndo(vb.screen);
 	}
 	disable_textboxes();
-	for (i = 0; i < 2; i++) {
+	for (i = 0; i < 3; i++) {
 		if (menus[i]->mw != NULL || menus[i]->group != NULL) {
 			close_menu(menus[i]);
 		}
@@ -258,6 +281,10 @@ static void teardown(void)
 		pencel_flags_saved = false;
 	}
 	with_swatch = 0;
+	if (ideals_saved && vb.screen != NULL) {
+		set_new_mucolors(saved_ideals, vb.screen);
+		ideals_saved = false;
+	}
 	undo_fixture_cleanup();
 }
 
@@ -549,8 +576,9 @@ MU_TEST(legacy_goldens_unchanged_by_tagged_screen)
 	with_swatch = 1;
 	draw_picture();
 	mu_check(open_menu(vb.screen, &menu_a, NULL, NULL) >= 0);
-	/* The presented frame still is the palette lookup of the index plane,
-	 * UI pixels included, because the UI table mirrors the palette. */
+	/* The presented frame is the palette lookup of the index plane, except
+	 * for UI pixels at 250-255: those show the current colour and the
+	 * configured menu colours. */
 	memset(&f, 0, sizeof(f));
 	mu_check(golden_capture_screen(&f) == 0);
 	for (y = 0; y < f.height; y++) {
@@ -558,6 +586,11 @@ MU_TEST(legacy_goldens_unchanged_by_tagged_screen)
 			const Rgb3* c = &vis->cmap->ctab[idx_at(x, y)];
 			const unsigned char* p = f.rgb + ((size_t)y * f.width + x) * 3;
 
+			if (cls_at(x, y) == PJ_CLASS_UI && idx_at(x, y) >= FIRST_MUCOLOR) {
+				c = &vb.screen->mc_ideals[idx_at(x, y) - FIRST_MUCOLOR];
+			} else if (cls_at(x, y) == PJ_CLASS_UI && idx_at(x, y) == CURS_CCOLOR) {
+				c = &vis->cmap->ctab[(Pixel)vs.ccolor];
+			}
 			ui_pixels += cls_at(x, y) == PJ_CLASS_UI;
 			if (p[0] != c->r || p[1] != c->g || p[2] != c->b) {
 				mismatches++;
@@ -568,6 +601,349 @@ MU_TEST(legacy_goldens_unchanged_by_tagged_screen)
 	mu_check(mismatches == 0);
 	golden_frame_free(&f);
 	close_menu(&menu_a);
+}
+
+/*--------------------------------------------------------------*/
+/* Fixed menu colours.                                          */
+/*--------------------------------------------------------------*/
+
+static void save_ideals(void)
+{
+	memcpy(saved_ideals, vb.screen->mc_ideals, sizeof(saved_ideals));
+	ideals_saved = true;
+}
+
+/* Loads ctab as the picture's palette, as Animator does. */
+static void use_palette(const Rgb3* ctab)
+{
+	memcpy(vb.pencel->cmap->ctab, ctab, COLORS * sizeof(Rgb3));
+	if (vb.screen->wndo.cmap != vb.pencel->cmap) {
+		pj_cmap_copy(vb.pencel->cmap, vb.screen->wndo.cmap);
+	}
+	see_cmap();
+}
+
+static Rgb3 pal[COLORS];
+
+static void black_palette(void)
+{
+	memset(pal, 0, sizeof(pal));
+	use_palette(pal);
+}
+
+static bool rgb_eq(uint32_t c, const Rgb3* rgb)
+{
+	return ((c >> 16) & 0xFF) == rgb->r && ((c >> 8) & 0xFF) == rgb->g && (c & 0xFF) == rgb->b;
+}
+
+static const unsigned char* frame_px(const GoldenFrame* f, int x, int y)
+{
+	return f->rgb + ((size_t)y * f->width + x) * 3;
+}
+
+static bool frame_has_rgb(const GoldenFrame* f, const Rectangle* r, const Rgb3* c)
+{
+	int x, y;
+
+	for (y = r->y; y < r->y + r->height; y++) {
+		for (x = r->x; x < r->x + r->width; x++) {
+			const unsigned char* p = frame_px(f, x, y);
+
+			if (p[0] == c->r && p[1] == c->g && p[2] == c->b) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+MU_TEST(menu_presents_configured_rgb_under_all_black_palette)
+{
+	const Rgb3* ideals;
+	const uint32_t* table;
+	GoldenFrame f;
+	Rectangle r;
+	Rgb3 black = {0, 0, 0};
+	int i;
+
+	mu_check(begin());
+	ideals = vb.screen->mc_ideals;
+	black_palette();
+	with_swatch = 0;
+	mu_check(open_menu(vb.screen, &menu_a, NULL, NULL) >= 0);
+	for (i = 0; i < NUM_MUCOLORS; i++) {
+		mu_check(vb.screen->mc_colors[i] == FIRST_MUCOLOR + i);
+	}
+	memset(&f, 0, sizeof(f));
+	mu_check(golden_capture_screen(&f) == 0);
+	r = rect_of(&menu_a);
+	for (i = 0; i < NUM_MUCOLORS; i++) {
+		mu_check(frame_has_rgb(&f, &r, &ideals[i]));
+	}
+	/* The picture's palette is untouched: its 251-255 are still black. */
+	table = pj_present_table();
+	for (i = FIRST_MUCOLOR; i < FIRST_MUCOLOR + NUM_MUCOLORS; i++) {
+		mu_check(rgb_eq(table[i], &black));
+		mu_check(rgb_eq(table[256 + i], &ideals[i - FIRST_MUCOLOR]));
+	}
+	golden_frame_free(&f);
+	close_menu(&menu_a);
+}
+
+MU_TEST(pic_pixel_253_shows_palette_colour_with_menu_up)
+{
+	Wndo* pen = PENWNDO;
+	Rgb3 mine = {10, 200, 30};
+	GoldenFrame f;
+	Rectangle r;
+	const unsigned char* p;
+
+	mu_check(begin());
+	/* So poor a palette that the old code overrode 251-255. */
+	memset(pal, 0, sizeof(pal));
+	pal[253] = mine;
+	use_palette(pal);
+	pj_set_rect(pen, 253, 0, 0, 4, 4);
+	menu_a.x = vb.screen->wndo.width - 110;
+	menu_a.y = vb.screen->wndo.height - 50;
+	with_swatch = 0;
+	mu_check(open_menu(vb.screen, &menu_a, NULL, NULL) >= 0);
+	r = rect_of(&menu_a);
+	mu_check(!in_rect(pen->x, pen->y, &r));
+	mu_check(cls_at(pen->x, pen->y) == PJ_CLASS_PIC);
+	memset(&f, 0, sizeof(f));
+	mu_check(golden_capture_screen(&f) == 0);
+	p = frame_px(&f, pen->x, pen->y);
+	mu_check(p[0] == mine.r && p[1] == mine.g && p[2] == mine.b);
+	/* And the menu is still in the menu colours. */
+	mu_check(frame_has_rgb(&f, &r, &vb.screen->mc_ideals[MC_WHITE]));
+	golden_frame_free(&f);
+	close_menu(&menu_a);
+}
+
+MU_TEST(palette_change_redraws_no_menu_window)
+{
+	GoldenFrame f;
+	SHORT csetid;
+	int i;
+
+	mu_check(begin());
+	pj_get_default_cmap(vb.pencel->cmap);
+	memcpy(pal, vb.pencel->cmap->ctab, sizeof(pal));
+	use_palette(pal);
+	with_swatch = 0;
+	mu_check(open_menu(vb.screen, &menu_c, NULL, NULL) >= 0);
+	csetid = vb.screen->mc_csetid;
+	redraw_count = 0;
+	/* Palettes that move every closest colour, then back. */
+	black_palette();
+	check_waitasks();
+	for (i = 0; i < COLORS; i++) {
+		pal[i].r = (UBYTE)i;
+		pal[i].g = (UBYTE)(255 - i);
+		pal[i].b = (UBYTE)(i * 7);
+	}
+	use_palette(pal);
+	check_waitasks();
+	memset(&f, 0, sizeof(f));
+	mu_check(golden_capture_screen(&f) == 0);
+	golden_frame_free(&f);
+	check_waitasks();
+	mu_check(redraw_count == 0);
+	mu_check(vb.screen->mc_csetid == csetid);
+	close_menu(&menu_c);
+}
+
+MU_TEST(changing_menu_colours_updates_ui_table_and_bumps_csetid)
+{
+	Rgb3 mine[NUM_MUCOLORS] = {
+		{1, 2, 3}, {40, 50, 60}, {100, 110, 120}, {200, 210, 220}, {250, 5, 9},
+	};
+	const uint32_t* table;
+	GoldenFrame f;
+	Rectangle r;
+	SHORT csetid;
+	int i;
+
+	mu_check(begin());
+	save_ideals();
+	black_palette();
+	with_swatch = 0;
+	mu_check(open_menu(vb.screen, &menu_a, NULL, NULL) >= 0);
+	csetid = vb.screen->mc_csetid;
+	set_new_mucolors(mine, vb.screen);
+	mu_check(vb.screen->mc_csetid != csetid);
+	for (i = 0; i < NUM_MUCOLORS; i++) {
+		mu_check(vb.screen->mc_colors[i] == FIRST_MUCOLOR + i);
+		mu_check(memcmp(&vb.screen->mc_ideals[i], &mine[i], sizeof(Rgb3)) == 0);
+	}
+	/* The table is refilled at once, before anything is presented. */
+	table = pj_present_table();
+	for (i = 0; i < NUM_MUCOLORS; i++) {
+		mu_check(rgb_eq(table[256 + FIRST_MUCOLOR + i], &mine[i]));
+		mu_check(rgb_eq(table[FIRST_MUCOLOR + i], &pal[FIRST_MUCOLOR + i]));
+	}
+	/* The open menu shows the new colours without being redrawn. */
+	memset(&f, 0, sizeof(f));
+	mu_check(golden_capture_screen(&f) == 0);
+	r = rect_of(&menu_a);
+	for (i = 0; i < NUM_MUCOLORS; i++) {
+		mu_check(frame_has_rgb(&f, &r, &mine[i]));
+	}
+	golden_frame_free(&f);
+	/* A palette change is not a menu-colour change. */
+	csetid = vb.screen->mc_csetid;
+	pal[3].r = 77;
+	use_palette(pal);
+	mu_check(vb.screen->mc_csetid == csetid);
+	close_menu(&menu_a);
+}
+
+MU_TEST(ui_table_250_follows_current_colour)
+{
+	Rgb3 ideals[NUM_MUCOLORS] = {
+		{1, 2, 3}, {40, 50, 60}, {100, 110, 120}, {200, 210, 220}, {250, 5, 9},
+	};
+	uint32_t pic[256], ui[256];
+	const uint32_t* table;
+	GoldenFrame f;
+	SHORT occolor;
+	int i;
+
+	for (i = 0; i < 256; i++) {
+		pic[i] = 0xFF000000u | ((uint32_t)i << 16) | ((uint32_t)(i ^ 0x55) << 8) |
+				 (uint32_t)(255 - i);
+	}
+	mc_build_ui_table(pic, ideals, 17, ui);
+	for (i = 0; i < 256; i++) {
+		if (i == CURS_CCOLOR) {
+			mu_check((ui[i] & 0xFFFFFFu) == (pic[17] & 0xFFFFFFu));
+		} else if (i >= FIRST_MUCOLOR && i < FIRST_MUCOLOR + NUM_MUCOLORS) {
+			mu_check(rgb_eq(ui[i], &ideals[i - FIRST_MUCOLOR]));
+		} else {
+			mu_check((ui[i] & 0xFFFFFFu) == (pic[i] & 0xFFFFFFu));
+		}
+	}
+	mc_build_ui_table(pic, ideals, 200, ui);
+	mu_check((ui[CURS_CCOLOR] & 0xFFFFFFu) == (pic[200] & 0xFFFFFFu));
+
+	/* In the application: the presented table follows vs.ccolor. */
+	mu_check(begin());
+	for (i = 0; i < COLORS; i++) {
+		pal[i].r = (UBYTE)i;
+		pal[i].g = (UBYTE)(i * 3);
+		pal[i].b = (UBYTE)(255 - i);
+	}
+	use_palette(pal);
+	occolor = vs.ccolor;
+	vs.ccolor = 33;
+	memset(&f, 0, sizeof(f));
+	mu_check(golden_capture_screen(&f) == 0);
+	golden_frame_free(&f);
+	table = pj_present_table();
+	mu_check(rgb_eq(table[256 + CURS_CCOLOR], &pal[33]));
+	vs.ccolor = 90;
+	mu_check(golden_capture_screen(&f) == 0);
+	golden_frame_free(&f);
+	mu_check(rgb_eq(table[256 + CURS_CCOLOR], &pal[90]));
+	vs.ccolor = occolor;
+}
+
+/* The lookup scripts saw: plain closest for each menu colour. */
+static void plain_closest(const Cmap* cmap, const Rgb3* ideals, Pixel* out)
+{
+	int i;
+
+	for (i = 0; i < NUM_MUCOLORS; i++) {
+		out[i] = (Pixel)closestc(&ideals[i], cmap->ctab, cmap->num_colors);
+	}
+}
+
+MU_TEST(mc_legacy_indices_plain_closest_when_distinct)
+{
+	Cmap* cmap = NULL;
+	Pixel got[NUM_MUCOLORS], want[NUM_MUCOLORS];
+	const Rgb3* ideals;
+	int i;
+
+	mu_check(begin());
+	ideals = vb.screen->mc_ideals;
+	mu_check(pj_cmap_alloc(&cmap, COLORS) >= Success);
+	pj_get_default_cmap(cmap);
+	/* Move the menu colours away from 251-255 so "closest" is not trivial. */
+	for (i = FIRST_MUCOLOR; i < COLORS; i++) {
+		cmap->ctab[i].r = cmap->ctab[i].g = cmap->ctab[i].b = 7;
+	}
+	for (i = 0; i < NUM_MUCOLORS; i++) {
+		cmap->ctab[20 + 3 * i] = ideals[i];
+	}
+	plain_closest(cmap, ideals, want);
+	mc_legacy_indices(cmap, ideals, got);
+	for (i = 0; i < NUM_MUCOLORS; i++) {
+		mu_check(got[i] == want[i]);
+		mu_check(got[i] < FIRST_MUCOLOR);
+	}
+	pj_cmap_free(cmap);
+}
+
+MU_TEST(mc_legacy_indices_forced_unique_when_not_distinct)
+{
+	Cmap* cmap = NULL;
+	Pixel got[NUM_MUCOLORS], want[NUM_MUCOLORS];
+	UBYTE ignore[NUM_MUCOLORS];
+	const Rgb3* ideals;
+	int i, j;
+
+	mu_check(begin());
+	ideals = vb.screen->mc_ideals;
+	mu_check(pj_cmap_alloc(&cmap, COLORS) >= Success);
+	/* A grey ramp too dark for the light menu colours to be told apart. */
+	for (i = 0; i < COLORS; i++) {
+		cmap->ctab[i].r = cmap->ctab[i].g = cmap->ctab[i].b = (UBYTE)(i / 8);
+	}
+	plain_closest(cmap, ideals, want);
+	mu_check(want[MC_WHITE] == want[MC_BRIGHT]); /* not distinct */
+	for (i = 0; i < NUM_MUCOLORS; i++) {
+		Rgb3 c = ideals[i];
+
+		want[i] = (Pixel)closestc_excl(&c, cmap->ctab, cmap->num_colors, ignore, i);
+		ignore[i] = want[i];
+	}
+	mc_legacy_indices(cmap, ideals, got);
+	for (i = 0; i < NUM_MUCOLORS; i++) {
+		mu_check(got[i] == want[i]);
+		for (j = 0; j < i; j++) {
+			mu_check(got[i] != got[j]);
+		}
+	}
+	pj_cmap_free(cmap);
+}
+
+MU_TEST(one_palette_keeps_slots_251_255_for_picture_colours)
+{
+	Wndo* pen = PENWNDO;
+	Rgb3 black = {0, 0, 0};
+	int i, x, y;
+
+	mu_check(begin());
+	/* A picture of four colours, none of them a menu colour. */
+	memset(pal, 0, sizeof(pal));
+	pal[1].r = 200;
+	pal[2].g = 90;
+	pal[3].b = 160;
+	use_palette(pal);
+	for (y = 0; y < pen->height; y++) {
+		for (x = 0; x < pen->width; x++) {
+			pj_put_dot(pen, (Pixel)((x + y) & 3), x, y);
+		}
+	}
+	save_undo();
+	one_palette();
+	/* The built palette has its four colours packed at the start and the
+	 * rest unused; nothing was put at 251-255 for the menus. */
+	for (i = FIRST_MUCOLOR; i < FIRST_MUCOLOR + NUM_MUCOLORS; i++) {
+		mu_check(memcmp(&vb.pencel->cmap->ctab[i], &black, sizeof(Rgb3)) == 0);
+	}
 }
 
 MU_TEST_SUITE(ui_class_suite)
@@ -582,6 +958,14 @@ MU_TEST_SUITE(ui_class_suite)
 	MU_RUN_TEST(caller_scope_overrides_window_class);
 	MU_RUN_TEST(cursor_save_under_restores_the_classes_under_it);
 	MU_RUN_TEST(legacy_goldens_unchanged_by_tagged_screen);
+	MU_RUN_TEST(menu_presents_configured_rgb_under_all_black_palette);
+	MU_RUN_TEST(pic_pixel_253_shows_palette_colour_with_menu_up);
+	MU_RUN_TEST(palette_change_redraws_no_menu_window);
+	MU_RUN_TEST(changing_menu_colours_updates_ui_table_and_bumps_csetid);
+	MU_RUN_TEST(ui_table_250_follows_current_colour);
+	MU_RUN_TEST(mc_legacy_indices_plain_closest_when_distinct);
+	MU_RUN_TEST(mc_legacy_indices_forced_unique_when_not_distinct);
+	MU_RUN_TEST(one_palette_keeps_slots_251_255_for_picture_colours);
 }
 
 int main(void)

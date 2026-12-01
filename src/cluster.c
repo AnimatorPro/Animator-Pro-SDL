@@ -919,26 +919,15 @@ static void pp_frame_color(Button* b, int ix, int ocolor)
 			  pwp_width(xix) + 1, pwp_height(yix) + 1);
 }
 
-/* will color the box and draw an X on the box if it is a taken over menu
- * color */
+/* will color the box */
 static void pp_color_box(Button* b, int ix)
 {
 	int yix, xix;
-	Vfont* f;
 
 	yix = ix >> 5;
 	xix = ix & 31;
 	pj_set_rect(b->root, ix, pwp_xoff[xix] + b->x, pwp_yoff[yix] + b->y, pwp_width(xix),
 				pwp_height(yix));
-
-	if (ix >= FIRST_MUCOLOR && ix < (FIRST_MUCOLOR + NUM_MUCOLORS) && vb.screen->mc_alt) {
-		f = b->root->font;
-		gftext(
-			b->root, f, "X", pwp_xoff[xix] + b->x + (fchar_spacing(f, "X") >> 1),
-			pwp_yoff[yix] + b->y + font_ycent_oset(f, pwp_height(yix)),
-			ix == (FIRST_MUCOLOR + MC_RED) ? (FIRST_MUCOLOR + MC_BLACK) : (FIRST_MUCOLOR + MC_RED),
-			TM_MASK1);
-	}
 }
 
 static void pp_inner_colors(Button* b)

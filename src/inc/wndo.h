@@ -196,20 +196,16 @@ typedef struct wscreen {
 
 	USHORT flags; /* allways */
 
-	/* system coopted color control stuff for maintenence of visible colors */
+	/* menu colors: fixed indices into the UI table, which shows them in the
+	 * colors of mc_ideals whatever the picture's palette */
 
 #define FIRST_MUCOLOR (251) /* first one we'll use */
 #define NUM_MUCOLORS 5      /* number of managed menu colors */
 
-	UBYTE mc_alt;                   /* cmap has been altered to accomodate
-									 * menucolors one bit for each mucolor
-									 * starting with bit 0 */
-	UBYTE mc_lastalt;               /* last altered colors */
-	Pixel mc_colors[NUM_MUCOLORS];  /* menu colors that are to be visible */
-	Rgb3 mc_lastrgbs[NUM_MUCOLORS]; /* the colors found for last mc_colors */
-	Rgb3* mc_ideals;                /* colors to seek for menu mc_colors */
+	Pixel mc_colors[NUM_MUCOLORS];  /* FIRST_MUCOLOR... in order */
+	Rgb3 mc_lastrgbs[NUM_MUCOLORS]; /* palette colors scripts see as menu colors */
+	Rgb3* mc_ideals;                /* the menu colors */
 	SHORT mc_csetid;                /* id number for current color set */
-	SHORT refresh_disables;         /* for enable - disable auto refresh */
 	struct wndo* wait_box;          /* "please wait" window if present */
 	UBYTE bbevel;                   /* bevel for rounded buttons */
 	UBYTE is_hires;                 /* Width bigger than 500? */
@@ -239,16 +235,10 @@ typedef struct wscreen {
 
 /* unique flags to screen */
 
-#define WS_REFRESH_SET                                  \
-	0x2000 /* a request to refresh the windows has been \
-			* set */
 #define WS_NOMENUS                                   \
 	0x4000 /* in init flags don't allocate menu part \
 			* starting with WS_FIRST_MENUFIELD       \
 			* in screen flags "its not a menu screen" */
-#define WS_MUCOLORS_UP                            \
-	0x8000 /* menu colors are currently needed by \
-			* windows */
 
 
 /* menu color numbers */
@@ -259,11 +249,29 @@ typedef struct wscreen {
 #define MC_BRIGHT 3
 #define MC_RED 4
 
-#ifdef UI_CLASS_SPIKE
-/* mucolors.c: the indices (and their colours) mc_colors[] held for scripts
- * before the class plane; for GetMenuColors and the POE host table. */
-void legacy_mucolors(Wscreen* s, Pixel* out, Rgb3* rgbs);
-#endif
+/* mucolors.c: menu colours.  mc_colors[] are the fixed indices 251-255 and
+ * are shown through the UI table (present.h) in the colours of mc_ideals. */
+
+/* The palette indices a script was given as menu colours before the UI
+ * table: the closest to each ideal, or, if those five cannot be told apart,
+ * the closest with each forced to a different index. */
+void mc_legacy_indices(const Cmap* cmap, const Rgb3* ideals, Pixel out[NUM_MUCOLORS]);
+
+/* Can the five colours be told apart (menu red excepted)? */
+bool mc_rgbs_visible(const Rgb3* rgbs);
+
+/* The UI table for picture palette pic: pic itself, with 251-255 the menu
+ * colours and 250 pic[ccolor]. */
+void mc_build_ui_table(const uint32_t pic[256], const Rgb3* ideals, Pixel ccolor,
+					   uint32_t out[256]);
+
+/* Where the current colour lives, for entry 250 (NULL: entry 250 mirrors
+ * the palette). */
+void mc_track_ccolor(const Pixel* pccolor);
+
+/* Rebuild the UI table from the presented palette if anything it depends on
+ * changed.  Also run by the presentation step before every frame. */
+void mc_refresh_ui_table(Wscreen* s);
 
 /* these can be used as field names on a wscreen */
 
@@ -332,17 +340,11 @@ Errcode open_wscreen(Wscreen** ps, WscrInit* si);
 void close_wscreen(Wscreen* s);
 void set_ext_cel(Wscreen* s, Rcel** ext_cel);
 
-extern bool visible_mucolors(Cmap* cmap, Pixel* mucolors);
-extern bool has_menu_colors(Cmap* cmap, Wscreen* s);
-extern void uncheck_mucmap(Wscreen* s);
-extern bool lastmuc_changed(Wscreen* s);
-extern bool find_mucolors(Wscreen* ws);
-extern void try_mucolors(Wscreen* s);
 extern void set_new_mucolors(Rgb3* new_ideals, Wscreen* s);
 
-extern void set_refresh(Wscreen* ws);
-extern void disable_wrefresh(Wscreen* ws);
-extern void enable_wrefresh(Wscreen* ws);
+/* wscreen.c: the first screen opened presents its menu colors */
+void mc_attach_ui_table(Wscreen* s);
+void mc_detach_ui_table(Wscreen* s);
 
 extern void box_diag_corner(void* rast, int x, int y, int w, int h, int color, int bevel);
 
@@ -373,7 +375,6 @@ bool wndo_dot_visible(Wndo* w, Coor x, Coor y);
 bool curson_wndo(Wndo* w);
 bool mouseon_wndo(Wndo* w);
 void redraw_wndo(Wndo* w);
-void init_wrefresh(Wscreen* s);
 
 /* set, save and restore icb input state for a window */
 

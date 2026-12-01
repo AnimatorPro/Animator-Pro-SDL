@@ -1,299 +1,138 @@
 #include <string.h>
 #include "memory.h"
-#include "ptrmacro.h"
-#include "input.h"
+#include "present.h"
+#include "rastcurs.h"
 #include "wndo.h"
-#ifdef UI_CLASS_SPIKE
-#include "uiclass.h"
-#endif
 
 /* min difference color threshold */
 #define SEE_T (24 * 24)
 
-bool visible_mucolors(Cmap* cmap, Pixel* mucolors)
+#define OPAQUE 0xFF000000u
+
+bool mc_rgbs_visible(const Rgb3* rgbs)
 /* Are colors distinct enough from each other? */
 {
 	int i, j;
-	Rgb3* a;
-	Rgb3 mycolors[NUM_MUCOLORS];
 
-	for (i = (NUM_MUCOLORS - 1); i >= 0; --i) {
-		get_color_rgb(mucolors[i], cmap, &mycolors[i]);
-	}
-
-	for (i = (NUM_MUCOLORS - 1); i >= 0; --i) {
+	for (i = 0; i < NUM_MUCOLORS; ++i) {
 		if (i == MC_RED) { /* let menu red be invisible if it wants... */
 			continue;
 		}
-
-		a = &mycolors[i];
-		for (j = (NUM_MUCOLORS - 1); j >= 0; --j) {
-			if (j == MC_RED) { /* let menu red be invisible if it wants... */
+		for (j = 0; j < NUM_MUCOLORS; ++j) {
+			if (j == MC_RED || i == j) {
 				continue;
 			}
-
-			if (i != j) {
-				if (color_dif(a, &mycolors[j]) < SEE_T) {
-					return (0);
-				}
+			if (color_dif(&rgbs[i], &rgbs[j]) < SEE_T) {
+				return false;
 			}
 		}
 	}
-	return (1);
+	return true;
 }
 
-static void f_colors(Wscreen* s, Cmap* cmap, Pixel* mucolors, bool set_lasts, bool force_unique)
+static void closest_mucolors(const Cmap* cmap, const Rgb3* ideals, Pixel* out, bool force_unique)
 {
-	int i;
 	Pixel ignores[NUM_MUCOLORS];
+	Rgb3 ideal;
+	int i;
 
 	for (i = 0; i < NUM_MUCOLORS; ++i) {
 		if (force_unique) {
-			*mucolors = closestc_excl(&(s->mc_ideals[i]), cmap->ctab, cmap->num_colors, ignores, i);
-			ignores[i] = *mucolors;
+			ideal = ideals[i];
+			out[i] = (Pixel)closestc_excl(&ideal, (Rgb3*)cmap->ctab, cmap->num_colors, ignores, i);
+			ignores[i] = out[i];
 		} else {
-			*mucolors = closestc(&(s->mc_ideals[i]), cmap->ctab, cmap->num_colors);
+			out[i] = (Pixel)closestc(&ideals[i], cmap->ctab, cmap->num_colors);
 		}
-		if (set_lasts) {
-			s->mc_lastrgbs[i] = cmap->ctab[*mucolors];
-		}
-		++mucolors;
 	}
 }
-bool has_menu_colors(Cmap* cmap, Wscreen* s)
-/* returns true if the colormap has a set of visible menu colors for the
- * screen ideal settings */
-{
-	Pixel mc_colors[NUM_MUCOLORS];
 
-	f_colors(s, cmap, mc_colors, false, false);
-	return (visible_mucolors(cmap, mc_colors));
-}
-
-#ifdef UI_CLASS_SPIKE
-/* What mc_colors[] held for a script before the class plane, with no menu
- * up: the closest indices, forced distinct when those are not visible. */
-void legacy_mucolors(Wscreen* s, Pixel* out, Rgb3* rgbs)
+void mc_legacy_indices(const Cmap* cmap, const Rgb3* ideals, Pixel out[NUM_MUCOLORS])
 {
-	Cmap* cmap = s->viscel->cmap;
+	Rgb3 found[NUM_MUCOLORS];
 	int i;
 
-	f_colors(s, cmap, out, false, false);
-	if (!visible_mucolors(cmap, out)) {
-		f_colors(s, cmap, out, false, true);
-	}
-	if (rgbs != NULL) {
-		for (i = 0; i < NUM_MUCOLORS; ++i) {
-			rgbs[i] = cmap->ctab[out[i]];
-		}
-	}
-}
-#endif
-
-static void f_mucolors(Wscreen* s, bool force_unique)
-{
-#ifdef UI_CLASS_SPIKE
-	/* The menu colours are the UI table's 251-255, whatever the palette. */
-	int i;
-
-	(void)force_unique;
+	closest_mucolors(cmap, ideals, out, false);
 	for (i = 0; i < NUM_MUCOLORS; ++i) {
-		s->mc_colors[i] = (Pixel)(FIRST_MUCOLOR + i);
-		s->mc_lastrgbs[i] = s->mc_ideals[i];
+		found[i] = cmap->ctab[out[i]];
 	}
-	pj_uiclass_set_menu_rgb((const UBYTE(*)[3])s->mc_ideals);
-#else
-	f_colors(s, s->viscel->cmap, s->mc_colors, true, force_unique);
-#endif
+	if (!mc_rgbs_visible(found)) {
+		closest_mucolors(cmap, ideals, out, true);
+	}
 }
 
-static void check_mucmap(Wscreen* s)
+/**** the UI table ****/
+
+void mc_build_ui_table(const uint32_t pic[256], const Rgb3* ideals, Pixel ccolor,
+					   uint32_t out[256])
 {
-	static Pixel mcolors[] = {FIRST_MUCOLOR, FIRST_MUCOLOR + 1, FIRST_MUCOLOR + 2,
-							  FIRST_MUCOLOR + 3, FIRST_MUCOLOR + 4};
-
-#ifdef UI_CLASS_SPIKE
-	/* No palette override: the UI table holds the menu colours. */
-	if (false) {
-#else
-	if (!visible_mucolors(s->viscel->cmap, s->mc_colors)) {
-#endif
-		s->mc_alt = (UBYTE)(~(((UBYTE)~0) << NUM_MUCOLORS));
-		pj_set_colors(s->viscel, FIRST_MUCOLOR, NUM_MUCOLORS, (UBYTE*)(s->mc_ideals));
-		copy_mem(mcolors, s->mc_colors, sizeof(s->mc_colors));
-	} else {
-		s->mc_alt = 0;
-	}
-
-	s->mc_lastalt = s->mc_alt;
-	s->flags |= WS_MUCOLORS_UP;
-}
-
-void uncheck_mucmap(Wscreen* s)
-{
-	Rgb3* colors;
-
-	if (s->mc_alt) {
-		colors = &(s->viscel->cmap->ctab[FIRST_MUCOLOR]);
-		pj_set_colors(s->viscel, FIRST_MUCOLOR, NUM_MUCOLORS, (UBYTE*)colors);
-		f_mucolors(s, true);
-		++s->mc_csetid; /* assume it has changed */
-	}
-	s->mc_alt = s->mc_lastalt = 0;
-	s->flags &= ~(WS_MUCOLORS_UP);
-}
-
-bool lastmuc_changed(Wscreen* s)
-{
-	Rgb3* this;
-	Rgb3* last;
-	Rgb3* ctab;
 	int i;
 
-	if (s->mc_lastalt) {
-		return (s->mc_alt != s->mc_lastalt);
+	for (i = 0; i < 256; ++i) {
+		out[i] = OPAQUE | (pic[i] & 0xFFFFFFu);
 	}
-
-	ctab = s->viscel->cmap->ctab;
-	last = s->mc_lastrgbs;
-
+	out[CURS_CCOLOR] = OPAQUE | (pic[ccolor] & 0xFFFFFFu);
 	for (i = 0; i < NUM_MUCOLORS; ++i) {
-		this = ctab + s->mc_colors[i];
-		if (last->r != this->r || last->g != this->g || last->b != this->b) {
-			return (1);
-		}
-		++last;
+		out[FIRST_MUCOLOR + i] = OPAQUE | ((uint32_t)ideals[i].r << 16) |
+								 ((uint32_t)ideals[i].g << 8) | (uint32_t)ideals[i].b;
 	}
-	return (0);
 }
-bool find_mucolors(Wscreen* ws)
 
-/* returns true and installs window refresh task if color set was changed */
-{
-	Pixel ocolors[NUM_MUCOLORS];
-	UBYTE oalt;
+static const Pixel* ui_ccolor;
+static Wscreen* ui_screen; /* the screen whose menu colours are presented */
 
-	oalt = ws->mc_alt;
-	copy_mem(ws->mc_colors, ocolors, sizeof(ocolors));
-	f_mucolors(ws, false);
-	check_mucmap(ws);
-	if (memcmp(&ocolors, &ws->mc_colors, sizeof(ocolors)) || oalt != ws->mc_alt) {
-		++ws->mc_csetid;
-		set_refresh(ws); /* note: will not recurse cause of ATTACHED test */
-		return (1);
-	}
-	return (0);
-}
-void try_mucolors(Wscreen* s)
-/* if things are not up it will try for the best ones possible */
+void mc_track_ccolor(const Pixel* pccolor)
 {
-	if (s->flags & WS_MUCOLORS_UP) {
-		find_mucolors(s);
-	} else {
-		f_mucolors(s, true);
-		++s->mc_csetid; /* Just to make sure */
+	ui_ccolor = pccolor;
+}
+
+void mc_refresh_ui_table(Wscreen* s)
+{
+	const uint32_t* table = pj_present_table();
+	uint32_t ui[256];
+
+	if (s == NULL || s->mc_ideals == NULL) {
+		return;
+	}
+	mc_build_ui_table(table, s->mc_ideals, ui_ccolor != NULL ? *ui_ccolor : CURS_CCOLOR, ui);
+	if (memcmp(ui, table + 256, sizeof(ui)) != 0) {
+		pj_present_set_ui_table(ui);
 	}
 }
+
+static void refresh_ui_screen(void)
+{
+	mc_refresh_ui_table(ui_screen);
+}
+
+void mc_attach_ui_table(Wscreen* s)
+{
+	if (ui_screen != NULL) {
+		return;
+	}
+	ui_screen = s;
+	pj_present_set_ui_refresh(refresh_ui_screen);
+	refresh_ui_screen();
+}
+
+void mc_detach_ui_table(Wscreen* s)
+{
+	if (s == NULL || ui_screen != s) {
+		return;
+	}
+	pj_present_set_ui_refresh(NULL);
+	pj_present_set_ui_table(NULL);
+	ui_screen = NULL;
+}
+
 void set_new_mucolors(Rgb3* new_ideals, Wscreen* s)
 
-/* loads a new set of menu colors into a screen's mc_ideals array and refreshes
- * all windows that need them */
+/* loads a new set of menu colors into a screen's mc_ideals array and shows
+ * them in every menu at once, through the UI table */
 {
-	SHORT was_up;
-
-	was_up = (s->flags & (WS_MUCOLORS_UP));
-	uncheck_mucmap(s); /* in case they are up */
 	pj_copy_bytes(new_ideals, s->mc_ideals, sizeof(Rgb3) * NUM_MUCOLORS);
-	s->flags |= was_up;
-	try_mucolors(s);
-	++s->mc_csetid; /* force redraw in any case! */
-	set_refresh(s); /* note: will not recurse cause of ATTACHED test */
-}
-
-/**** menu window refresh "task" called from within input loop ******/
-
-static int rtask_func(Waitask* wt)
-{
-	bool need_colors;
-	register Wndo* w;
-	Wscreen* ws;
-	Dlnode* next;
-
-	ws = wt->data;
-
-	/* get new color set */
-
-	need_colors = true;
-
-	/* redraw all windows that need it */
-
-	for (w = (Wndo*)(ws->wilist.head); (next = ((Dlnode*)w)->next) != NULL; w = (Wndo*)next) {
-		w = TOSTRUCT(Wndo, W_node, w);
-
-		if ((w->flags & (WNDO_HIDDEN | WNDO_MUCOLORS)) != WNDO_MUCOLORS) {
-			continue;
-		}
-
-		if (need_colors) /* don't do if done already */
-		{
-			find_mucolors(ws);
-			need_colors = false;
-		}
-
-		if (w->mc_csetid != ws->mc_csetid) {
-			redraw_wndo(w);
-		}
+	++s->mc_csetid;
+	if (s == ui_screen) {
+		mc_refresh_ui_table(s);
 	}
-	ws->flags &= ~WS_REFRESH_SET;
-	return (1); /* done with it */
-}
-
-static Waitask reftask;
-
-static void add_reftask(Wscreen* ws)
-{
-	if (WT_ISATTACHED(&reftask)) {
-		return;
-	}
-	init_waitask(&reftask, rtask_func, ws, WT_KILLCURSOR);
-	add_waitask(&reftask);
-}
-void set_refresh(Wscreen* ws)
-
-/* installs a task node to check colors and refresh windows and remove
- * itself */
-{
-	if (ws->flags & WS_REFRESH_SET) {
-		return;
-	}
-	ws->flags |= WS_REFRESH_SET;
-	if (ws->refresh_disables) {
-		return;
-	}
-	add_reftask(ws);
-}
-
-void disable_wrefresh(Wscreen* ws)
-{
-	if ((++ws->refresh_disables) != 1 || !(ws->flags & WS_REFRESH_SET)) {
-		return;
-	}
-	rem_waitask(&reftask);
-}
-
-void enable_wrefresh(Wscreen* ws)
-{
-	if ((--ws->refresh_disables) > 0 || !(ws->flags & WS_REFRESH_SET)) {
-		return;
-	}
-	add_reftask(ws);
-}
-void init_wrefresh(Wscreen* ws)
-
-/* call this if you think window refresh stack has gotten screwed. Call from
- * startup level of program. may be called at init too */
-{
-	ws->refresh_disables = 0;
-	ws->flags &= ~(WS_REFRESH_SET);
-	rem_waitask(&reftask);
 }

@@ -65,7 +65,6 @@ extern void rthread_cmap(UBYTE* gotit, struct rgb3* scmap, struct rgb3* dcmap, i
 						 int ccount);
 
 /* onepal.c */
-extern void fold_in_mucolors(Cmap* cmap, int first_free, struct wscreen* s);
 extern void one_palette(void);
 
 /* palet2.c */
@@ -74,7 +73,6 @@ extern void qsave_palette(void);
 extern void refit_vf(void);
 extern void rampit(const Rgb3* r1, const Rgb3* r2, Rgb3* dr, int ccount);
 extern void hls_rampit(const Rgb3* r1, const Rgb3* r2, Rgb3* dr, int ccount);
-extern void find_colors(void);
 extern void cycle_ccolor(void);
 extern void cycle_redraw_ccolor(void);
 extern void set_ccolor(int newccol);

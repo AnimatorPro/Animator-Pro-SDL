@@ -47,44 +47,6 @@ static Errcode force1(void* cmap, int ix, int it, int scale, Autoarg* aa)
 	return Success;
 }
 
-void fold_in_mucolors(Cmap* cmap, int first_free, Wscreen* s)
-
-/* if there are any free colors, insure that menu colors are present if the
- * colors in the color map provided aren't good enough */
-{
-	Rgb3* mc_curr;
-	Rgb3* mc_ideal;
-	Rgb3* max_ideal;
-	Rgb3* ctab;
-	int i;
-
-	if (has_menu_colors(cmap, s)) {
-		return;
-	}
-
-	ctab = cmap->ctab;
-	mc_ideal = s->mc_ideals;
-	max_ideal = mc_ideal + NUM_MUCOLORS;
-	mc_curr = ctab + FIRST_MUCOLOR;
-
-	i = NUM_MUCOLORS;
-	while (mc_ideal < max_ideal) {
-		if (i++ >= first_free) {
-			*mc_curr = *mc_ideal;
-		} else {
-			/* if color in cmap is present in prior part we can replace it
-			 * but only if the ideal color is not already present */
-
-			if (in_ctable(mc_curr, ctab, FIRST_MUCOLOR) &&
-				!in_ctable(mc_ideal, ctab, FIRST_MUCOLOR)) {
-				*mc_curr = *mc_ideal;
-			}
-		}
-		++mc_curr;
-		++mc_ideal;
-	}
-}
-
 void one_palette(void)
 {
 	Errcode err;
@@ -114,13 +76,9 @@ void one_palette(void)
 						}
 					}
 					if (ok) {
-						find_colors();
 						soft_top_textf("!%d", "top_cpack", ccount);
 						clear_mem(dcmap->ctab, COLORS * sizeof(Rgb3));
 						pack_ctable(clist, (long)ccount, dcmap->ctab, COLORS);
-						if (ccount < COLORS) {
-							fold_in_mucolors(dcmap, ccount, vb.screen);
-						}
 					}
 					pj_free(clist);
 				}

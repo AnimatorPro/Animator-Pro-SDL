@@ -466,28 +466,22 @@ static void* get_pic_screen(void)
  ****************************************************************************/
 static int get_menu_colors(Pixel** indicies, Rgb3** lastrgbs, Rgb3** idealrgbs)
 {
-#ifdef UI_CLASS_SPIKE
-	/* Modules get the palette indices they got before the class plane. */
+	/* Modules get the palette indices closest to the menu colours, and
+	 * their colours, as they always did; mc_colors[] are the UI table's
+	 * fixed indices. */
 	static Pixel legacy[NUM_MUCOLORS];
-	static Rgb3 legacy_rgbs[NUM_MUCOLORS];
+	Cmap* cmap = vb.screen->viscel->cmap;
+	int i;
 
-	legacy_mucolors(vb.screen, legacy, legacy_rgbs);
+	mc_legacy_indices(cmap, vb.screen->mc_ideals, legacy);
+	for (i = 0; i < NUM_MUCOLORS; i++) {
+		vb.screen->mc_lastrgbs[i] = cmap->ctab[legacy[i]];
+	}
 	if (indicies != NULL) {
 		*indicies = legacy;
 	}
 	if (lastrgbs != NULL) {
-		*lastrgbs = legacy_rgbs;
-	}
-	if (idealrgbs != NULL) {
-		*idealrgbs = vb.screen->mc_ideals;
-	}
-	return NUM_MUCOLORS;
-#endif
-	if (indicies != NULL) {
-		*indicies = &vb.screen->mc_colors;
-	}
-	if (lastrgbs != NULL) {
-		*lastrgbs = &vb.screen->mc_lastrgbs;
+		*lastrgbs = vb.screen->mc_lastrgbs;
 	}
 	if (idealrgbs != NULL) {
 		*idealrgbs = vb.screen->mc_ideals;

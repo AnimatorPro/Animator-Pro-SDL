@@ -381,13 +381,22 @@ MU_TEST(present_tables_rebuild_on_palette_change)
 	before = pj_present_table_rebuilds();
 	load_test_palette(vis, 17);
 	mu_check(pj_present_table_rebuilds() > before);
+	/* Both halves follow the palette at once; the UI half keeps the menu
+	 * colours at 251-255 and the current colour at 250. */
 	for (i = 0; i < COLORS; i++) {
 		const Rgb3* c = &vis->cmap->ctab[i];
 		uint32_t want =
 			0xFF000000u | ((uint32_t)c->r << 16) | ((uint32_t)c->g << 8) | (uint32_t)c->b;
+		uint32_t want_ui;
 
+		if (i >= FIRST_MUCOLOR) {
+			c = &vb.screen->mc_ideals[i - FIRST_MUCOLOR];
+		} else if (i == 250) {
+			c = &vis->cmap->ctab[(Pixel)vs.ccolor];
+		}
+		want_ui = 0xFF000000u | ((uint32_t)c->r << 16) | ((uint32_t)c->g << 8) | (uint32_t)c->b;
 		same &= t[i] == want;
-		same &= t[256 + i] == want;
+		same &= t[256 + i] == want_ui;
 	}
 	mu_check(same);
 }

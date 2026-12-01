@@ -7,8 +7,11 @@
  * result can go straight into an ARGB8888 texture.
  *
  * The table is persistent.  It is rebuilt when the palette or the UI table
- * changes, never by pj_present_compose().  Until pj_present_set_ui_table()
- * is called the UI table mirrors the picture palette.
+ * changes, not once per frame.  Until pj_present_set_ui_table() is called
+ * the UI table mirrors the picture palette.  The owner of the UI table can
+ * register a refresh function (pj_present_set_ui_refresh()) that is called
+ * after every palette change and before every frame; it calls
+ * pj_present_set_ui_table() only when its table is out of date.
  *
  * After the table lookup, pj_present_compose() runs the registered view
  * layers in the order they were added, then draws the cursor sprite.
@@ -37,6 +40,11 @@ void pj_present_set_palette(int start, int count, const uint8_t* rgb);
 /* Set the UI table: 256 XRGB entries (the top byte is ignored).  NULL
  * makes the UI table mirror the picture palette again. */
 void pj_present_set_ui_table(const uint32_t ui_rgb[256]);
+
+/* Register fn to keep the UI table current (NULL: none).  It is called at
+ * the end of pj_present_set_palette() and at the start of
+ * pj_present_compose(), and may call pj_present_set_ui_table(). */
+void pj_present_set_ui_refresh(void (*fn)(void));
 
 /* The frame a view layer works on: pj_present_compose()'s arguments and
  * the current table. */

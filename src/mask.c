@@ -194,7 +194,6 @@ static void qshow_mask(void)
 	white = &vb.screen->mc_ideals[MC_WHITE];
 
 	save_undo();
-	find_colors();
 	hide_mouse();
 
 	/* build a little cmap with all colors white but mask color */

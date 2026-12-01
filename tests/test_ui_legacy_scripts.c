@@ -135,8 +135,7 @@ static void fill_palette(Cmap* cm, int which)
 	}
 }
 
-/* Load a palette into the picture and the screen, and settle the menu
- * colours the way Animator does when the last menu window closes. */
+/* Load a palette into the picture and the screen. */
 static void set_palette(int which)
 {
 	Cmap* screen_cmap = vb.screen->wndo.cmap;
@@ -147,8 +146,6 @@ static void set_palette(int which)
 	}
 	pj_cmap_copy(vb.pencel->cmap, undof->cmap);
 	see_cmap();
-	find_mucolors(vb.screen);
-	uncheck_mucmap(vb.screen);
 }
 
 static void out_path(char* buf, size_t size)

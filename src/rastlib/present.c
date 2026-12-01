@@ -22,6 +22,7 @@ static unsigned long rebuilds;
 /* The UI table as last set; ui_set false while it mirrors the palette. */
 static uint32_t ui_rgb[256];
 static int ui_set;
+static void (*ui_refresh)(void);
 
 static struct {
 	Pj_present_layer_fn fn;
@@ -56,6 +57,9 @@ void pj_present_set_palette(int start, int count, const uint8_t* rgb)
 		}
 	}
 	rebuilds++;
+	if (ui_refresh != NULL) {
+		ui_refresh();
+	}
 }
 
 void pj_present_set_ui_table(const uint32_t ui[256])
@@ -73,6 +77,11 @@ void pj_present_set_ui_table(const uint32_t ui[256])
 		memcpy(&table[256], ui_rgb, sizeof(ui_rgb));
 	}
 	rebuilds++;
+}
+
+void pj_present_set_ui_refresh(void (*fn)(void))
+{
+	ui_refresh = fn;
 }
 
 const uint32_t* pj_present_table(void)
@@ -155,6 +164,9 @@ void pj_present_compose(uint32_t* out, int out_pitch, int w, int h, const uint8_
 	const uint32_t* t = table;
 	int x, y, i;
 
+	if (ui_refresh != NULL) {
+		ui_refresh();
+	}
 	if (cls == NULL) {
 		for (y = 0; y < h; y++) {
 			const uint8_t* ip = index + (size_t)y * index_pitch;

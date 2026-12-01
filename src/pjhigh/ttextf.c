@@ -60,9 +60,6 @@ static Errcode open_topwin(Vfont* f)
 		return (Err_nogood);
 	}
 
-	/* try for best colors, no takeover */
-	try_mucolors(vb.screen);
-
 	clear_mem(&wi, sizeof(wi)); /* start cleared x = y = 0 */
 	wi.screen = vb.screen;
 	wi.width = 54 * widest_char(f); /* this will be full width in low res */

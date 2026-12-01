@@ -181,7 +181,6 @@ static void main(int argc, char** argv)
 		exit(-1);
 	}
 
-	find_mucolors(vl.screen);
 	pj_set_rast(vl.screen, 10);
 	backdrop = &(vl.screen->wndo);
 

@@ -468,12 +468,7 @@ Rgb3 pure_black = {0, 0, 0};
 /* Are colors distinct enough from each other? */
 static bool visible_cmap(void)
 {
-	return visible_mucolors(vb.screen->wndo.cmap, vb.screen->mc_colors);
-}
-
-void find_colors(void)
-{
-	find_mucolors(vb.screen);
+	return mc_rgbs_visible(vb.screen->mc_ideals);
 }
 
 #define IDC 6

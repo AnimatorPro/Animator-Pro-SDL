@@ -118,7 +118,6 @@ static void see_browse_bg(Menuwndo* mw)
 {
 	make_browse_cmap();
 	see_cmap();
-	find_colors();
 	seebg_bblack(mw); /* seebg */
 }
 
@@ -504,7 +503,6 @@ static void save_view_anim(bool loop)
 	} else {
 		err = view_anim(CPI_NAME, vb.cel_a, loop);
 		make_browse_cmap();
-		find_colors();
 		draw_menu(&bro_menu);
 	}
 	see_cmap();

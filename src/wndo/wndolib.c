@@ -502,85 +502,20 @@ static void _win_mask2blit(UBYTE* mbytes, unsigned int mbpr, Coor mx, Coor my, R
 		y = nexty;
 	}
 }
-#ifdef SLUFFED
-static check_set_mcalt(Wscreen* s, LONG start, LONG count, Rgb3* ctab)
-{
-	Rgb3* ideals;
-	UBYTE mask;
-
-	if ((count += start) <= FIRST_MUCOLOR) {
-		return;
-	}
-
-	if (start < FIRST_MUCOLOR) {
-		ctab += FIRST_MUCOLOR - start;
-		start = FIRST_MUCOLOR;
-		ideals = s->mc_ideals;
-		mask = 1;
-	} else {
-		ideals = &(s->mc_ideals[start - FIRST_MUCOLOR]);
-		mask = 1 << (start - FIRST_MUCOLOR);
-	}
-
-	while (start < count) {
-		if (mask & s->mc_alt) {
-			if (ideals->r != ctab->r || ideals->g != ctab->g || ideals->b != ctab->b) {
-				s->mc_alt &= ~mask;
-			}
-		}
-		++ideals;
-		++ctab;
-		mask <<= 1;
-	}
-}
-#endif /* SLUFFED */
 static void win_set_colors(Raster* wndo, LONG start, LONG count, void* ctab)
 {
 	Wndo* w = (Wndo*)wndo;
 	Wscreen* s = w->W_screen;
 
 	SET_COLORS(s->viscel, start, count, ctab);
-	if (s->flags & WS_MUCOLORS_UP) {
-#ifdef NOTNEEDED
-		if (s->mc_alt) {
-			check_set_mcalt(s, count, start, ctab);
-		}
-#endif /* NOTNEEDED */
-		set_refresh(s);
-	}
 }
-#ifdef SLUFFED
-static void cset_check_mcalt(Wscreen* s)
-{
-	register Rgb3* ideals;
-	register Rgb3* altnew;
-	UBYTE mask;
 
-	ideals = &(s->mc_ideals[NUM_MUCOLORS - 1]);
-	altnew = &(s->viscel->cmap->ctab[FIRST_MUCOLOR + NUM_MUCOLORS - 1]);
-
-	mask = 1 << (NUM_MUCOLORS - 1);
-	while (mask) {
-		if (mask & s->mc_alt) {
-			if (altnew->r != ideals->r || altnew->g != ideals->g || altnew->b != ideals->b) {
-				s->mc_alt &= ~mask;
-			}
-			mask >>= 1;
-			--altnew;
-			--ideals;
-		}
-	}
-}
-#endif /* SLUFFED */
 static void win_uncc64(Raster* wndo, UBYTE* ctab)
 {
 	Wndo* w = (Wndo*)wndo;
 	Wscreen* s = w->W_screen;
 
 	UNCC64(s->viscel, ctab);
-	if (s->flags & WS_MUCOLORS_UP) {
-		set_refresh(s);
-	}
 }
 
 static void win_uncc256(Raster* wndo, UBYTE* ctab)
@@ -589,9 +524,6 @@ static void win_uncc256(Raster* wndo, UBYTE* ctab)
 	Wscreen* s = w->W_screen;
 
 	UNCC256(s->viscel, ctab);
-	if (s->flags & WS_MUCOLORS_UP) {
-		set_refresh(s);
-	}
 }
 
 static void win_wait_vsync(Raster* wndo)

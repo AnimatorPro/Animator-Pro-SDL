@@ -390,13 +390,11 @@ int po_menu_text_height(void)
  ****************************************************************************/
 static void po_get_menu_colors(int* black, int* grey, int* light, int* bright, int* red)
 {
-#ifdef UI_CLASS_SPIKE
+	/* The palette indices closest to the menu colours, as scripts always
+	 * got; mc_colors[] are the UI table's fixed indices. */
 	Pixel colors[NUM_MUCOLORS];
 
-	legacy_mucolors(vb.screen, colors, NULL);
-#else
-	Pixel* colors = vb.screen->mc_colors;
-#endif
+	mc_legacy_indices(vb.screen->viscel->cmap, vb.screen->mc_ideals, colors);
 
 	if (black == NULL || grey == NULL || light == NULL || bright == NULL || red == NULL) {
 		builtin_err = Err_null_ref;

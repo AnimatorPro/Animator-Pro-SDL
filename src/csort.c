@@ -259,7 +259,6 @@ static Errcode cpack1(void* csort_dat, int ix, int intween, int scale, Autoarg* 
 	}
 
 	refit_rcel(vb.pencel, vb.pencel->cmap, cpd->tcmap);
-	fold_in_mucolors(vb.pencel->cmap, ccount, vb.screen);
 	return (Success);
 }
 

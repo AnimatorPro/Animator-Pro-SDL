@@ -222,7 +222,6 @@ static char po_suffix[] = ".poc";
 
 static Errcode go_vpaint(void)
 {
-	init_wrefresh(vb.screen); /* clear window refresh stack start over */
 	fake_push();
 	pop_most();
 
@@ -236,7 +235,6 @@ static Errcode go_vpaint(void)
 	}
 
 	init_zoom();
-	find_colors();
 	fliborder_on();
 	vl.undoit = stack_undo;
 	vl.redoit = do_auto_redo;
