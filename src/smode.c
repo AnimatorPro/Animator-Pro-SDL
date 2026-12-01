@@ -116,9 +116,9 @@ typedef struct smode_session {
 	struct pentool* optool;
 	BYTE omulti;
 	/* undo (4.9) */
-	bool barrier_entry;    /* main crossed a history barrier; its fresh entry is on top */
-	bool undo_session;     /* MODE_UNDO_SESSION: undo_session_begin is in force */
-	VFUNC oundo;           /* MODE_UNDO_SESSION: vl.undoit / vl.redoit, cleared meanwhile */
+	bool barrier_entry; /* main crossed a history barrier; its fresh entry is on top */
+	bool undo_session;  /* MODE_UNDO_SESSION: undo_session_begin is in force */
+	VFUNC oundo;        /* MODE_UNDO_SESSION: vl.undoit / vl.redoit, cleared meanwhile */
 	VFUNC oredo;
 } Smode_session;
 
@@ -1035,23 +1035,40 @@ bool smode_keys(void)
 	return live_undo_keys();
 }
 
+Errcode smode_menu_loop(void)
+{
+	LONG code;
+
+	if (!session.open) {
+		return Err_uninit;
+	}
+	if (session.in_loop || session.in_callback) {
+		return Err_in_use;
+	}
+	if (session.closing) {
+		return Success;
+	}
+	session.in_loop = true;
+	menu_to_quickcent(&smode_menu);
+	code = do_menuloop(vb.screen, &smode_menu, NULL, &session.pull, smode_keys);
+	session.in_loop = false;
+	/* However the loop ended (Escape closes it directly), the session is
+	 * done: smode_end closes it. */
+	session.closing = true;
+	if (code < Success && session.result >= Success) {
+		session.result = (Errcode)code;
+	}
+	return code < Success ? (Errcode)code : Success;
+}
+
 static Errcode default_session(struct PocoActivation* activation)
 {
 	Errcode err;
-	LONG code;
 
 	if ((err = smode_begin(activation)) < Success) {
 		return err;
 	}
-	if (!session.closing) {
-		session.in_loop = true;
-		menu_to_quickcent(&smode_menu);
-		code = do_menuloop(vb.screen, &smode_menu, NULL, &session.pull, smode_keys);
-		session.in_loop = false;
-		if (code < Success && session.result >= Success) {
-			session.result = (Errcode)code;
-		}
-	}
+	smode_menu_loop();
 	return smode_end();
 }
 
@@ -1160,4 +1177,3 @@ const char* smode_forbidden_last(void)
 {
 	return forbidden_last;
 }
-

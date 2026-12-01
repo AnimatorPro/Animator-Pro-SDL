@@ -408,6 +408,88 @@ void    FlicPlayTimed(Flic *theflic, int milliseconds);
 void    FlicPlayCount(Flic *theflic, int frame_count);
 void    FlicPlayUntil(Flic *theflic, int (*eventfunc)(Flic *flic, void *userdata, long cur_loop, long cur_frame, long num_frames), void *userdata);
 /********* Script Mode library ***********/
+ErrCode EnterMode(char *name, int flags);
+Boolean InMode(void);
+void    ExitMode(int code);
+void    ModeRestart(char *arg);
+void    ModeInvalidate(int dirty);
+void    ModeSetChecked(int id, Boolean on);
+void    ModeSetDisabled(int id, Boolean off);
+void    ModeSetButton(int id, Boolean on);
+void    ModeSetButtonDisabled(int id, Boolean off);
+ErrCode ModeString(char *key, char *buf, int size);
+void    ModeStatus(char *text);
+ErrCode ModeUndoStep(void);
+/*  A script mode is a full-screen mode of the script's own: a menu bar, the
+ *  stock panel with up to eight buttons of the script's, and named callbacks
+ *  the host calls as the user works.  src/resource/modedemo.poc is a small
+ *  one to start from.
+ *
+ *  main asks for the mode with EnterMode(name, flags) and returns.  If main
+ *  succeeds the session opens; its globals, malloc'd blocks and open files
+ *  are still there for the callbacks.  Sessions do not nest.  flags is the
+ *  undo policy: 0 (MODE_UNDO_SESSION), the whole visit is one undo step; or
+ *  1 (MODE_UNDO_LIVE), tools keep their own steps as on the Home screen and
+ *  Undo and Redo work inside the mode.  Define the names in the script.
+ *
+ *  The companion file is the script's path with the suffix .mu:
+ *      Pull <name> { "Title",100 { "Item",101 " Checkable",102 ... } }
+ *          the menu bar; the numbers are what mode_menu gets.  An item
+ *          whose text starts with a space can carry a check mark.  An
+ *          item's key is its first letter (after that space).
+ *      NameString <name>_panel { title "..." b1 "..." ... b8 "..." }
+ *          the panel's title and its buttons on row 2; a missing bN is not
+ *          shown, a label starting with '*' is a toggle.
+ *      NameString <name>_text { key "text" ... }
+ *          strings for ModeString.
+ *  A missing .mu, or one without the Pull, is reported and no session
+ *  opens.
+ *
+ *  Callbacks, found by name when the session opens (a missing required one,
+ *  or one declared otherwise, is reported with the prototype expected):
+ *      void    mode_enter(void)            required; the UI is up
+ *      void    mode_exit(void)             the loop has ended; not called
+ *                                          after a callback failed
+ *      void    mode_menu(int id)           required; a menu bar item
+ *      void    mode_button(int id)         a panel button, 1-8; a toggle
+ *                                          has already flipped
+ *      Boolean mode_key(int key, int mods) a key; return true if used.
+ *                                          Keys the script does not use
+ *                                          go on to the frame keys
+ *      void    mode_refresh(int dirty)     once after each event that
+ *                                          changed something: dirty bits
+ *                                          0x01 frame, 0x02 colour map,
+ *                                          0x04 pixels, 0x08 ink or colour,
+ *                                          0x10 layout, 0x20 overlays
+ *  One callback runs at a time.  Requesters (Qmenu, Qfile, ...) work inside
+ *  one.  The abort key cancels the callback and the mode goes on; Escape
+ *  while idle leaves the mode.  Any other error in a callback is reported
+ *  and ends the mode.
+ *
+ *  EnterMode: Success, or an error for an empty or over-long name (31
+ *      characters at most), an unknown flag, or a session already open.
+ *  InMode: is a session open.
+ *  ExitMode: leave the mode once the current callback returns.
+ *  ModeRestart: leave the mode, then run main(2, {script, arg}) again from
+ *      fresh globals.
+ *  ModeInvalidate: add dirty bits for the next mode_refresh.
+ *  ModeSetChecked, ModeSetDisabled: a menu bar item's check mark and grey
+ *      state, applied as the menu opens.
+ *  ModeSetButton, ModeSetButtonDisabled: a panel button's highlight and
+ *      grey state.
+ *  ModeString: the text of key in <name>_text copied to buf; its length,
+ *      or an error (buf holds what fitted if it was too long).
+ *  ModeStatus: the panel's status line.
+ *  ModeUndoStep: under MODE_UNDO_LIVE, makes what the current callback draws
+ *      from here on one undo step; an error outside a callback or if the
+ *      snapshot failed (then leave the frame alone).
+ *
+ *  Refused while a session is open, reported, and the callback stopped as
+ *  by the abort key: NewFlic, Reset, ResizeReset, LoadFlic, SaveFlic,
+ *  SetFrameCount, InsertFrames, DeleteFrames, SetMultiFrame, PlayFlic,
+ *  OverTime, OverAll, OverSegment, OptToAll, OptToSegment, TitleEdit and
+ *  TitleRender; PocoChainTo and system also once EnterMode has been asked
+ *  for.  SetFrame, NextFrame and BackFrame are allowed. */
 void    GetUIColors(int *black, int *grey, int *light, int *bright, int *red);
 /*  GetUIColors gives the menu colours as UI colour values, 0x100 | 251..255
  *  (507-511), not palette indices.  SetPixel, SetBox, MenuText and IconBlit

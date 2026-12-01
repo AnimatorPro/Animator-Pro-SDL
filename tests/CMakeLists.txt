@@ -758,3 +758,27 @@ if (TARGET vpcore AND WITH_POCO)
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(test_smode_undo PROPERTIES TIMEOUT 120)
 endif()
+
+###############################################################################
+# Script mode: modedemo end to end, and the one test that replays a recorded
+# macro through the session's real menu loop.
+###############################################################################
+if (TARGET vpcore AND WITH_POCO)
+	add_executable(test_smode_fullloop
+		test_smode_fullloop.c
+		golden_frame.c
+		undo_fixture.c
+	)
+	target_include_directories(test_smode_fullloop PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/thirdparty/stb
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_smode_fullloop PRIVATE CLIB_MEMORY
+		MODEDEMO_DIR="${CMAKE_SOURCE_DIR}/src/resource")
+	target_link_libraries(test_smode_fullloop PRIVATE vpcore ani_poco_adapter)
+	add_test(NAME test_smode_fullloop COMMAND test_smode_fullloop
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_smode_fullloop PROPERTIES TIMEOUT 120)
+endif()

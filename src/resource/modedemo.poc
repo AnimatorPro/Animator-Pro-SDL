@@ -1,0 +1,167 @@
+/**
+ **
+ **  MODEDEMO.POC - a small script mode: a full-screen mode of its own,
+ **  defined by a Poco script, with its menu bar and panel buttons in the
+ **  companion file MODEDEMO.MU.
+ **
+ **  main() asks for the mode with EnterMode() and returns; the mode then
+ **  runs, calling the mode_* functions below as the user picks menu items,
+ **  presses panel buttons and keys.  Demo > Quit (or Escape) leaves it.
+ **
+ **/
+
+/* EnterMode() flags: the whole visit is one undo step, or (LIVE) tools
+ * keep their own undo steps as on the Home screen. */
+#define MODE_UNDO_SESSION 0
+#define MODE_UNDO_LIVE 1
+
+/* What changed, as mode_refresh() is told. */
+#define DIRTY_FRAME 0x0001
+#define DIRTY_CMAP 0x0002
+#define DIRTY_PIXELS 0x0004
+#define DIRTY_INK 0x0008
+#define DIRTY_LAYOUT 0x0010
+#define DIRTY_OVERLAY 0x0020
+
+/* Menu bar items: the numbers in MODEDEMO.MU. */
+#define ITEM_CHECKED 101
+#define ITEM_DISABLED 102
+#define ITEM_ASK 103
+#define ITEM_FAIL 104
+#define ITEM_RESTART 105
+#define ITEM_GUARDED 106
+#define ITEM_QUIT 107
+
+/* Panel buttons. */
+#define BUTTON_TOGGLE 1
+#define BUTTON_PUSH 2
+
+/* The one key the mode handles. */
+#define DEMO_KEY 'x'
+
+#define MARKER_SIZE 8
+
+char *colours[] = {"Red", "Green", "Blue", "Cancel"};
+
+Boolean checked;   /* Demo > Checked */
+Boolean toggled;   /* the Toggle button */
+int pushes;        /* Push button presses */
+int keys;          /* X key presses */
+int asked;         /* Demo > Ask's answer: 1-3, 0 if cancelled */
+int refreshes;     /* mode_refresh calls */
+int restarted;     /* 1 when main was run again by Demo > Restart */
+int guarded;       /* times SetFrameCount got past the guard: stays 0 */
+int marker_x, marker_y;
+int ui_red, ui_bright;
+char status[80];
+
+/* A red square at the top right of the physical screen, drawn in the
+ * menu colours so it looks the same whatever the palette.  Only where the
+ * picture does not fill the screen: there it would be drawn into the
+ * picture. */
+void draw_marker(void)
+{
+	Screen *phys = GetPhysicalScreen();
+	int width, height;
+
+	if (phys == GetPicScreen())
+		return;
+	GetScreenSize(phys, &width, &height);
+	marker_x = width - 2 * MARKER_SIZE;
+	marker_y = 2 * MARKER_SIZE;
+	SetBox(phys, ui_bright, marker_x - 1, marker_y - 1, MARKER_SIZE + 2, MARKER_SIZE + 2);
+	SetBox(phys, ui_red, marker_x, marker_y, MARKER_SIZE, MARKER_SIZE);
+}
+
+void mode_enter(void)
+{
+	int black, grey, light;
+
+	GetUIColors(&black, &grey, &light, &ui_bright, &ui_red);
+	ModeSetDisabled(ITEM_DISABLED, 1);
+	ModeSetChecked(ITEM_CHECKED, checked);
+	if (ModeString("hello", status, sizeof(status)) < 0)
+		strcpy(status, "Mode demo");
+	ModeStatus(status);
+	draw_marker();
+}
+
+void mode_exit(void)
+{
+	ModeStatus("");
+}
+
+void mode_menu(int id)
+{
+	char header[40];
+	int *nowhere = NULL;
+
+	if (id == ITEM_CHECKED) {
+		checked = !checked;
+		ModeSetChecked(ITEM_CHECKED, checked);
+	} else if (id == ITEM_ASK) {
+		/* A requester inside a callback runs its own input loop. */
+		if (ModeString("ask", header, sizeof(header)) < 0)
+			strcpy(header, "Pick one");
+		asked = Qmenu(colours, 4, header);
+	} else if (id == ITEM_FAIL) {
+		/* A runtime error: reported, and it ends the mode. */
+		*nowhere = 1;
+	} else if (id == ITEM_RESTART) {
+		/* Leave the mode, then run main again with argv[1] "again". */
+		ModeRestart("again");
+	} else if (id == ITEM_GUARDED) {
+		/* Changing the frame count is refused inside a mode: the refusal
+		 * is reported and this callback stops here; the mode goes on. */
+		ModeStatus("SetFrameCount: refused in a mode");
+		SetFrameCount(1);
+		guarded = guarded + 1;
+		ModeStatus("SetFrameCount was allowed");
+		return;
+	} else if (id == ITEM_QUIT) {
+		ExitMode(0);
+	}
+	ModeInvalidate(DIRTY_OVERLAY);
+}
+
+void mode_button(int id)
+{
+	/* A toggle has already flipped when this is called. */
+	if (id == BUTTON_TOGGLE)
+		toggled = !toggled;
+	else if (id == BUTTON_PUSH)
+		pushes = pushes + 1;
+	ModeInvalidate(DIRTY_OVERLAY);
+}
+
+Boolean mode_key(int key, int mods)
+{
+	int c = key & 0xff;
+
+	if (c != DEMO_KEY && c != DEMO_KEY - 'a' + 'A')
+		return 0;
+	keys = keys + 1;
+	ModeInvalidate(DIRTY_OVERLAY);
+	return 1;
+}
+
+void mode_refresh(int dirty)
+{
+	char *on = "off";
+
+	refreshes = refreshes + 1;
+	if (toggled)
+		on = "on";
+	sprintf(status, "Frame %d toggle %s push %d x %d ask %d", GetFrame() + 1, on, pushes, keys,
+			asked);
+	ModeStatus(status);
+	draw_marker();
+}
+
+int main(int argc, char **argv)
+{
+	if (argc == 2 && strcmp(argv[1], "again") == 0)
+		restarted = 1;
+	EnterMode("modedemo", MODE_UNDO_SESSION);
+	return 0;
+}

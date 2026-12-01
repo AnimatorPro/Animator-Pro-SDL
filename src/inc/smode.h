@@ -56,9 +56,17 @@ void smode_request_restart(const char* arg);
 Errcode smode_run_session(struct PocoActivation* activation, const char* script_path, bool* restart,
 						  char* restart_arg, size_t size);
 
+/* The session's menu loop: the stock panel and the menu bar, until the
+ * session is asked to close (ExitMode, ModeRestart, a failed callback,
+ * Escape while idle).  Returns at once if it already has been.  Err_uninit
+ * if no session is open, Err_in_use from inside a callback or the loop;
+ * otherwise Success or the loop's error code, which is also what smode_end
+ * will return unless a callback failed first. */
+Errcode smode_menu_loop(void);
+
 /* What smode_run_session runs in place of begin, menu loop and end.  Tests
- * install one to drive a session through smode_begin, smode_dispatch_* and
- * smode_end without the menu loop; a session the runner leaves open is
+ * install one to drive a session through smode_begin, smode_dispatch_* or
+ * smode_menu_loop, and smode_end; a session the runner leaves open is
  * ended for it.  NULL restores the default. */
 typedef Errcode (*Smode_runner)(struct PocoActivation* activation, void* data);
 void smode_set_runner(Smode_runner runner, void* data);
