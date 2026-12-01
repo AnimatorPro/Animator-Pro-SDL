@@ -827,6 +827,50 @@ MU_TEST(failed_picture_write_is_reported_only_by_the_script)
 /* The PNG, GIF and PCX writers open UTF-8 paths (pj_fopen_utf8): a script's
  * PicSave to a name with non-ASCII characters writes the picture, and the
  * GIF, written through giflib's callback, decodes to the screen's indices. */
+/* A failed close is a failed write: the PNG writer's fclose flushes what is
+ * still buffered.  Only Linux has a device that fails there (/dev/full,
+ * through a .png link so the PNG driver takes it), so the test is built and
+ * run there only. */
+#ifdef __linux__
+MU_TEST(png_writer_reports_a_failed_close)
+{
+	char script[1024];
+	char body[2048];
+	char link_path[1100];
+	unsigned char* out;
+	size_t n;
+
+	mu_check(start() == 0);
+	undo_fixture_draw_pattern(3);
+	add_picture_drivers();
+	snprintf(link_path, sizeof(link_path), "%s", at("full.png"));
+	mu_assert_int_eq(0, symlink("/dev/full", link_path));
+	snprintf(body, sizeof(body),
+			 "int main()\n"
+			 "{\n"
+			 "\tFILE *f;\n"
+			 "\tint err = PicDriverDetect(\"%s\");\n"
+			 "\tif (err >= 0)\n"
+			 "\t\terr = PicSave(\"%s\", GetPicScreen());\n"
+			 "\tf = fopen(\"%s\", \"w\");\n"
+			 "\tfprintf(f, \"%%d\\n\", err);\n"
+			 "\tfclose(f);\n"
+			 "\treturn 0;\n"
+			 "}\n",
+			 link_path, link_path, at("full.out"));
+	snprintf(script, sizeof(script), "%s", at("save_full.poc"));
+	mu_check(op_fixture_text(script, body) == 0);
+	mu_check(qrun_pocofile(script, false) >= Success);
+	out = slurp(at("full.out"), &n);
+	mu_check(out != NULL);
+	if (out != NULL) {
+		mu_check(atoi((const char*)out) < 0);
+		free(out);
+	}
+	remove(link_path);
+}
+#endif
+
 /* giflib's reader callback: the FILE* is the GIF's user data. */
 static int gif_read_file(GifFileType* gif, GifByteType* data, int size)
 {
@@ -936,6 +980,9 @@ MU_TEST_SUITE(objpaint_export_suite)
 	MU_RUN_TEST(export_into_an_unwritable_directory_fails_and_writes_nothing);
 	MU_RUN_TEST(failed_picture_write_is_reported_only_by_the_script);
 	MU_RUN_TEST(picture_writers_write_to_utf8_names);
+#ifdef __linux__
+	MU_RUN_TEST(png_writer_reports_a_failed_close);
+#endif
 }
 
 int main(void)

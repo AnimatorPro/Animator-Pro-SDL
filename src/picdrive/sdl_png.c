@@ -356,8 +356,9 @@ cleanup:
 		mz_free(compressed_data);
 	}
 
-	if (fp) {
-		fclose(fp);
+	/* fclose writes what is still buffered: a full disk can fail here */
+	if (fp && fclose(fp) != 0) {
+		success = false;
 	}
 
 	return success;
