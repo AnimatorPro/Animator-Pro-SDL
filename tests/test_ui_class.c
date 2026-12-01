@@ -43,6 +43,7 @@
 #include "fli.h"
 #include "flicel.h"
 #include "idriver.h"
+#include "inks.h"
 #include "input.h"
 #include "jimk.h"
 #include "marqi.h"
@@ -51,6 +52,9 @@
 #include "palmenu.h"
 #include "pentools.h"
 #include "picfile.h"
+#ifdef WITH_POCO
+#include "pocolib.h"
+#endif
 #include "poly.h"
 #include "polyrub.h"
 #include "pjbasics.h"
@@ -68,6 +72,9 @@
 #include "composit.h" /* after jimk.h: it needs its types */
 
 #include "golden_frame.h"
+#ifdef WITH_POCO
+extern Poco_lib po_smode_lib; /* the Script Mode library (pocosmode.c) */
+#endif
 #include "undo_fixture.h"
 
 static Raster* scr(void)
@@ -3136,6 +3143,336 @@ MU_TEST(screen_save_with_menu_up_flattens_to_legacy_indices)
 	vs.ccolor = occolor;
 }
 
+/*--------------------------------------------------------------*/
+/* Scripts' UI colour values (GetUIColors).                     */
+/*--------------------------------------------------------------*/
+
+#ifdef WITH_POCO
+
+typedef void (*GetUIColorsFn)(int* black, int* grey, int* light, int* bright, int* red);
+
+/* GetUIColors, found by its prototype in the Script Mode library. */
+static GetUIColorsFn find_get_ui_colors(void)
+{
+	int i;
+
+	for (i = 0; i < po_smode_lib.count; i++) {
+		if (strstr(po_smode_lib.lib[i].proto, " GetUIColors(") != NULL) {
+			return (GetUIColorsFn)po_smode_lib.lib[i].func;
+		}
+	}
+	return NULL;
+}
+
+static int ui_colors(int c[NUM_MUCOLORS])
+{
+	GetUIColorsFn f = find_get_ui_colors();
+
+	if (f == NULL) {
+		return 0;
+	}
+	f(&c[MC_BLACK], &c[MC_GREY], &c[MC_WHITE], &c[MC_BRIGHT], &c[MC_RED]);
+	return 1;
+}
+
+/* The default palette with 251-255 a dark grey and the menu colours at
+ * 20, 23, ... so the closest index to each is never 251-255. */
+static void far_palette(void)
+{
+	const Rgb3* ideals = vb.screen->mc_ideals;
+	Cmap* cmap = NULL;
+	int i;
+
+	if (pj_cmap_alloc(&cmap, COLORS) < Success) {
+		return;
+	}
+	pj_get_default_cmap(cmap);
+	for (i = FIRST_MUCOLOR; i < COLORS; i++) {
+		cmap->ctab[i].r = cmap->ctab[i].g = cmap->ctab[i].b = 7;
+	}
+	for (i = 0; i < NUM_MUCOLORS; i++) {
+		cmap->ctab[20 + 3 * i] = ideals[i];
+	}
+	use_palette(cmap->ctab);
+	pj_cmap_free(cmap);
+}
+
+/* Index and class of pixel x, y of a window or the screen's own window. */
+static UBYTE wndo_idx(Wndo* w, int x, int y)
+{
+	return (UBYTE)pj_get_dot(w, x, y);
+}
+
+static UBYTE wndo_cls(Wndo* w, int x, int y)
+{
+	UBYTE c;
+
+	wndo_get_class_hseg(w, &c, x, y, 1);
+	return c;
+}
+
+/* A 16 x 2 one-bit mask whose left 8 columns are set. */
+static UBYTE icon_mask[4] = {0xFF, 0x00, 0xFF, 0x00};
+
+MU_TEST(getuicolors_returns_values_above_255_distinct_from_getmenucolors)
+{
+	int ui[NUM_MUCOLORS], menu[NUM_MUCOLORS];
+	Pixel legacy[NUM_MUCOLORS];
+	int i, j;
+
+	mu_check(begin());
+	far_palette();
+	mu_check(ui_colors(ui));
+	po_libscreen.plGetMenuColors(&menu[MC_BLACK], &menu[MC_GREY], &menu[MC_WHITE],
+								 &menu[MC_BRIGHT], &menu[MC_RED]);
+	for (i = 0; i < NUM_MUCOLORS; i++) {
+		mu_check(ui[i] == (0x100 | (FIRST_MUCOLOR + i)));
+		mu_check(ui[i] > 255);
+		mu_check(menu[i] >= 0 && menu[i] <= 255);
+		for (j = 0; j < NUM_MUCOLORS; j++) {
+			mu_check(ui[i] != menu[j]);
+		}
+	}
+	/* GetMenuColors still gives the closest palette indices. */
+	mc_legacy_indices(vb.screen->viscel->cmap, vb.screen->mc_ideals, legacy);
+	for (i = 0; i < NUM_MUCOLORS; i++) {
+		mu_check(menu[i] == (int)legacy[i]);
+		mu_check(menu[i] < FIRST_MUCOLOR);
+	}
+}
+
+MU_TEST(setbox_with_ui_colour_on_physical_screen_presents_configured_rgb_under_black_palette)
+{
+	const Rgb3* ideals;
+	void* phys;
+	GoldenFrame f;
+	int c[NUM_MUCOLORS];
+	int i;
+
+	mu_check(begin());
+	ideals = vb.screen->mc_ideals;
+	black_palette();
+	mu_check(ui_colors(c));
+	phys = po_libscreen.plGetPhysicalScreen();
+	mu_check(phys == (void*)vb.screen && (void*)vb.pencel != phys);
+	for (i = 0; i < NUM_MUCOLORS; i++) {
+		po_libscreen.plSetBox(phys, c[i], 8 * i, 0, 8, 4);
+	}
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+	mu_check(wrong_class(0, 0, 8 * NUM_MUCOLORS, 4, PJ_CLASS_UI) == 0);
+	memset(&f, 0, sizeof(f));
+	mu_check(golden_capture_screen(&f) == 0);
+	for (i = 0; i < NUM_MUCOLORS; i++) {
+		const unsigned char* p = frame_px(&f, 8 * i + 3, 2);
+
+		mu_check(idx_at(8 * i + 3, 2) == FIRST_MUCOLOR + i);
+		mu_check(p[0] == ideals[i].r && p[1] == ideals[i].g && p[2] == ideals[i].b);
+	}
+	golden_frame_free(&f);
+}
+
+MU_TEST(setpixel_menutext_iconblit_with_ui_colour_are_ui_class_on_physical_screen)
+{
+	void* phys;
+	int c[NUM_MUCOLORS];
+	int x, y, ink = 0, other = 0;
+
+	mu_check(begin());
+	far_palette();
+	mu_check(ui_colors(c));
+	phys = po_libscreen.plGetPhysicalScreen();
+
+	po_libscreen.plSetPixel(phys, c[MC_RED], 2, 2);
+	mu_check(idx_at(2, 2) == FIRST_MUCOLOR + MC_RED);
+	mu_check(cls_at(2, 2) == PJ_CLASS_UI);
+	mu_check(cls_at(3, 2) == PJ_CLASS_PIC);
+
+	po_libscreen.plIconBlit(icon_mask, 2, 0, 0, 16, 2, phys, 10, 2, c[MC_BRIGHT]);
+	mu_check(wrong_class(10, 2, 8, 2, PJ_CLASS_UI) == 0);
+	mu_check(wrong_class(18, 2, 8, 2, PJ_CLASS_PIC) == 0);
+	mu_check(idx_at(12, 3) == FIRST_MUCOLOR + MC_BRIGHT);
+	mu_check(idx_at(20, 3) == 0);
+
+	po_libscreen.plMenuText(phys, c[MC_WHITE], 0, 10, "HW");
+	for (y = 10; y < 10 + po_libscreen.plMenuTextHeight(); y++) {
+		for (x = 0; x < po_libscreen.plMenuTextWidth("HW"); x++) {
+			if (idx_at(x, y) == FIRST_MUCOLOR + MC_WHITE && cls_at(x, y) == PJ_CLASS_UI) {
+				ink++;
+			} else if (idx_at(x, y) != 0 || cls_at(x, y) != PJ_CLASS_PIC) {
+				other++;
+			}
+		}
+	}
+	mu_check(ink > 0);
+	mu_check(other == 0);
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+}
+
+MU_TEST(ui_colour_on_pic_screen_writes_closest_palette_index_as_pic_class)
+{
+	Pixel legacy[NUM_MUCOLORS], alloc_legacy[NUM_MUCOLORS];
+	Wndo* pic;
+	Rcel* off;
+	int c[NUM_MUCOLORS];
+	int i, x, y, ink = 0, other = 0;
+
+	mu_check(begin());
+	far_palette();
+	mu_check(ui_colors(c));
+	mc_legacy_indices(vb.pencel->cmap, vb.screen->mc_ideals, legacy);
+	pic = (Wndo*)po_libscreen.plGetPicScreen();
+	mu_check(pic == (Wndo*)vb.pencel);
+
+	for (i = 0; i < NUM_MUCOLORS; i++) {
+		po_libscreen.plSetBox(pic, c[i], 4 * i, 0, 4, 2);
+		po_libscreen.plSetPixel(pic, c[i], 4 * i, 3);
+		mu_check(wndo_idx(pic, 4 * i + 1, 1) == legacy[i]);
+		mu_check(wndo_idx(pic, 4 * i, 3) == legacy[i]);
+		mu_check(wndo_cls(pic, 4 * i + 1, 1) == PJ_CLASS_PIC);
+		mu_check(wndo_cls(pic, 4 * i, 3) == PJ_CLASS_PIC);
+	}
+	po_libscreen.plIconBlit(icon_mask, 2, 0, 0, 16, 2, pic, 0, 6, c[MC_GREY]);
+	mu_check(wndo_idx(pic, 3, 7) == legacy[MC_GREY]);
+	mu_check(wndo_cls(pic, 3, 7) == PJ_CLASS_PIC);
+	po_libscreen.plMenuText(pic, c[MC_RED], 0, 12, "HW");
+	for (y = 12; y < 12 + po_libscreen.plMenuTextHeight(); y++) {
+		for (x = 0; x < po_libscreen.plMenuTextWidth("HW"); x++) {
+			if (wndo_cls(pic, x, y) != PJ_CLASS_PIC) {
+				other++;
+			} else if (wndo_idx(pic, x, y) == legacy[MC_RED]) {
+				ink++;
+			}
+		}
+	}
+	mu_check(ink > 0);
+	mu_check(other == 0);
+
+	/* An off-screen cel's own palette decides the index (the kind of
+	 * screen AllocScreen makes). */
+	off = NULL;
+	mu_check(valloc_anycel(&off, 16, 16) >= Success);
+	for (i = 0; i < COLORS; i++) {
+		off->cmap->ctab[i].r = off->cmap->ctab[i].g = off->cmap->ctab[i].b = (UBYTE)i;
+	}
+	mc_legacy_indices(off->cmap, vb.screen->mc_ideals, alloc_legacy);
+	for (i = 0; i < NUM_MUCOLORS; i++) {
+		po_libscreen.plSetBox(off, c[i], 0, i, 16, 1);
+		mu_check(pj_get_dot(off, 5, i) == alloc_legacy[i]);
+	}
+	pj_rcel_free(off);
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+}
+
+MU_TEST(ui_colour_on_fullscreen_flic_physical_screen_writes_closest_index_and_no_ui_pixel)
+{
+	Pixel legacy[NUM_MUCOLORS];
+	void* phys;
+	int c[NUM_MUCOLORS];
+	int i;
+
+	mu_check(begin());
+	mu_check(undo_fixture_init_size(1, vb.screen->wndo.width, vb.screen->wndo.height) >= Success);
+	mu_check(vb.pencel == (Rcel*)vb.screen);
+	far_palette();
+	pj_set_rast(&vb.screen->wndo, 0);
+	mu_check(ui_colors(c));
+	mc_legacy_indices(vb.screen->viscel->cmap, vb.screen->mc_ideals, legacy);
+	phys = po_libscreen.plGetPhysicalScreen();
+	for (i = 0; i < NUM_MUCOLORS; i++) {
+		po_libscreen.plSetBox(phys, c[i], 8 * i, 0, 8, 4);
+		po_libscreen.plSetPixel(phys, c[i], 8 * i, 6);
+		mu_check(idx_at(8 * i + 3, 2) == legacy[i]);
+		mu_check(idx_at(8 * i, 6) == legacy[i]);
+	}
+	po_libscreen.plIconBlit(icon_mask, 2, 0, 0, 16, 2, phys, 0, 8, c[MC_WHITE]);
+	po_libscreen.plMenuText(phys, c[MC_WHITE], 0, 12, "HW");
+	mu_check(idx_at(3, 9) == legacy[MC_WHITE]);
+	mu_check(wrong_class(0, 0, 8 * NUM_MUCOLORS, 12 + po_libscreen.plMenuTextHeight(),
+						 PJ_CLASS_PIC) == 0);
+}
+
+MU_TEST(ui_colour_never_writes_251_255_into_a_frame)
+{
+	Wndo* pic;
+	int c[NUM_MUCOLORS];
+	int i, x, y, bad = 0, notpic = 0;
+
+	mu_check(begin());
+	far_palette();
+	mu_check(ui_colors(c));
+	pic = (Wndo*)vb.pencel;
+	for (i = 0; i < NUM_MUCOLORS; i++) {
+		po_libscreen.plSetBox(pic, c[i], 0, 4 * i, pic->width, 4);
+		po_libscreen.plSetPixel(pic, c[i], 40, 4 * i + 1);
+		po_libscreen.plIconBlit(icon_mask, 2, 0, 0, 16, 2, pic, 20, 4 * i, c[i]);
+		po_libscreen.plMenuText(pic, c[i], 30 + 6 * i, 22, "W");
+	}
+	if (vl.ink == NULL) {
+		attatch_inks();
+	}
+	po_libdraw.plSetColor(c[MC_BRIGHT]);
+	po_libdraw.plDot(50, 30);
+	for (y = 0; y < pic->height; y++) {
+		for (x = 0; x < pic->width; x++) {
+			UBYTE p = wndo_idx(pic, x, y);
+
+			bad += p >= FIRST_MUCOLOR; /* 251-255 */
+			notpic += wndo_cls(pic, x, y) != PJ_CLASS_PIC;
+		}
+	}
+	mu_check(bad == 0);
+	mu_check(notpic == 0);
+}
+
+MU_TEST(setcolor_with_ui_colour_uses_closest_palette_index)
+{
+	Pixel legacy[NUM_MUCOLORS];
+	int c[NUM_MUCOLORS];
+	Pixel occolor = vs.ccolor;
+	int i;
+
+	mu_check(begin());
+	far_palette();
+	mu_check(ui_colors(c));
+	mc_legacy_indices(vb.pencel->cmap, vb.screen->mc_ideals, legacy);
+	for (i = 0; i < NUM_MUCOLORS; i++) {
+		po_libdraw.plSetColor(c[i]);
+		mu_check(po_libdraw.plGetColor() == (int)legacy[i]);
+		mu_check(vs.ccolor == legacy[i]);
+	}
+	/* Plain values are as before: 0-255 as given, others truncated. */
+	po_libdraw.plSetColor(253);
+	mu_check(vs.ccolor == 253);
+	po_libdraw.plSetColor(0x2FD);
+	mu_check(vs.ccolor == 0xFD);
+	po_libdraw.plSetColor(occolor);
+}
+
+MU_TEST(plain_colours_0_255_behave_exactly_as_before)
+{
+	void* phys;
+
+	mu_check(begin());
+	far_palette();
+	phys = po_libscreen.plGetPhysicalScreen();
+	/* 251-255 from an old script are picture pixels in that index. */
+	po_libscreen.plSetBox(phys, FIRST_MUCOLOR, 0, 0, 4, 2);
+	po_libscreen.plSetPixel(phys, 255, 5, 0);
+	po_libscreen.plIconBlit(icon_mask, 2, 0, 0, 16, 2, phys, 8, 0, 254);
+	mu_check(idx_at(1, 1) == FIRST_MUCOLOR && cls_at(1, 1) == PJ_CLASS_PIC);
+	mu_check(idx_at(5, 0) == 255 && cls_at(5, 0) == PJ_CLASS_PIC);
+	mu_check(idx_at(9, 1) == 254 && cls_at(9, 1) == PJ_CLASS_PIC);
+	/* Values outside 0x100-0x1FF are truncated to 8 bits. */
+	po_libscreen.plSetBox(phys, 0x2FB, 0, 4, 4, 2);
+	po_libscreen.plSetPixel(phys, 0x22A, 5, 4);
+	po_libscreen.plIconBlit(icon_mask, 2, 0, 0, 16, 2, phys, 8, 4, -2);
+	mu_check(idx_at(1, 5) == 0xFB && cls_at(1, 5) == PJ_CLASS_PIC);
+	mu_check(idx_at(5, 4) == 0x2A && cls_at(5, 4) == PJ_CLASS_PIC);
+	mu_check(idx_at(9, 5) == 0xFE && cls_at(9, 5) == PJ_CLASS_PIC);
+}
+
+#endif /* WITH_POCO */
+
 MU_TEST_SUITE(ui_class_suite)
 {
 	MU_SUITE_CONFIGURE(NULL, &teardown);
@@ -3191,6 +3528,16 @@ MU_TEST_SUITE(ui_class_suite)
 	MU_RUN_TEST(hide_and_show_counts_nest_as_before);
 	MU_RUN_TEST(physical_screen_read_never_contains_the_cursor);
 	MU_RUN_TEST(screen_save_with_menu_up_flattens_to_legacy_indices);
+#ifdef WITH_POCO
+	MU_RUN_TEST(getuicolors_returns_values_above_255_distinct_from_getmenucolors);
+	MU_RUN_TEST(setbox_with_ui_colour_on_physical_screen_presents_configured_rgb_under_black_palette);
+	MU_RUN_TEST(setpixel_menutext_iconblit_with_ui_colour_are_ui_class_on_physical_screen);
+	MU_RUN_TEST(ui_colour_on_pic_screen_writes_closest_palette_index_as_pic_class);
+	MU_RUN_TEST(ui_colour_on_fullscreen_flic_physical_screen_writes_closest_index_and_no_ui_pixel);
+	MU_RUN_TEST(ui_colour_never_writes_251_255_into_a_frame);
+	MU_RUN_TEST(setcolor_with_ui_colour_uses_closest_palette_index);
+	MU_RUN_TEST(plain_colours_0_255_behave_exactly_as_before);
+#endif
 }
 
 int main(void)

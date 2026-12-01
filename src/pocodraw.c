@@ -21,6 +21,7 @@
 #include "cfit.h"
 #include "flood.h"
 #include "sep.h"
+#include "smode.h"
 
 /* Must follow every header that still declares the old global. */
 #include "ani_builtin_err.h"
@@ -269,6 +270,9 @@ static Errcode po_ink_fill_to(int x, int y, int to_color)
 {
 	Errcode err;
 
+	if (smode_is_ui_color(to_color)) {
+		to_color = smode_ui_color_index(vb.pencel->cmap, to_color);
+	}
 	err = csd_some_flood(x, y, 1, to_color, vb.pencel);
 	if (vs.cycle_draw) {
 		cycle_ccolor();
@@ -283,6 +287,9 @@ static Errcode po_ink_edge(int color)
 {
 	Errcode err;
 
+	if (smode_is_ui_color(color)) {
+		color = smode_ui_color_index(vb.pencel->cmap, color);
+	}
 	save_undo();
 	err = csd_edge1(color);
 	if (vs.cycle_draw) {
@@ -352,6 +359,9 @@ static int po_get_ink_color(void)
  ****************************************************************************/
 static void po_ink_color(int color)
 {
+	if (smode_is_ui_color(color)) {
+		color = smode_ui_color_index(vb.pencel->cmap, color);
+	}
 	free_render_cashes();
 	vs.ccolor = color & 0xff;
 	make_render_cashes();

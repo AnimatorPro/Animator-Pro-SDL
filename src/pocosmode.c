@@ -4,8 +4,77 @@
  ****************************************************************************/
 
 #include "errcodes.h"
+#include "jimk.h"
 #include "pocolib.h"
 #include "smode.h"
+#include "tagrast.h"
+#include "wndo.h"
+
+/* Must follow every header that still declares the old global. */
+#include "ani_builtin_err.h"
+
+/**** UI colour values ****/
+
+bool smode_is_ui_color(int color)
+{
+	return (color & ~0xff) == SMODE_UI_COLOR;
+}
+
+int smode_ui_color_index(const struct cmap* cmap, int color)
+{
+	Pixel legacy[NUM_MUCOLORS];
+	int index = color & 0xff;
+
+	if (index < FIRST_MUCOLOR || index >= FIRST_MUCOLOR + NUM_MUCOLORS || vb.screen == NULL ||
+		vb.screen->mc_ideals == NULL) {
+		return index;
+	}
+	if (cmap == NULL) {
+		cmap = vb.pencel->cmap;
+	}
+	mc_legacy_indices(cmap, vb.screen->mc_ideals, legacy);
+	return legacy[index - FIRST_MUCOLOR];
+}
+
+bool smode_ui_color_begin(void* dest, int* color)
+{
+	const Cmap* cmap;
+
+	if (!smode_is_ui_color(*color)) {
+		return false;
+	}
+	if (dest == (void*)vb.screen && (void*)vb.pencel != dest) {
+		*color &= 0xff;
+		pj_class_push(PJ_CLASS_UI);
+		return true;
+	}
+	if (dest == (void*)vb.screen) {
+		cmap = vb.screen->viscel->cmap; /* the flic fills the screen */
+	} else {
+		cmap = ((Rcel*)dest)->cmap;
+	}
+	*color = smode_ui_color_index(cmap, *color);
+	return false;
+}
+
+/*****************************************************************************
+ * void GetUIColors(int *black, int *grey, int *light, int *bright, int *red)
+ *	The menu colours as UI colour values (SMODE_UI_COLOR | 251..255), which
+ *	the colour-taking Screen builtins draw in the exact menu colour on the
+ *	physical screen and in the closest palette index anywhere else.
+ ****************************************************************************/
+static void po_get_ui_colors(int* black, int* grey, int* light, int* bright, int* red)
+{
+	if (black == NULL || grey == NULL || light == NULL || bright == NULL || red == NULL) {
+		builtin_err = Err_null_ref;
+		return;
+	}
+	*black = SMODE_UI_COLOR | (FIRST_MUCOLOR + MC_BLACK);
+	*grey = SMODE_UI_COLOR | (FIRST_MUCOLOR + MC_GREY);
+	*light = SMODE_UI_COLOR | (FIRST_MUCOLOR + MC_WHITE);
+	*bright = SMODE_UI_COLOR | (FIRST_MUCOLOR + MC_BRIGHT);
+	*red = SMODE_UI_COLOR | (FIRST_MUCOLOR + MC_RED);
+}
 
 /*****************************************************************************
  * ErrCode EnterMode(char *name, int flags)
@@ -136,6 +205,7 @@ static const Lib_proto po_smode_protos[] = {
 	{po_mode_string, "ErrCode ModeString(char *key, char *buf, int size);"},
 	{po_mode_status, "void    ModeStatus(char *text);"},
 	{po_mode_undo_step, "ErrCode ModeUndoStep(void);"},
+	{po_get_ui_colors, "void    GetUIColors(int *black, int *grey, int *light, int *bright, int *red);"},
 };
 
 Poco_lib po_smode_lib = {

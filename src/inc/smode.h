@@ -14,6 +14,7 @@
 #ifdef WITH_POCO
 
 struct PocoActivation;
+struct cmap;
 
 /* Longest mode name EnterMode() accepts, including the terminator. */
 #define SMODE_NAME_SIZE 32
@@ -222,6 +223,26 @@ const char* smode_forbidden_last(void);
  * report it.  smode_chains_ignored() counts the reports. */
 void smode_report_chain_ignored(const char* path);
 int smode_chains_ignored(void);
+
+/* UI colour values: what GetUIColors() returns, SMODE_UI_COLOR | 251..255.
+ * Any value 0x100-0x1FF carries bit 8; other values above 255 are plain
+ * colours truncated to 8 bits, as they always were. */
+#define SMODE_UI_COLOR 0x100
+
+bool smode_is_ui_color(int color);
+
+/* The palette index of cmap that stands in for UI colour value color on a
+ * picture: for a menu colour the closest index, as GetMenuColors() gives
+ * it for that palette; otherwise the low 8 bits. */
+int smode_ui_color_index(const struct cmap* cmap, int color);
+
+/* Before a colour-taking Screen builtin draws *color into dest.  A UI
+ * colour value on the physical screen, when the screen is not the picture,
+ * becomes its low 8 bits and a UI class scope is opened: true is returned
+ * and the caller closes it with pj_class_pop() after drawing.  On any other
+ * destination it becomes the closest index in dest's palette (a picture
+ * pixel).  Any other value is left alone. */
+bool smode_ui_color_begin(void* dest, int* color);
 
 #else /* WITH_POCO */
 

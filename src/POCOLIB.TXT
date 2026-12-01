@@ -407,3 +407,19 @@ void    FlicPlayOnce(Flic *theflic);
 void    FlicPlayTimed(Flic *theflic, int milliseconds);
 void    FlicPlayCount(Flic *theflic, int frame_count);
 void    FlicPlayUntil(Flic *theflic, int (*eventfunc)(Flic *flic, void *userdata, long cur_loop, long cur_frame, long num_frames), void *userdata);
+/********* Script Mode library ***********/
+void    GetUIColors(int *black, int *grey, int *light, int *bright, int *red);
+/*  GetUIColors gives the menu colours as UI colour values, 0x100 | 251..255
+ *  (507-511), not palette indices.  SetPixel, SetBox, MenuText and IconBlit
+ *  given one draw on the physical screen (while the flic does not fill it)
+ *  in the exact configured menu colour, whatever the palette.  On any other
+ *  screen (pic, swap, undo, cel, AllocScreen, or the physical screen when the
+ *  flic fills it) they draw the closest index of that screen's palette, the
+ *  one GetMenuColors would give for it.  SetColor, FillTo and Edge given one
+ *  use the closest index of the picture's palette.  Values above 255 other
+ *  than 0x100-0x1FF are truncated to 8 bits as before.
+ *  Limits: SetBlock, Blit, KeyBlit and CopyScreen move bytes and always
+ *  write picture pixels, so menu colours cannot be composed off screen and
+ *  blitted, or saved and restored through a char buffer; redraw instead.
+ *  GetPixel and GetBlock on the physical screen read a menu colour back as
+ *  its closest palette index. */

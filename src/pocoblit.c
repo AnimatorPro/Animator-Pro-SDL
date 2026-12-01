@@ -7,6 +7,8 @@
 #include "flicel.h"
 #include "pentools.h"
 #include "zoom.h"
+#include "smode.h"
+#include "tagrast.h"
 
 /* Must follow every header that still declares the old global. */
 #include "ani_builtin_err.h"
@@ -90,7 +92,12 @@ void po_a_dot(void* pscreen, int color, int x, int y)
 		builtin_err = Err_null_ref;
 		return;
 	}
-	pj_put_dot(r, color, x, y);
+	if (smode_ui_color_begin(r, &color)) {
+		pj_put_dot(r, color, x, y);
+		pj_class_pop();
+	} else {
+		pj_put_dot(r, color, x, y);
+	}
 	if (r == (Raster*)vb.pencel) {
 		dirty_file = dirty_frame = 1;
 	}
@@ -238,8 +245,13 @@ static void po_icon_blit(void* msource, int mbpr, int mx, int my, int width, int
 		builtin_err = Err_parameter_range;
 		return;
 	}
-	color &= 0xff;
-	pj_mask1blit(msource, mbpr, mx, my, dest, dx, dy, width, height, color);
+	if (smode_ui_color_begin(dest, &color)) {
+		pj_mask1blit(msource, mbpr, mx, my, dest, dx, dy, width, height, color);
+		pj_class_pop();
+	} else {
+		color &= 0xff;
+		pj_mask1blit(msource, mbpr, mx, my, dest, dx, dy, width, height, color);
+	}
 	if (dest == (void*)vb.pencel) {
 		dirties();
 	}
@@ -356,7 +368,12 @@ void po_set_box(void* s, int color, int x, int y, int width, int height)
 		builtin_err = Err_null_ref;
 		return;
 	}
-	pj_set_rect(s, color, x, y, width, height);
+	if (smode_ui_color_begin(s, &color)) {
+		pj_set_rect(s, color, x, y, width, height);
+		pj_class_pop();
+	} else {
+		pj_set_rect(s, color, x, y, width, height);
+	}
 	if (s == (void*)vb.pencel) {
 		dirties();
 	}
@@ -372,7 +389,12 @@ void po_menu_text(void* s, int color, int xoff, int yoff, char* text)
 		builtin_err = Err_null_ref;
 		return;
 	}
-	gftext(s, vb.screen->mufont, text, xoff, yoff, color, TM_MASK1, 0);
+	if (smode_ui_color_begin(s, &color)) {
+		gftext(s, vb.screen->mufont, text, xoff, yoff, color, TM_MASK1, 0);
+		pj_class_pop();
+	} else {
+		gftext(s, vb.screen->mufont, text, xoff, yoff, color, TM_MASK1, 0);
+	}
 	if (s == (void*)vb.pencel) {
 		dirties();
 	}
