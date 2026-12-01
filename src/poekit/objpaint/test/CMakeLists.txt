@@ -23,6 +23,11 @@ add_executable(objpaint_unit
 )
 if(NOT MSVC)
     set_source_files_properties(../op_stb.c PROPERTIES COMPILE_OPTIONS "-fwrapv")
+    # test_image.c compiles stb_image_write for its fixtures; its JPEG bit
+    # writer shifts a signed int past the top bit.  Third-party, test-only:
+    # keep a sanitized build quiet about it rather than patch thirdparty/.
+    set_source_files_properties(test_image.c PROPERTIES
+        COMPILE_OPTIONS "-fno-sanitize=shift")
 endif()
 target_include_directories(objpaint_unit PRIVATE
     "${CMAKE_SOURCE_DIR}/thirdparty/minunit"
