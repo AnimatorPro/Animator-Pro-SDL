@@ -2104,6 +2104,325 @@ MU_TEST(limit_options_round_trip_through_the_state_string)
 	op_view_free(&w);
 }
 
+/*----------------------------------------------------------------------------
+ * The brush ring (design 7.2a): the footprint is what a one-stamp stroke
+ * begun at the cursor would paint
+ *--------------------------------------------------------------------------*/
+
+/* A round brush of radius 4 (9 x 9, centre 4, 4) and a 5 x 5 square. */
+#define RING_RB 9
+#define RING_SQ 5
+static uint8_t ring_round[RING_RB * RING_RB];
+static uint8_t ring_square[RING_SQ * RING_SQ];
+
+static void ring_brushes(void)
+{
+	int x, y;
+
+	for (y = 0; y < RING_RB; y++) {
+		for (x = 0; x < RING_RB; x++) {
+			ring_round[y * RING_RB + x] = (uint8_t)((x - 4) * (x - 4) + (y - 4) * (y - 4) <= 16);
+		}
+	}
+	memset(ring_square, 1, sizeof(ring_square));
+}
+
+/* What the ring checks saw: positions tried, positions whose set was
+ * neither empty nor the whole brush, the sum of the sets, and the
+ * positions where the ring's set was short of the stroke's. */
+static struct {
+	int tried, partial, cells, short_of;
+} ring_seen;
+
+/* Connected Only floods through the triangles open inside the brush's box
+ * only (design 7.2a), so where a triangle is reached only through others
+ * outside the box the ring's set may be smaller than the stroke's.  With
+ * this set a smaller set passes; it never may be larger. */
+static bool ring_subset_ok;
+
+/* At (x, y), op_paint_brush_set is brush b's pixels that a stroke begun at
+ * (x, y) leaves open (none when it is refused), and the ring op gives, as
+ * a set of points, that set's outline (set pixels with a 4-neighbour
+ * outside the set) plus the centre pixel. */
+static bool ring_is_stroke(int x, int y, const uint8_t* b, int bw, int bh, int cx, int cy)
+{
+	uint8_t set[RING_RB * RING_RB], ring[RING_RB * RING_RB];
+	bool used[RING_RB * RING_RB];
+	Short_xy p[RING_RB * RING_RB + 2];
+	bool began = begin_at(x, y);
+	int n, i, bx, by, count = 0, brush = 0, want = 0, got;
+	bool centre_in = false, shorter = false;
+
+	for (by = 0; by < bh; by++) {
+		for (bx = 0; bx < bw; bx++) {
+			int px0 = x - cx + bx, py0 = y - cy + by;
+			bool in = px0 >= 0 && py0 >= 0 && px0 < VW && py0 < VH;
+
+			set[by * bw + bx] = (uint8_t)(b[by * bw + bx] != 0 && began && in && !masked(px0, py0));
+			count += set[by * bw + bx];
+			brush += b[by * bw + bx] != 0;
+		}
+	}
+	got = op_paint_brush_set(&view, &model, x, y, b, bw, bh, cx, cy, ring);
+	ring_seen.tried++;
+	ring_seen.partial += count > 0 && count < brush;
+	ring_seen.cells += count;
+	for (i = 0; i < bw * bh; i++) {
+		if (ring[i] > set[i] || (ring[i] < set[i] && !ring_subset_ok)) {
+			return false;
+		}
+		shorter |= ring[i] < set[i];
+		got -= ring[i];
+	}
+	ring_seen.short_of += shorter;
+	if (got != 0) {
+		return false;
+	}
+	/* the ring op: the outline of that set */
+	memset(used, 0, sizeof(used));
+	count = 0;
+	for (by = 0; by < bh; by++) {
+		for (bx = 0; bx < bw; bx++) {
+			const uint8_t* s = &ring[by * bw + bx];
+
+			count += *s;
+			if (*s && !(bx > 0 && s[-1] && bx < bw - 1 && s[1] && by > 0 && s[-bw] && by < bh - 1 &&
+						s[bw])) {
+				want++;
+				centre_in |= bx == cx && by == cy;
+			}
+		}
+	}
+	if (count > 0 && !centre_in) {
+		want++;
+	}
+	n = op_view_brush_footprint(&view, &model, x, y, b, bw, bh, cx, cy, p, RING_RB * RING_RB + 2);
+	if (n != want) {
+		return false;
+	}
+	for (i = 0; i < n; i++) {
+		bool centre = p[i].x == x && p[i].y == y;
+
+		bx = p[i].x - (x - cx);
+		by = p[i].y - (y - cy);
+		if (bx < 0 || by < 0 || bx >= bw || by >= bh) {
+			return false;
+		}
+		if (used[by * bw + bx] || (!ring[by * bw + bx] && !centre)) {
+			return false;
+		}
+		used[by * bw + bx] = true;
+	}
+	return true;
+}
+
+/* ring_is_stroke on a grid over the view, every 4 pixels with the round
+ * brush and between them with the square one. */
+static int ring_sweep(void)
+{
+	int x, y, bad = 0;
+
+	for (y = 0; y < VH; y += 4) {
+		for (x = 0; x < VW; x += 4) {
+			bad += !ring_is_stroke(x, y, ring_round, RING_RB, RING_RB, 4, 4);
+			bad += !ring_is_stroke(x + 2, y + 2, ring_square, RING_SQ, RING_SQ, 2, 2);
+		}
+	}
+	return bad;
+}
+
+/* The strip of connected_only_excludes_a_passing_but_unreachable_surface:
+ * Q0 | Q1 | Q2 | Q3 across shared edges, Q1 of part 1, and Q4 apart. */
+static void strip_scene(void)
+{
+	mb_begin();
+	quad_pxz(2, 4, 12, 26, 0.0f, true);
+	mb_quad_is(0, 0);
+	quad_pxz(12, 4, 22, 26, 0.0f, true);
+	mb_quad_is(1, 0);
+	quad_pxz(22, 4, 32, 26, 0.0f, true);
+	mb_quad_is(0, 0);
+	quad_pxz(32, 4, 42, 26, 0.0f, true);
+	mb_quad_is(0, 1);
+	quad_pxz(2, 30, 42, 38, 0.0f, true);
+	mb_quad_is(0, 0);
+	mb_finish();
+	model_bounds_and_parts(2);
+	activate(0);
+	render();
+}
+
+MU_TEST(ring_matches_the_stroke_mask_inside_the_brush_bounds)
+{
+	static const int modes[] = {OP_LIMIT_OFF,    OP_LIMIT_PART, OP_LIMIT_MATERIAL,
+								OP_LIMIT_ISLAND, OP_LIMIT_CONE, OP_LIMIT_PLANE};
+	size_t k;
+
+	ring_brushes();
+	memset(&ring_seen, 0, sizeof(ring_seen));
+	/* another texture, a flat face, the background */
+	three_quads();
+	mu_assert_int_eq(0, ring_sweep());
+	/* back faces, drawn, not painted and then painted */
+	mb_begin();
+	quad_px(2, 4, 20, 30, 0, true);
+	quad_px_back(22, 4, 44, 30, 0);
+	mb_finish();
+	activate(0);
+	opts.flags |= OP_RASTER_BACKFACES;
+	render();
+	mu_assert_int_eq(0, ring_sweep());
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_PAINT_BACKFACES, 1.0));
+	mu_assert_int_eq(0, ring_sweep());
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_PAINT_BACKFACES, 0.0));
+	opts.flags &= ~OP_RASTER_BACKFACES;
+	/* every limit mode on the strip, connected by default and both ways */
+	strip_scene();
+	for (k = 0; k < sizeof(modes) / sizeof(modes[0]); k++) {
+		mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_MODE, modes[k]));
+		mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_CONNECTED, -1.0));
+		mu_assert_int_eq(0, ring_sweep());
+		mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_CONNECTED, 1.0));
+		mu_assert_int_eq(0, ring_sweep());
+		mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_CONNECTED, 0.0));
+		mu_assert_int_eq(0, ring_sweep());
+	}
+	mu_assert_int_eq(0, ring_seen.short_of);
+	/* and on the cube, whose faces turn away at 42 .. 67 degrees: exact
+	 * unless the flood is on */
+	cube_scene();
+	for (k = 0; k < sizeof(modes) / sizeof(modes[0]); k++) {
+		mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_MODE, modes[k]));
+		mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_CONNECTED, 0.0));
+		mu_assert_int_eq(0, ring_sweep());
+	}
+	mu_assert_int_eq(0, ring_seen.short_of);
+	ring_subset_ok = true;
+	for (k = 0; k < sizeof(modes) / sizeof(modes[0]); k++) {
+		mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_MODE, modes[k]));
+		mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_CONNECTED, 1.0));
+		mu_assert_int_eq(0, ring_sweep());
+	}
+	ring_subset_ok = false;
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_MODE, OP_LIMIT_OFF));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_GLANCING_CUTOFF, 60.0));
+	mu_assert_int_eq(0, ring_sweep());
+	/* the sweeps reached edges, not only whole brushes and nothing, and the
+	 * box-bound flood fell short only at a few positions */
+	mu_check(ring_seen.tried > 1000);
+	mu_check(ring_seen.partial > 200);
+	mu_check(ring_seen.cells > 10000);
+	mu_check(ring_seen.short_of * 20 < ring_seen.tried);
+}
+
+/* A pixel of quad qa (triangles 2 qa, 2 qa + 1) with a pixel of quad qb
+ * at most d away in x and y and nothing but the two within 5 (the round
+ * brush's reach); false if there is none. */
+static bool pixel_near(int qa, int qb, int d, int* x, int* y)
+{
+	int px0, py0, dx, dy;
+
+	for (py0 = 5; py0 < VH - 5; py0++) {
+		for (px0 = 5; px0 < VW - 5; px0++) {
+			uint32_t it = item_at(px0, py0);
+			bool near_b = false, only = true;
+
+			if (it == 0 || (int)(it - 1) / 2 != qa) {
+				continue;
+			}
+			for (dy = -5; dy <= 5 && only; dy++) {
+				for (dx = -5; dx <= 5 && only; dx++) {
+					uint32_t iq = item_at(px0 + dx, py0 + dy);
+					int q = iq == 0 ? -1 : (int)(iq - 1) / 2;
+
+					only = q == qa || q == qb;
+					near_b |= q == qb && abs(dx) <= d && abs(dy) <= d;
+				}
+			}
+			if (only && near_b) {
+				*x = px0;
+				*y = py0;
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/* The quads the ring's points at (x, y) lie on, as bits; -1 for none. */
+static int ring_quads(int x, int y)
+{
+	Short_xy p[RING_RB * RING_RB + 2];
+	int n, i, bits = 0;
+
+	ring_brushes();
+	n = op_view_brush_footprint(&view, &model, x, y, ring_round, RING_RB, RING_RB, 4, 4, p,
+								RING_RB * RING_RB + 2);
+	if (n <= 0) {
+		return -1;
+	}
+	for (i = 0; i < n; i++) {
+		uint32_t it = item_at(p[i].x, p[i].y);
+
+		bits |= it == 0 ? 1 << 16 : 1 << ((it - 1) / 2);
+	}
+	return bits;
+}
+
+MU_TEST(ring_stops_at_the_limit_mode_boundary)
+{
+	int x, y;
+
+	/* Part: Q0 meets Q1, of another part, at x = 12 */
+	strip_scene();
+	mu_assert_int_eq(1 | 2, ring_quads(10, 10));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_MODE, OP_LIMIT_PART));
+	mu_assert_int_eq(1, ring_quads(10, 10));
+	mu_assert_int_eq(2, ring_quads(13, 10));
+	/* Island: Q2 meets Q3, of another island, at x = 32 */
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_MODE, OP_LIMIT_ISLAND));
+	mu_assert_int_eq(4, ring_quads(30, 10));
+	mu_assert_int_eq(8, ring_quads(33, 10));
+
+	/* Normal Cone on the cube: +z (quad 4) next to +y (quad 2) */
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_MODE, OP_LIMIT_OFF));
+	cube_scene();
+	mu_check(pixel_near(4, 2, 2, &x, &y));
+	mu_assert_int_eq(4 | 16, ring_quads(x, y));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_MODE, OP_LIMIT_CONE));
+	mu_assert_int_eq(16, ring_quads(x, y));
+	/* a cone past 90 degrees reaches over the edge */
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_MODE, OP_LIMIT_CONE));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_ANGLE, 100.0));
+	mu_assert_int_eq(4 | 16, ring_quads(x, y));
+}
+
+MU_TEST(ring_respects_the_glancing_cutoff)
+{
+	int x, y;
+
+	ring_brushes();
+	/* a face at 85 degrees: no ring under the default 80 */
+	turned_quad(85.0);
+	mu_assert_int_eq(-1, ring_quads(VW / 2, VH / 2));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_GLANCING_CUTOFF, 90.0));
+	mu_assert_int_eq(1, ring_quads(VW / 2, VH / 2));
+	turned_quad(60.0);
+	mu_assert_int_eq(1, ring_quads(VW / 2, VH / 2));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_GLANCING_CUTOFF, 55.0));
+	mu_assert_int_eq(-1, ring_quads(VW / 2, VH / 2));
+	/* the cube: +z at 42 degrees, +y at 67; a cutoff of 60 cuts the ring
+	 * at their edge, from either side */
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_GLANCING_CUTOFF, 80.0));
+	cube_scene();
+	mu_check(pixel_near(4, 2, 2, &x, &y));
+	mu_assert_int_eq(4 | 16, ring_quads(x, y));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_GLANCING_CUTOFF, 60.0));
+	mu_assert_int_eq(16, ring_quads(x, y));
+	mu_check(pixel_near(2, 4, 2, &x, &y));
+	mu_assert_int_eq(-1, ring_quads(x, y));
+}
+
 MU_TEST_SUITE(paint_suite)
 {
 	MU_SUITE_CONFIGURE(&paint_setup, &paint_teardown);
@@ -2133,6 +2452,9 @@ MU_TEST_SUITE(paint_suite)
 	MU_RUN_TEST(limit_plane_distance_excludes_a_parallel_face_behind);
 	MU_RUN_TEST(connected_only_excludes_a_passing_but_unreachable_surface);
 	MU_RUN_TEST(limit_options_round_trip_through_the_state_string);
+	MU_RUN_TEST(ring_matches_the_stroke_mask_inside_the_brush_bounds);
+	MU_RUN_TEST(ring_stops_at_the_limit_mode_boundary);
+	MU_RUN_TEST(ring_respects_the_glancing_cutoff);
 }
 
 int test_paint_run(void)

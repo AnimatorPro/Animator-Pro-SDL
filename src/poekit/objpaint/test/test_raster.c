@@ -1593,7 +1593,7 @@ MU_TEST(pick_returns_group_and_material_under_a_pixel_and_minus_one_on_backgroun
 	mu_assert_int_eq(1, op_view_pick(&view, &model, xr, y, OBJ_PART_GROUP));
 	mu_assert_int_eq(1, op_view_pick(&view, &model, xl, y, OBJ_PART_MATERIAL));
 	mu_assert_int_eq(0, op_view_pick(&view, &model, xr, y, OBJ_PART_MATERIAL));
-	mu_assert_int_eq(-1, op_view_pick(&view, &model, xl, y, 2));
+	mu_assert_int_eq(-1, op_view_pick(&view, &model, xl, y, OBJ_PICK_TEXTURE + 1));
 	mu_assert_int_eq(-1, op_view_pick(&view, &model, 0, 0, OBJ_PART_GROUP));
 	mu_assert_int_eq(-1, op_view_pick(&view, &model, 0, 0, OBJ_PART_MATERIAL));
 	mu_assert_int_eq(-1, op_view_pick(&view, &model, -1, y, OBJ_PART_GROUP));

@@ -2069,6 +2069,29 @@ static const AniModeViewOps fake_ring_ops = {
 	fake_render, NULL, NULL, NULL, NULL, fake_footprint, fake_texture_changed, fake_frame_changed,
 };
 
+/* "Texel-Size Brush": the screen pixels per texel the fake module answers
+ * everywhere (0: the option is off). */
+static double fring_ppt;
+static int fring_ppt_calls;
+
+static double fake_ppt(void* ud, int view, int x, int y)
+{
+	(void)ud;
+	(void)view;
+	(void)x;
+	(void)y;
+	fring_ppt_calls++;
+	return fring_ppt;
+}
+
+static const AniModeViewOps fake_ring_ppt_ops = {
+	fake_render,        NULL,     NULL, NULL, NULL, fake_footprint, fake_texture_changed,
+	fake_frame_changed, fake_ppt,
+};
+
+/* The ops ring_session registers. */
+static const AniModeViewOps* ring_ops = &fake_ring_ops;
+
 static struct {
 	SHORT use_brush, type, circle, square;
 	bool saved;
@@ -2106,7 +2129,7 @@ static struct {
 	Wndo* p;  /* only while the session is open */
 	int bx, by; /* its window's screen position */
 	int on_x, on_y, off_x;
-	int n[16];
+	int n[24];
 	bool ok[16];
 	int ring[8][2]; /* the first points of the ring at probe_ring_on */
 	unsigned long sum[3][4]; /* direct, ref, index plane, class plane */
@@ -2124,7 +2147,7 @@ static bool ring_session(void)
 	set_global_int("start_scale", 2);
 	body_begin = smode_begin(act);
 	if (body_begin < Success || (p = proxyview()) == NULL || (svc = view_service()) == NULL ||
-		svc->set_ops(&fake_ring_ops, &fake_ud) < Success || !point_on(p, &x, &y) ||
+		svc->set_ops(ring_ops, &fake_ud) < Success || !point_on(p, &x, &y) ||
 		wndo_at(x + 30, y) != p) {
 		return false;
 	}
@@ -2404,6 +2427,111 @@ MU_TEST(ring_follows_brush_size_and_shape_changes)
 	mu_assert_int_eq(1, rs.n[13]);
 	/* and no asking while nothing changes */
 	mu_check(rs.n[14] <= rs.n[7] + 3);
+}
+
+/* "Texel-Size Brush" (design 7.2, 7.2a): where the module reports p
+ * screen pixels per texel, the ring is the footprint of the brush a stroke
+ * begun there would use, size round((size + 1) p) - 1 clamped to 0 .. 31,
+ * and the user's brush is left as it was. */
+
+/* The width of the current brush type at size. */
+static int brush_width_at(int size)
+{
+	int old = get_brush_size(), w;
+
+	set_brush_size(size);
+	w = vl.brush != NULL ? vl.brush->width : -1;
+	set_brush_size(old);
+	return w;
+}
+
+static void probe_ppt_step(int k, double next_ppt)
+{
+	rs.n[k] = fring.bw;
+	rs.n[k + 1] = get_brush_size();
+	rs.n[k + 2] = vl.brush != NULL ? vl.brush->width : -1;
+	rs.n[k + 3] = smode_view_ring(NULL, 0);
+	fring_ppt = next_ppt;
+}
+
+static void probe_ppt_a(void)
+{
+	rs.ring[0][0] = brush_width_at(4);
+	rs.ring[1][0] = brush_width_at(9);
+	rs.ring[2][0] = brush_width_at(2);
+	rs.ring[3][0] = brush_width_at(SMODE_BRUSH_SIZE_MAX);
+	probe_ppt_step(0, 2.0); /* off: the user's brush */
+}
+
+static void probe_ppt_b(void)
+{
+	probe_ppt_step(4, 0.5); /* 2: (4 + 1) x 2 - 1 = 9 */
+}
+
+static void probe_ppt_c(void)
+{
+	probe_ppt_step(8, 100.0); /* 0.5: round(2.5) - 1 = 2 */
+}
+
+static void probe_ppt_d(void)
+{
+	probe_ppt_step(12, 2.0); /* 100: clamped to 31 */
+	vs.use_brush = 0;
+}
+
+static void probe_ppt_e(void)
+{
+	probe_ppt_step(16, 0.0); /* the brush off: one pixel */
+	vs.use_brush = 1;
+	rs.ok[0] = fring_ppt_calls > 0;
+}
+
+static void body_ring_ppt(PocoActivation* activation)
+{
+	(void)activation;
+	if (!ring_session()) {
+		return;
+	}
+	add_step(rs.on_x, rs.on_y, 0, 0, SDL_KMOD_NONE, NULL);
+	add_idle_steps(rs.on_x, rs.on_y, 4, probe_ppt_a);
+	add_idle_steps(rs.on_x, rs.on_y, 4, probe_ppt_b);
+	add_idle_steps(rs.on_x, rs.on_y, 4, probe_ppt_c);
+	add_idle_steps(rs.on_x, rs.on_y, 4, probe_ppt_d);
+	add_idle_steps(rs.on_x, rs.on_y, 4, probe_ppt_e);
+	run_loop(rs.off_x, rs.on_y);
+}
+
+MU_TEST(ring_scales_with_texel_size_brush)
+{
+	int k;
+
+	mu_check(begin());
+	memset(&rs, 0, sizeof(rs));
+	memset(&fring, 0, sizeof(fring));
+	fring_ppt = 0.0;
+	fring_ppt_calls = 0;
+	save_brush();
+	ring_ops = &fake_ring_ppt_ops;
+	run_view_script(body_ring_ppt);
+	ring_ops = &fake_ring_ops;
+	restore_brush();
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(rs.ok[0]);
+	/* asked of the 5 x 5 brush, 9 x 9 at 2 pixels a texel, 3 x 3 at 0.5,
+	 * the largest at 100, one pixel with the brush off */
+	mu_assert_int_eq(rs.ring[0][0], rs.n[0]);
+	mu_assert_int_eq(rs.ring[1][0], rs.n[4]);
+	mu_assert_int_eq(rs.ring[2][0], rs.n[8]);
+	mu_assert_int_eq(rs.ring[3][0], rs.n[12]);
+	mu_assert_int_eq(1, rs.n[16]);
+	mu_check(rs.n[0] < rs.n[4] && rs.n[8] < rs.n[0] && rs.n[4] < rs.n[12]);
+	/* a ring each time, bigger with the brush */
+	mu_check(rs.n[3] > 0 && rs.n[7] > 0 && rs.n[11] > 0 && rs.n[15] > 0 && rs.n[19] > 0);
+	/* the user's brush stays size 4, 5 across, throughout */
+	for (k = 0; k < 20; k += 4) {
+		mu_assert_int_eq(4, rs.n[k + 1]);
+		mu_assert_int_eq(rs.ring[0][0], rs.n[k + 2]);
+	}
 }
 
 /* A pen-down over the ring: gone for the drag (the script's mode_click
@@ -2708,7 +2836,7 @@ MU_TEST(objpaint_registers_view_ops_when_the_service_exists)
 	memset(&op_seen, 0, sizeof(op_seen));
 	run_objpaint_script(body_objpaint);
 	mu_assert_int_eq(Success, body_begin);
-	mu_assert_int_eq(11, op_seen.version);
+	mu_assert_int_eq(12, op_seen.version);
 	mu_assert_int_eq(37, op_seen.pencel_dot);
 	mu_assert_int_eq(37, op_seen.probe);
 	mu_assert_int_eq(-1, op_seen.probe_null);
@@ -4281,6 +4409,7 @@ MU_TEST_SUITE(smode_view_suite)
 	MU_RUN_TEST(ring_hides_the_cursor_sprite_where_it_is_drawn);
 	MU_RUN_TEST(ring_pixels_are_composited_over_direct_and_write_no_plane);
 	MU_RUN_TEST(ring_follows_brush_size_and_shape_changes);
+	MU_RUN_TEST(ring_scales_with_texel_size_brush);
 	MU_RUN_TEST(ring_is_hidden_during_a_navigation_drag);
 #ifdef OBJPAINT_POE
 	MU_RUN_TEST(objpaint_registers_view_ops_when_the_service_exists);

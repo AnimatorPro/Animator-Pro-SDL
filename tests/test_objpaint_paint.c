@@ -22,7 +22,10 @@
  * With OBJPAINT_PNG_DIR set in the environment the tests write
  * objpaint_paint_box.png (the Box and Line strokes on the cube),
  * objpaint_paint_split.png (two Draw strokes in the split layout) and
- * objpaint_paint_poc.png (objpaint.poc's 3D view after a stroke). */
+ * objpaint_paint_poc.png (objpaint.poc's 3D view after a stroke), and
+ * objpaint_ring_sphere_off.png and objpaint_ring_sphere_cone.png: the brush
+ * ring on a UV sphere near its silhouette, limit Off and Normal Cone (20
+ * degrees). */
 
 #define INPUT_INTERNALS
 #include "minunit.h"
@@ -384,7 +387,8 @@ static int write_cube(const char* path)
  *--------------------------------------------------------------------------*/
 
 /* mode_menu: 1 and 2 the texel-size brush on and off; 5 the default
- * angles, the whole model framed.  mode_click keeps what it was given, and
+ * angles, the whole model framed; 6 limit Normal Cone at 20 degrees, 7
+ * limit Off.  mode_click keeps what it was given, and
  * why the pen-down did not paint. */
 #define CUBE_SCRIPT                                                          \
 	"#pragma poco library \"objpaint.poe\"\n"                                \
@@ -400,6 +404,15 @@ static int write_cube(const char* path)
 	"void mode_menu(int id)\n{\n"                                            \
 	"\tif (id == 1) ObjSetOption(19, 1.0);\n"                                \
 	"\tif (id == 2) ObjSetOption(19, 0.0);\n"                                \
+	"\tif (id == 6) {\n"                                                     \
+	"\t\tObjSetOption(16, 20.0);\n"                                          \
+	"\t\tObjSetOption(15, 4.0);\n"                                           \
+	"\t\tModeRedraw(1);\n"                                                   \
+	"\t}\n"                                                                  \
+	"\tif (id == 7) {\n"                                                     \
+	"\t\tObjSetOption(15, 0.0);\n"                                           \
+	"\t\tModeRedraw(1);\n"                                                   \
+	"\t}\n"                                                                  \
 	"\tif (id == 5) {\n"                                                     \
 	"\t\tObjSetState(\"az=45 el=22.5\");\n"                                  \
 	"\t\tObjFrame(1, 0, -1);\n"                                              \
@@ -430,6 +443,10 @@ static int write_cube(const char* path)
 #define CUBE_MU "Pull cube\n{\n\"Cube\",100\n\t{\n\t\"Item\",101\n\t}\n}\n"
 
 typedef void (*Body)(void);
+
+/* The cube's OBJ is a UV sphere instead (write_sphere). */
+static bool use_sphere;
+static int write_sphere(const char* path);
 
 static Body body_fn;
 static PocoActivation* act;
@@ -515,7 +532,7 @@ static Errcode run_model_at(Body body, int layout, bool parts, int ppt)
 				return Err_create;
 			}
 		}
-	} else if (write_cube(obj) < 0) {
+	} else if ((use_sphere ? write_sphere(obj) : write_cube(obj)) < 0) {
 		return Err_create;
 	}
 	set_quiet(true);
@@ -612,6 +629,43 @@ static uint32_t rgb_of(Pixel i)
 	const Rgb3* c = &real_pencel->cmap->ctab[i];
 
 	return ((uint32_t)c->r << 16) | ((uint32_t)c->g << 8) | (uint32_t)c->b;
+}
+
+/* A UV sphere of radius 0.5 about the origin, SPH_SEGS around the Z axis
+ * and SPH_RINGS from pole to pole, the texture wrapped once round it:
+ * vertex (i, j) is at longitude 2 pi i / SPH_SEGS and colatitude
+ * pi j / SPH_RINGS, with UV (i / SPH_SEGS, 1 - j / SPH_RINGS). */
+#define SPH_SEGS 24
+#define SPH_RINGS 16
+
+static int write_sphere(const char* path)
+{
+	FILE* f = fopen(path, "w");
+	const double pi = 3.14159265358979323846;
+	int i, j;
+
+	if (f == NULL) {
+		return -1;
+	}
+	for (j = 0; j <= SPH_RINGS; j++) {
+		for (i = 0; i <= SPH_SEGS; i++) {
+			double th = 2.0 * pi * i / SPH_SEGS, ph = pi * j / SPH_RINGS;
+
+			fprintf(f, "v %.17g %.17g %.17g\n", 0.5 * sin(ph) * cos(th), 0.5 * sin(ph) * sin(th),
+					0.5 * cos(ph));
+			fprintf(f, "vt %.17g %.17g\n", (double)i / SPH_SEGS, 1.0 - (double)j / SPH_RINGS);
+		}
+	}
+	for (j = 0; j < SPH_RINGS; j++) {
+		for (i = 0; i < SPH_SEGS; i++) {
+			int a = j * (SPH_SEGS + 1) + i + 1, b = a + 1, c = a + SPH_SEGS + 1, d = c + 1;
+
+			/* outward: a (top left), c (below), d, b */
+			fprintf(f, "f %d/%d %d/%d %d/%d\nf %d/%d %d/%d %d/%d\n", a, a, c, c, d, d, a, a, d, d,
+					b, b);
+		}
+	}
+	return fclose(f) == 0 ? 0 : -1;
 }
 
 /* Where the module renders the proxy view, in screen coordinates. */
@@ -1454,6 +1508,102 @@ MU_TEST(user_texture_mask_blocks_baked_texels)
 }
 
 /*----------------------------------------------------------------------------
+ * The brush ring on a curved surface
+ *--------------------------------------------------------------------------*/
+
+#define SPH_RING_CAP 1100
+
+static int ring_off[2 * SPH_RING_CAP], ring_cone[2 * SPH_RING_CAP];
+static int sph_off_box[4], sph_cone_box[4];
+
+/* The ring at screen point (x, y) into xy; its count. */
+static int ring_at(int x, int y, int* xy)
+{
+	icb.sx = (SHORT)x;
+	icb.sy = (SHORT)y;
+	icb.state = 0;
+	smode_views_track_ring();
+	return smode_view_ring(xy, SPH_RING_CAP);
+}
+
+/* The points of ring xy (n) that are on the model, by the module's index
+ * pick, and the box they span. */
+static int ring_on_model(const int* xy, int n, int box[4])
+{
+	const AniModeViewOps* ops = smode_view_ops();
+	Wndo* w = smode_view_wndo(SMODE_VIEW_PROXY);
+	int i, on = 0;
+
+	box[0] = box[1] = 1 << 20;
+	box[2] = box[3] = -(1 << 20);
+	for (i = 0; i < n && w != NULL; i++) {
+		int mx = xy[2 * i] - geo.div, my = xy[2 * i + 1];
+
+		on += ops->pick_index(NULL, SMODE_VIEW_PROXY, mx, my) >= 0;
+		box[0] = xy[2 * i] < box[0] ? xy[2 * i] : box[0];
+		box[1] = xy[2 * i + 1] < box[1] ? xy[2 * i + 1] : box[1];
+		box[2] = xy[2 * i] > box[2] ? xy[2 * i] : box[2];
+		box[3] = xy[2 * i + 1] > box[3] ? xy[2 * i + 1] : box[3];
+	}
+	return on;
+}
+
+static void body_sphere_ring(void)
+{
+	int x, y;
+
+	if (!open_session(PPT)) {
+		return;
+	}
+	vs.use_brush = 1;
+	set_brush_type(CIRCLE_BRUSH);
+	set_brush_size(23);
+	/* right of the middle, near the silhouette: the sphere's radius is
+	 * half a unit */
+	x = geo.x + geo.w / 2 + (int)(0.30 * geo.ppu);
+	y = geo.y + geo.h / 2 - (int)(0.10 * geo.ppu);
+	seen.n[0] = ring_at(x, y, ring_off);
+	dump_png("objpaint_ring_sphere_off");
+	smode_dispatch_menu(6);
+	smode_drain();
+	seen.n[1] = ring_at(x, y, ring_cone);
+	dump_png("objpaint_ring_sphere_cone");
+	smode_dispatch_menu(7);
+	smode_drain();
+	seen.n[2] = ring_at(x, y, NULL);
+	seen.n[3] = ring_on_model(ring_off, seen.n[0], sph_off_box);
+	seen.n[4] = ring_on_model(ring_cone, seen.n[1], sph_cone_box);
+	set_brush_size(0);
+	smode_end();
+}
+
+/* Not a check of the picture (the phase verifier looks at the PNGs): both
+ * rings are on the model, stop short of the silhouette, and the cone's is
+ * inside the unlimited one. */
+MU_TEST(ring_on_a_sphere_near_the_silhouette_with_limit_off_and_normal_cone)
+{
+	const int* off_box = sph_off_box;
+	const int* cone_box = sph_cone_box;
+
+	mu_check(begin());
+	memset(&seen, 0, sizeof(seen));
+	use_sphere = true;
+	run_model(body_sphere_ring, SMODE_LAYOUT_PROXY, false);
+	use_sphere = false;
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(seen.open);
+	mu_check(seen.n[0] > 8 && seen.n[0] <= SPH_RING_CAP);
+	mu_check(seen.n[1] > 8 && seen.n[1] <= SPH_RING_CAP);
+	mu_assert_int_eq(seen.n[0], seen.n[2]);
+	mu_assert_int_eq(seen.n[0], seen.n[3]);
+	mu_assert_int_eq(seen.n[1], seen.n[4]);
+	mu_check(cone_box[0] >= off_box[0] && cone_box[1] >= off_box[1] && cone_box[2] <= off_box[2] &&
+			 cone_box[3] <= off_box[3]);
+	mu_check(cone_box[2] - cone_box[0] < off_box[2] - off_box[0] ||
+			 cone_box[3] - cone_box[1] < off_box[3] - off_box[1]);
+}
+
+/*----------------------------------------------------------------------------
  * A surface of another texture
  *--------------------------------------------------------------------------*/
 
@@ -1909,6 +2059,9 @@ MU_TEST(no_3d_paint_path_reads_the_direct_buffer)
 
 static char texts[4][512];
 static int text_count, files, questions, choices, unexpected;
+/* Qquestion's answer, and the last question asked. */
+static int question_answer = 1;
+static char question_text[512];
 
 static int poc_hook(const Po_request* req, void* data)
 {
@@ -1923,7 +2076,9 @@ static int poc_hook(const Po_request* req, void* data)
 			return 1;
 		case PO_REQ_QUESTION:
 			++questions;
-			return 1;
+			snprintf(question_text, sizeof(question_text), "%s",
+					 req->text != NULL ? req->text : "");
+			return question_answer;
 		case PO_REQ_CHOICE:
 			++choices;
 			return 1; /* export over the originals */
@@ -1996,6 +2151,8 @@ static Errcode run_objpaint(Poc_body body)
 	}
 	text_count = files = questions = choices = unexpected = 0;
 	memset(texts, 0, sizeof(texts));
+	question_answer = 1;
+	question_text[0] = 0;
 	clear_state();
 	poc_sessions = 0;
 	poc_body = body;
@@ -2055,6 +2212,106 @@ MU_TEST(scrape_ink_is_refused_in_3d_with_a_message)
 	mu_assert_int_eq(1, text_count);
 	mu_assert_string_eq(INK_3D_TEXT, texts[0]);
 	mu_check(memcmp(&seen.tex[0], &seen.tex[1], sizeof(seen.tex[0])) == 0);
+}
+
+/*------------------------------------- a click on another texture's surface */
+
+/* parts.obj in objpaint.poc's 3D view: one part shows frame 0's texture
+ * (a.png), the other frame 1's (b.bmp).  A pen-down on the second is
+ * refused; the script offers to switch to its frame.  Three clicks there
+ * in one menu loop: answered no, answered yes, then on the surface of the
+ * frame now current, which paints and asks nothing. */
+static int other_x, other_y;
+
+static void probe_after_no(void)
+{
+	seen.n[3] = questions;
+	seen.n[4] = vs.frame_ix;
+	snprintf(texts[3], sizeof(texts[3]), "%s", question_text);
+	read_texture(&seen.tex[1]);
+	question_answer = 1;
+}
+
+static void probe_after_yes(void)
+{
+	seen.n[5] = questions;
+	seen.n[6] = vs.frame_ix;
+	/* the same point would paint now: it has a ring */
+	icb.sx = (SHORT)other_x;
+	icb.sy = (SHORT)other_y;
+	icb.state = 0;
+	smode_views_track_ring();
+	seen.n[7] = smode_view_ring(NULL, 0);
+	read_texture(&seen.tex[2]);
+	question_answer = 0;
+}
+
+static void probe_after_paint(void)
+{
+	seen.n[9] = questions;
+	seen.n[10] = vs.frame_ix;
+	read_texture(&seen.tex[3]);
+}
+
+static void body_poc_other(PocoActivation* activation, int session)
+{
+	(void)session;
+	body_begin = smode_begin(activation);
+	if (body_begin < Success) {
+		return;
+	}
+	smode_drain();
+	smode_dispatch_menu(ITEM_3D);
+	smode_drain();
+	real_pencel = vb.pencel;
+	take_geometry(PPT);
+	seen.open = smode_view_wndo(SMODE_VIEW_PROXY) != NULL;
+	use_tool(DRAW_PTOOL, opq_INKID);
+	seen.n[0] = model_point(false, &other_x, &other_y) ? other_x : -1;
+	seen.n[1] = vs.frame_ix;
+	read_texture(&seen.tex[0]);
+	if (seen.n[0] < 0) {
+		smode_end();
+		return;
+	}
+	seen.n[2] = questions;
+	text_count = 0;
+	question_answer = 0;
+	add_click(other_x, other_y);
+	add_step(other_x, other_y, 0, probe_after_no);
+	add_click(other_x, other_y);
+	add_step(other_x, other_y, 0, probe_after_yes);
+	add_click(other_x, other_y);
+	add_step(other_x, other_y, 0, NULL);
+	add_step(other_x, other_y, 0, probe_after_paint);
+	run_loop();
+	smode_end();
+}
+
+MU_TEST(objpaint_refused_click_on_another_texture_offers_to_switch_frames)
+{
+	mu_check(begin_frames(3));
+	memset(&seen, 0, sizeof(seen));
+	run_objpaint(body_poc_other);
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(seen.open);
+	mu_assert_int_eq(0, unexpected);
+	mu_check(seen.n[0] >= 0);
+	mu_assert_int_eq(0, seen.n[1]);
+	/* asked, naming the other texture; no: frame 0 stays, nothing painted */
+	mu_assert_int_eq(seen.n[2] + 1, seen.n[3]);
+	mu_assert_int_eq(0, seen.n[4]);
+	mu_check(strstr(texts[3], "b.bmp") != NULL);
+	mu_check(memcmp(&seen.tex[0], &seen.tex[1], sizeof(seen.tex[0])) == 0);
+	/* yes: frame 1, whose surface the ring now shows */
+	mu_assert_int_eq(seen.n[3] + 1, seen.n[5]);
+	mu_assert_int_eq(1, seen.n[6]);
+	mu_check(seen.n[7] > 0);
+	/* a click there paints frame 1 and asks nothing */
+	mu_assert_int_eq(seen.n[5], seen.n[9]);
+	mu_assert_int_eq(1, seen.n[10]);
+	mu_check(memcmp(&seen.tex[2], &seen.tex[3], sizeof(seen.tex[0])) != 0);
+	mu_assert_int_eq(0, text_count);
 }
 
 /*------------------------------------------------- export of a 3D stroke */
@@ -2231,10 +2488,12 @@ MU_TEST_SUITE(objpaint_paint_suite)
 	MU_RUN_TEST(texel_size_brush_scales_with_distance_and_is_restored_after_the_stroke);
 	MU_RUN_TEST(user_texture_mask_blocks_baked_texels);
 	MU_RUN_TEST(stroke_on_another_material_is_refused_and_reaches_mode_click);
+	MU_RUN_TEST(ring_on_a_sphere_near_the_silhouette_with_limit_off_and_normal_cone);
 	MU_RUN_TEST(split_layout_texture_view_updates_at_each_flush);
 	MU_RUN_TEST(grid_snaps_in_screen_space_and_cycle_draw_cycles_in_3d);
 	MU_RUN_TEST(no_3d_paint_path_reads_the_direct_buffer);
 	MU_RUN_TEST(objpaint_3d_stroke_round_trips_through_export);
+	MU_RUN_TEST(objpaint_refused_click_on_another_texture_offers_to_switch_frames);
 }
 
 int main(void)

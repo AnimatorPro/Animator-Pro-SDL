@@ -36,6 +36,21 @@ Pull objpaint
 	"Frame Part  f",404
 	"Frame All  F",405
 	}
+"Paint",500
+	{
+	" Limit: Off",501
+	" Limit: Part",502
+	" Limit: Material",503
+	" Limit: UV Island",504
+	" Limit: Normal Cone",505
+	" Limit: Plane",506
+	"----",510
+	" Connected Only",507
+	"Glancing Cutoff...",508
+	" Paint Backfaces",509
+	" Texel-Size Brush",511
+	"Seam Padding...",512
+	}
 "Texture",300
 	{
 	"Next",301
@@ -110,5 +125,8 @@ reload "Reload the textures from their files? Everything painted since they were
 save_flic "Save the flic"
 save "Save"
 save_failed "Could not save %s (error %d)."
+glancing "Paint faces seen at up to this many degrees from straight on (90: any angle)"
+seam_padding "Texels a 3D stroke may paint past a UV edge, into texels no face uses"
+switch_texture "That part is painted on texture %d, %s. Switch to it?"
 ink_3d "Scrape reads the swap screen, which is the size of the texture, not of the 3D view, so it cannot paint here. Use it in the 2D view."
 }

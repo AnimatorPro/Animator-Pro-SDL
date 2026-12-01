@@ -390,9 +390,10 @@ typedef struct AniModeViewOps {
 	void (*texture_changed)(void* ud, Rcel* texture, const Rectangle* rect);
 	/* The current frame or its colour map changed. */
 	void (*frame_changed)(void* ud, int frame_ix, const Cmap* cmap);
-	/* "Texel-Size Brush" (design 7.2): right after stroke_begin accepted
-	 * a pen-down at view point x, y, the screen pixels per texel there;
-	 * 0 (or NULL) leaves the brush alone.  May be NULL. */
+	/* "Texel-Size Brush" (design 7.2): the screen pixels per texel at
+	 * view point x, y, asked right after stroke_begin accepted a pen-down
+	 * there and for the brush ring at the cursor; 0 (or NULL) leaves the
+	 * brush alone.  May be NULL. */
 	double (*pixels_per_texel)(void* ud, int view, int x, int y);
 } AniModeViewOps;
 
@@ -442,7 +443,10 @@ bool smode_views_live_refresh(long now);
  * tool or callback runs, paint is on for the proxy view and the module
  * has a brush_footprint op; the footprint is asked again when the
  * position, the brush (vl.brush, one pixel with vs.use_brush off) or the
- * picture changes.  Nothing is written to the window, ref or direct.
+ * picture changes.  Where the module's pixels_per_texel answers p > 0 for
+ * the cursor's point, the brush is the one a stroke begun there would get
+ * (smode_proxy_doit's round((size + 1) * p) - 1, clamped); the user's brush
+ * is left as it was.  Nothing is written to the window, ref or direct.
  * Where the footprint is empty the cursor sprite is the screen's cursor;
  * where there is a ring there is no sprite.
  *

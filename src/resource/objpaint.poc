@@ -19,12 +19,21 @@
  **  the cursor.  Every tool paints on the model, except with Scrape.
  **  F frames the active part (the whole model if none), Shift+F
  **  the whole model; [ and ] step through the parts.  View > 3D, 2D and
- **  Mixed (2D left, 3D right) choose the views.
+ **  Mixed (2D left, 3D right) choose the views.  Over the model the brush
+ **  ring shows what a stroke begun there would paint.
+ **
+ **  The Paint menu sets how a 3D stroke is limited: to the part, material,
+ **  UV island, the faces within a cone of the first one's normal or near
+ **  its plane (Limit), reached across edges only (Connected Only), faces
+ **  not seen too edge on (Glancing Cutoff), back faces too, a brush that
+ **  covers the same texels at any distance (Texel-Size Brush), and how far
+ **  past a UV edge a stroke may paint (Seam Padding).  A click on a part
+ **  painted on another texture offers to switch to that texture's frame.
  **
  **  Between runs the painter keeps its state in the permanent global
  **  variables $objpaint.*: the model, its textures (one variable each), the
  **  texture size, the current frame, the layout, the active part, and the
- **  camera and view options.  The pixels stay in the flic.
+ **  camera, view and paint options.  The pixels stay in the flic.
  **
  **  The objpaint.poe module does the work on the model; this script only
  **  asks, and moves textures in and out of frames.
@@ -67,6 +76,13 @@
 #define ITEM_PART_PREVIOUS 403
 #define ITEM_FRAME_PART 404
 #define ITEM_FRAME_ALL 405
+#define ITEM_LIMIT_OFF 501 /* to 506: the limit modes in OBJ_LIMIT_* order */
+#define ITEM_LIMIT_PLANE 506
+#define ITEM_CONNECTED 507
+#define ITEM_GLANCING 508
+#define ITEM_PAINT_BACKFACES 509
+#define ITEM_TEXEL_BRUSH 511
+#define ITEM_SEAM_PADDING 512
 
 /* Panel buttons. */
 #define BUTTON_PREVIOUS 1
@@ -97,10 +113,22 @@
 #define OBJ_OPT_CAMERA_PLACED 9
 #define OBJ_OPT_ISOLATE 10
 #define OBJ_OPT_ACTIVE_WIRE_RGB 11
+#define OBJ_OPT_PAINT_BACKFACES 12
+#define OBJ_OPT_GLANCING_CUTOFF 13 /* degrees, 0 .. 90 */
+#define OBJ_OPT_SEAM_PADDING 14    /* texels, 0 .. 4 */
+#define OBJ_OPT_LIMIT_MODE 15      /* OBJ_LIMIT_* */
+#define OBJ_OPT_LIMIT_CONNECTED 18 /* 1, 0, or -1 for the mode's default */
+#define OBJ_OPT_TEXEL_BRUSH 19
+
+/* The limit modes (op_view.h). */
+#define OBJ_LIMIT_OFF 0
+#define OBJ_LIMIT_CONE 4
+#define OBJ_LIMIT_PLANE 5
 
 /* Part kinds, and the 3D view's navigations (op_model.h, op_camera.h). */
 #define OBJ_PART_GROUP 0
 #define OBJ_PART_MATERIAL 1
+#define OBJ_PICK_TEXTURE 2 /* ObjPick: the texture (frame) a face shows */
 #define OBJ_NAV_ORBIT 0
 #define OBJ_NAV_PAN 1
 #define OBJ_NAV_DOLLY 2
@@ -906,7 +934,10 @@ Boolean option_on(int option)
 	return ObjGetOption(option) != 0.0;
 }
 
-/* The View menu's and the panel's check marks for the options. */
+void show_paint_options(void);
+
+/* The View and Paint menus' and the panel's check marks for the
+ * options. */
 void show_options(void)
 {
 	ModeSetChecked(ITEM_WIREFRAME, option_on(OBJ_OPT_WIRE));
@@ -916,6 +947,7 @@ void show_options(void)
 	ModeSetChecked(ITEM_BACKFACES, option_on(OBJ_OPT_BACKFACES));
 	ModeSetChecked(ITEM_AFFINE, option_on(OBJ_OPT_AFFINE));
 	ModeSetChecked(ITEM_UP_Y, option_on(OBJ_OPT_UP_Y));
+	show_paint_options();
 }
 
 /* Turn an on/off option over, and redraw the views. */
@@ -981,6 +1013,98 @@ void view_colours(void)
 	GetColorMap(c, &r, &g, &b);
 	ObjSetOption(options[choice - 1], (double)(r * 65536 + g * 256 + b));
 	ModeInvalidate(MODE_DIRTY_OVERLAY | MODE_DIRTY_INK | MODE_DIRTY_CMAP);
+}
+
+/*----------------------------------------------------------------------------
+ * Paint options
+ *--------------------------------------------------------------------------*/
+
+int limit_mode(void)
+{
+	return (int)ObjGetOption(OBJ_OPT_LIMIT_MODE);
+}
+
+/* Connected Only as it applies now: set either way, or the mode's
+ * default (on for the cone and the plane). */
+Boolean connected_on(void)
+{
+	int c = (int)ObjGetOption(OBJ_OPT_LIMIT_CONNECTED);
+	int mode = limit_mode();
+
+	if (c < 0)
+		return mode == OBJ_LIMIT_CONE || mode == OBJ_LIMIT_PLANE;
+	return c != 0;
+}
+
+/* The Paint menu's check marks: the limit mode's radio items and the
+ * toggles. */
+void show_paint_options(void)
+{
+	int mode = limit_mode();
+	int i;
+
+	for (i = ITEM_LIMIT_OFF; i <= ITEM_LIMIT_PLANE; i++)
+		ModeSetChecked(i, i - ITEM_LIMIT_OFF == mode);
+	ModeSetChecked(ITEM_CONNECTED, connected_on());
+	ModeSetChecked(ITEM_PAINT_BACKFACES, option_on(OBJ_OPT_PAINT_BACKFACES));
+	ModeSetChecked(ITEM_TEXEL_BRUSH, option_on(OBJ_OPT_TEXEL_BRUSH));
+}
+
+/* A paint option changed: the marks, and the brush ring, which shows
+ * what a stroke would paint. */
+void paint_option_set(int option, double value)
+{
+	ObjSetOption(option, value);
+	show_paint_options();
+	ModeInvalidate(MODE_DIRTY_OVERLAY);
+}
+
+void toggle_connected(void)
+{
+	if (connected_on())
+		paint_option_set(OBJ_OPT_LIMIT_CONNECTED, 0.0);
+	else
+		paint_option_set(OBJ_OPT_LIMIT_CONNECTED, 1.0);
+}
+
+/* Ask for a whole number option between min and max, with message key. */
+void ask_paint_number(int option, int min, int max, char *key)
+{
+	char prompt[TEXT_SIZE];
+	int n = (int)(ObjGetOption(option) + 0.5);
+
+	text(key, prompt);
+	if (Qnumber(&n, min, max, prompt))
+		paint_option_set(option, (double)n);
+}
+
+/* A pen-down at (x, y) of the 3D view (mode_click's) that did not paint
+ * because the surface there is not the current texture's: offer to switch
+ * to the frame of the texture it shows. */
+void offer_texture(int x, int y)
+{
+	char fmt[TEXT_SIZE];
+	char msg[TEXT_SIZE + PATH_SIZE];
+	char path[PATH_SIZE];
+	char name[TEXT_SIZE];
+	int frame, slot, w, h;
+
+	if (ModeGetLayout() == MODE_LAYOUT_SPLIT)
+		x = x - DIVIDER_WIDTH;
+	frame = ObjPick(MODE_VIEW_PROXY, x, y, OBJ_PICK_TEXTURE);
+	if (frame < 0 || frame >= ObjTextureCount() || frame == GetFrame())
+		return;
+	if (ObjTextureInfo(frame, path, PATH_SIZE, &slot, &w, &h) < 0 || path[0] == 0)
+		text("blank_name", name);
+	else
+		strcpy(name, base_name(path));
+	text("switch_texture", fmt);
+	sprintf(msg, fmt, frame + 1, name);
+	if (!Qquestion("%s", msg))
+		return;
+	SetFrame(frame);
+	ModeInvalidate(MODE_DIRTY_FRAME);
+	show_texture();
 }
 
 /*----------------------------------------------------------------------------
@@ -1392,6 +1516,18 @@ void mode_menu(int id)
 		toggle_alpha();
 	else if (id == ITEM_PALETTE)
 		pick_color();
+	else if (id >= ITEM_LIMIT_OFF && id <= ITEM_LIMIT_PLANE)
+		paint_option_set(OBJ_OPT_LIMIT_MODE, (double)(id - ITEM_LIMIT_OFF));
+	else if (id == ITEM_CONNECTED)
+		toggle_connected();
+	else if (id == ITEM_GLANCING)
+		ask_paint_number(OBJ_OPT_GLANCING_CUTOFF, 0, 90, "glancing");
+	else if (id == ITEM_PAINT_BACKFACES)
+		toggle_option(OBJ_OPT_PAINT_BACKFACES);
+	else if (id == ITEM_TEXEL_BRUSH)
+		toggle_option(OBJ_OPT_TEXEL_BRUSH);
+	else if (id == ITEM_SEAM_PADDING)
+		ask_paint_number(OBJ_OPT_SEAM_PADDING, 0, 4, "seam_padding");
 }
 
 void mode_button(int id)
@@ -1459,8 +1595,9 @@ Boolean mode_key(int key, int mods)
 
 /* A pen-down in a view that the tool does not take.  3D view: Alt orbits,
  * Alt+Shift pans, Alt+Ctrl dollies (Ctrl+Alt first, then Shift+Alt, then
- * Alt, as Boomer has them); Ctrl picks a part.  2D view: Alt+Shift pans,
- * Alt+Ctrl zooms, plain Alt does nothing. */
+ * Alt, as Boomer has them); Ctrl picks a part; a pen-down the ink cannot
+ * paint with says why, one on another texture's surface offers its frame.
+ * 2D view: Alt+Shift pans, Alt+Ctrl zooms, plain Alt does nothing. */
 Boolean mode_click(int view, int x, int y, int buttons_down, int mods)
 {
 	int vx, vy, vw, vh;
@@ -1482,6 +1619,8 @@ Boolean mode_click(int view, int x, int y, int buttons_down, int mods)
 			pick_part(x, y);
 		else if (ModePaintRefused() == MODE_REFUSED_INK)
 			ink_refused();
+		else if (ModePaintRefused() == MODE_REFUSED_SURFACE)
+			offer_texture(x, y);
 		else
 			return 0;
 		return 1;

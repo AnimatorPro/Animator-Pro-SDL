@@ -460,7 +460,7 @@ static bool po_drag_box(int* x, int* y, int* w, int* h)
 
 /*****************************************************************************
  * The requester hook: tests answer Qtext, Qchoice, Qquestion, Qfile, Qmenu,
- * Qlist and Qcolor without input (qpoco.h).
+ * Qlist, Qcolor and Qnumber without input (qpoco.h).
  ****************************************************************************/
 
 static struct {
@@ -495,6 +495,8 @@ static int ask_hook(int kind, char* fmt, va_list args, char** buttons, int count
 	req.count = count;
 	req.path = path;
 	req.path_size = path_size;
+	req.number = NULL;
+	req.min = req.max = 0;
 	return requester_hook.hook(&req, requester_hook.data);
 }
 
@@ -619,6 +621,26 @@ static bool po_Slider(int* inum, int min, int max, char* hailing)
 		return (builtin_err = Err_parameter_range);
 	}
 
+	if (requester_hook.hook != NULL) {
+		Po_request req;
+		int answer, value = num;
+
+		memset(&req, 0, sizeof(req));
+		req.kind = PO_REQ_NUMBER;
+		req.text = hailing;
+		req.number = &value;
+		req.min = min;
+		req.max = max;
+		answer = requester_hook.hook(&req, requester_hook.data);
+		if (answer >= 0) {
+			if (answer == 0) {
+				return false;
+			}
+			*inum = value < min ? min : value > max ? max : value;
+			return true;
+		}
+	}
+
 	mouse_was_on = show_mouse();
 	if (false != (cancel = qreq_number(&num, min, max, "%s", hailing))) {
 		*inum = num;
@@ -740,6 +762,7 @@ static bool po_FileMenu(char* suffix, char* button, char* inpath, char* outpath,
 
 		snprintf(chosen, sizeof(chosen), "%s", inpath);
 		buttons[0] = button;
+		memset(&req, 0, sizeof(req));
 		req.kind = PO_REQ_FILE;
 		req.text = prompt;
 		req.buttons = buttons;

@@ -105,6 +105,18 @@ void op_paint_render_index(const OpView* v, const OpModel* m, Rcel* target, Pixe
  * (op_model_build_edges) the first time a stroke floods. */
 bool op_paint_stroke_begin(OpView* v, OpModel* m, int x, int y, Bitmap* mask);
 
+/* The brush ring's set (design 7.2a): of a brush bw x bh (bytes, rows bw
+ * apart, non-zero = on) stamped with its centre (cx, cy) at pixel (x, y) of
+ * the 3D view's last render, the pixels a stroke begun at (x, y) would
+ * paint: set[i] = 1 where brush[i] is on and the stroke's paint mask
+ * leaves the pixel open, by every test above, the limit mode with (x, y)
+ * the pen-down.  Connected only floods through the triangles open inside
+ * the brush's box, not the whole view.  All zero when such a stroke would
+ * be refused, with no render or active texture, or out of memory.  Builds
+ * m's edge table as a stroke does.  Returns the pixels set. */
+int op_paint_brush_set(const OpView* v, OpModel* m, int x, int y, const uint8_t* brush, int bw,
+					   int bh, int cx, int cy, uint8_t* set);
+
 /* A footprint box beyond this many textures' worth of texels writes only
  * the sampled texel (it bounds the work for absurd UVs). */
 #define OP_BAKE_MAX_TILES 16

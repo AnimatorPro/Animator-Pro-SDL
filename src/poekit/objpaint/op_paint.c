@@ -501,9 +501,9 @@ static bool limit_flood(Limit* l, const OpModel* m)
 	return true;
 }
 
-/* The limit for a stroke from triangle it0 - 1 (v->hit set); false when
- * out of memory. */
-static bool limit_init(Limit* l, const OpView* v, OpModel* m, uint32_t it0)
+/* The limit for a stroke from triangle it0 - 1 first touched at hit;
+ * false when out of memory. */
+static bool limit_init(Limit* l, const OpView* v, OpModel* m, uint32_t it0, const OpStrokeHit* hit)
 {
 	memset(l, 0, sizeof(*l));
 	l->mode = v->limit_mode;
@@ -516,8 +516,8 @@ static bool limit_init(Limit* l, const OpView* v, OpModel* m, uint32_t it0)
 		(v->limit_connected == -1 && (l->mode == OP_LIMIT_CONE || l->mode == OP_LIMIT_PLANE));
 	l->t0 = it0 - 1;
 	l->tri0 = &m->tris[it0 - 1];
-	memcpy(l->n0, v->hit.normal, sizeof(l->n0));
-	memcpy(l->p0, v->hit.point, sizeof(l->p0));
+	memcpy(l->n0, hit->normal, sizeof(l->n0));
+	memcpy(l->p0, hit->point, sizeof(l->p0));
 	l->cos_cone = cos(v->limit_angle * (3.14159265358979323846 / 180.0));
 	if (l->mode == OP_LIMIT_PLANE) {
 		double d[3];
@@ -573,56 +573,48 @@ static uint32_t first_touch(const OpView* v, const OpModel* m, const Rays* s, in
 	return it;
 }
 
-bool op_paint_stroke_begin(OpView* v, OpModel* m, int x, int y, Bitmap* mask)
+/* The paint mask of a stroke begun at (x, y) over the pixels x0 .. x1 - 1,
+ * y0 .. y1 - 1 of an mw x mh mask (the rectangle inside it): out[(py - y0)
+ * * stride + px - x0] is 1 where the stroke may not paint, pixels beyond
+ * the render included.  The limit's flood (connected only) goes through
+ * the triangles open inside the rectangle.  hit gets the first touch,
+ * invalid when the pen-down pixel is protected; the base tests are written
+ * then all the same.  Returns 1, 0 when refused, or -1 out of memory
+ * (nothing written, hit invalid). */
+static int mask_rect(const OpView* v, OpModel* m, int x, int y, int mw, int mh, int x0, int y0,
+					 int x1, int y1, OpStrokeHit* hit, uint8_t* out, size_t stride)
 {
-	const OpRaster* r;
+	const OpRaster* r = v->raster;
 	Rays s;
 	Limit l;
-	uint8_t* bits;
-	long bpr;
 	uint32_t last = 0, it0;
 	bool last_ok = false, last_lim = false;
 	double n[3] = {0.0, 0.0, 0.0};
-	int px, py, mw, mh;
+	int px, py;
 
-	if (v == NULL) {
-		return false;
-	}
-	memset(&v->hit, 0, sizeof(v->hit));
-	if (m == NULL || mask == NULL || mask->bm.bp[0] == NULL || !render_ok(v, m) ||
-		!active_ok(v, m)) {
-		return false;
-	}
-	r = v->raster;
+	memset(hit, 0, sizeof(*hit));
 	rays_init(&s, v);
-	bits = mask->bm.bp[0];
-	bpr = mask->bm.bpr;
-	mw = mask->width;
-	mh = mask->height;
-	if (!keep_mask(v, mw, mh)) {
-		return false;
-	}
 	it0 = first_touch(v, m, &s, x, y, mw, mh, n);
 	if (it0 != 0) {
 		const OpTri* t = &m->tris[it0 - 1];
 
-		memcpy(v->hit.normal, n, sizeof(n));
-		hit_point(&s, m, t, x, y, v->hit.normal, v->hit.point);
-		v->hit.tri = it0 - 1;
-		v->hit.x = x;
-		v->hit.y = y;
-		v->hit.valid = true;
-		if (!limit_init(&l, v, m, it0)) {
-			memset(&v->hit, 0, sizeof(v->hit));
-			return false;
+		memcpy(hit->normal, n, sizeof(n));
+		hit_point(&s, m, t, x, y, hit->normal, hit->point);
+		hit->tri = it0 - 1;
+		hit->x = x;
+		hit->y = y;
+		hit->valid = true;
+		if (!limit_init(&l, v, m, it0, hit)) {
+			memset(hit, 0, sizeof(*hit));
+			return -1;
 		}
 	} else {
 		memset(&l, 0, sizeof(l));
 	}
-	for (py = 0; py < mh; py++) {
-		uint8_t* row = bits + (size_t)py * (size_t)bpr;
+	for (py = y0; py < y1; py++) {
+		uint8_t* row = out + (size_t)(py - y0) * stride;
 
-		for (px = 0; px < mw; px++) {
+		for (px = x0; px < x1; px++) {
 			bool ok = false;
 
 			if (px < r->w && py < r->h) {
@@ -650,35 +642,119 @@ bool op_paint_stroke_begin(OpView* v, OpModel* m, int x, int y, Bitmap* mask)
 					}
 				}
 			}
-			v->stroke_mask[(size_t)py * (size_t)mw + (size_t)px] = (uint8_t)!ok;
-			if (!ok) {
-				row[px >> 3] |= (uint8_t)(0x80 >> (px & 7));
-			}
+			row[px - x0] = (uint8_t)!ok;
 		}
 	}
 	if (l.connected) {
-		int w = mw < r->w ? mw : r->w, h = mh < r->h ? mh : r->h;
+		int w = x1 < r->w ? x1 : r->w, h = y1 < r->h ? y1 : r->h;
 
 		if (!limit_flood(&l, m)) {
 			limit_free(&l);
-			memset(&v->hit, 0, sizeof(v->hit));
-			return false;
+			memset(hit, 0, sizeof(*hit));
+			return -1;
 		}
-		for (py = 0; py < h; py++) {
-			uint8_t* row = bits + (size_t)py * (size_t)bpr;
-			uint8_t* keep = v->stroke_mask + (size_t)py * (size_t)mw;
+		for (py = y0; py < h; py++) {
+			uint8_t* row = out + (size_t)(py - y0) * stride;
 			const uint32_t* items = r->item + (size_t)py * (size_t)r->w;
 
-			for (px = 0; px < w; px++) {
-				if (keep[px] == 0 && (l.marks[items[px] - 1] & LIM_REACHED) == 0) {
-					keep[px] = 1;
-					row[px >> 3] |= (uint8_t)(0x80 >> (px & 7));
+			for (px = x0; px < w; px++) {
+				if (row[px - x0] == 0 && (l.marks[items[px] - 1] & LIM_REACHED) == 0) {
+					row[px - x0] = 1;
 				}
 			}
 		}
 	}
 	limit_free(&l);
 	return it0 != 0;
+}
+
+bool op_paint_stroke_begin(OpView* v, OpModel* m, int x, int y, Bitmap* mask)
+{
+	uint8_t* bits;
+	long bpr;
+	int px, py, mw, mh, got;
+
+	if (v == NULL) {
+		return false;
+	}
+	memset(&v->hit, 0, sizeof(v->hit));
+	if (m == NULL || mask == NULL || mask->bm.bp[0] == NULL || !render_ok(v, m) ||
+		!active_ok(v, m)) {
+		return false;
+	}
+	bits = mask->bm.bp[0];
+	bpr = mask->bm.bpr;
+	mw = mask->width;
+	mh = mask->height;
+	if (!keep_mask(v, mw, mh)) {
+		return false;
+	}
+	got = mask_rect(v, m, x, y, mw, mh, 0, 0, mw, mh, &v->hit, v->stroke_mask, (size_t)mw);
+	if (got < 0) {
+		return false;
+	}
+	for (py = 0; py < mh; py++) {
+		uint8_t* row = bits + (size_t)py * (size_t)bpr;
+		const uint8_t* keep = v->stroke_mask + (size_t)py * (size_t)mw;
+
+		for (px = 0; px < mw; px++) {
+			if (keep[px]) {
+				row[px >> 3] |= (uint8_t)(0x80 >> (px & 7));
+			}
+		}
+	}
+	return got > 0;
+}
+
+/* Brush cells up to this many are tested on the stack. */
+#define BRUSH_STACK 4096
+
+int op_paint_brush_set(const OpView* v, OpModel* m, int x, int y, const uint8_t* brush, int bw,
+					   int bh, int cx, int cy, uint8_t* set)
+{
+	const OpRaster* r;
+	uint8_t stack_mask[BRUSH_STACK];
+	uint8_t* pm = stack_mask;
+	OpStrokeHit hit;
+	size_t cells;
+	int bx0, by0, x0, y0, x1, y1, bx, by, got, count = 0;
+
+	if (v == NULL || m == NULL || brush == NULL || set == NULL || bw <= 0 || bh <= 0) {
+		return 0;
+	}
+	cells = (size_t)bw * (size_t)bh;
+	memset(set, 0, cells);
+	if (!render_ok(v, m) || !active_ok(v, m)) {
+		return 0;
+	}
+	r = v->raster;
+	/* the brush's box on the view, clipped to the render */
+	bx0 = x - cx;
+	by0 = y - cy;
+	x0 = bx0 > 0 ? bx0 : 0;
+	y0 = by0 > 0 ? by0 : 0;
+	x1 = bx0 + bw < r->w ? bx0 + bw : r->w;
+	y1 = by0 + bh < r->h ? by0 + bh : r->h;
+	if (x0 >= x1 || y0 >= y1) {
+		return 0;
+	}
+	if (cells > BRUSH_STACK && (pm = (uint8_t*)malloc(cells)) == NULL) {
+		return 0;
+	}
+	got = mask_rect(v, m, x, y, r->w, r->h, x0, y0, x1, y1, &hit, pm, (size_t)bw);
+	for (by = y0; got > 0 && by < y1; by++) {
+		for (bx = x0; bx < x1; bx++) {
+			size_t i = (size_t)(by - by0) * (size_t)bw + (size_t)(bx - bx0);
+
+			set[i] = (uint8_t)(brush[i] != 0 &&
+							   pm[(size_t)(by - y0) * (size_t)bw + (size_t)(bx - x0)] == 0);
+			count += set[i];
+		}
+	}
+	if (pm != stack_mask) {
+		free(pm);
+	}
+	return count;
 }
 
 /*----------------------------------------------------------------------------

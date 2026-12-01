@@ -23,8 +23,10 @@
  *
  * objpaint.poc itself drives the 3D view in the last tests: its View menu
  * switches layouts, Alt drags in the 3D view orbit, pan and dolly the
- * camera, F frames the active part, Ctrl+click and [ ] choose it, and the
- * layout, the part and the camera come back on resume.  The model there is
+ * camera, F frames the active part, Ctrl+click and [ ] choose it, its
+ * Paint menu sets the paint options with radio and check marks, and the
+ * layout, the part, the camera and the paint options come back on
+ * resume.  The model there is
  * tests/objpaint/parts.obj, two parts side by side; the script's
  * requesters are answered by the requester hook, its drags read scripted
  * input.  With OBJPAINT_PNG_DIR set those tests also write
@@ -882,6 +884,12 @@ MU_TEST(split_drain_cost_is_reported)
 #define ITEM_PART_SELECT 401
 #define ITEM_PART_NEXT 402
 #define ITEM_FRAME_PART 404
+#define ITEM_LIMIT_OFF 501 /* .. 506: Off, Part, Material, UV Island, Normal Cone, Plane */
+#define ITEM_CONNECTED 507
+#define ITEM_GLANCING 508
+#define ITEM_PAINT_BACKFACES 509
+#define ITEM_TEXEL_BRUSH 511
+#define ITEM_SEAM_PADDING 512
 #define BUTTON_WIRE 3
 #define BUTTON_3D 4
 #define BUTTON_2D 5
@@ -955,6 +963,10 @@ static int sp_questions, sp_files, sp_unexpected;
 static int sp_lists, sp_menus, sp_colors;
 static const char* sp_list_want;
 static int sp_menu_answer = -1, sp_color_answer = -1;
+/* Qnumber: what it was asked last, and the answer, -1 to cancel. */
+static int sp_numbers, sp_number_answer = -1;
+static int sp_number_start, sp_number_min, sp_number_max;
+static char sp_number_head[256];
 static int sp_list_count, sp_menu_count;
 static char sp_list_items[8][64];
 static char sp_menu_items[8][64];
@@ -1003,6 +1015,18 @@ static int sp_hook(const Po_request* req, void* data)
 				return 0;
 			}
 			return sp_menu_answer;
+		case PO_REQ_NUMBER:
+			++sp_numbers;
+			sp_number_start = *req->number;
+			sp_number_min = req->min;
+			sp_number_max = req->max;
+			snprintf(sp_number_head, sizeof(sp_number_head), "%s",
+					 req->text != NULL ? req->text : "");
+			if (sp_number_answer < 0) {
+				return 0;
+			}
+			*req->number = sp_number_answer;
+			return 1;
 		case PO_REQ_COLOR:
 			++sp_colors;
 			if (sp_color_answer < 0) {
@@ -1207,6 +1231,8 @@ static int sp_begin(void)
 	sp_lists = sp_menus = sp_colors = 0;
 	sp_list_want = NULL;
 	sp_menu_answer = sp_color_answer = -1;
+	sp_numbers = 0;
+	sp_number_answer = -1;
 	sp_list_count = sp_menu_count = 0;
 	sp_set_quiet(true);
 	sp_staged = true;
@@ -1970,9 +1996,206 @@ MU_TEST(objpaint_up_axis_y_item_toggles_option_and_checkmark)
 	mu_check(strstr(sp_gvar("$objpaint.state"), " up_y=1 ") != NULL);
 }
 
-/*--------------------------------------------------------------- resume */
+/*---------------------------------------------------------- the Paint menu */
 
 static bool sp_resuming;
+
+/* The Limit items' radio marks, bit k for item ITEM_LIMIT_OFF + k. */
+static int sp_limit_radio(void)
+{
+	int k, bits = 0;
+
+	for (k = 0; k < 6; k++) {
+		bits |= sp_checked((SHORT)(ITEM_LIMIT_OFF + k)) ? 1 << k : 0;
+	}
+	return bits;
+}
+
+/* The module's state word ("name=value") as write_state() saves it now. */
+static bool sp_state_has(const char* word)
+{
+	char want[128];
+
+	sp_write_state();
+	snprintf(want, sizeof(want), " %s ", word);
+	if (strstr(sp_gvar("$objpaint.state"), want) != NULL) {
+		return true;
+	}
+	/* the last word has no space after it */
+	snprintf(want, sizeof(want), " %s", word);
+	{
+		const char* st = sp_gvar("$objpaint.state");
+		size_t ls = strlen(st), lw = strlen(want);
+
+		return ls >= lw && strcmp(st + ls - lw, want) == 0;
+	}
+}
+
+/* The Paint menu's check marks: bit 0 Connected Only, 1 Paint Backfaces,
+ * 2 Texel-Size Brush. */
+static int sp_paint_marks(void)
+{
+	return (sp_checked(ITEM_CONNECTED) ? 1 : 0) | (sp_checked(ITEM_PAINT_BACKFACES) ? 2 : 0) |
+		   (sp_checked(ITEM_TEXEL_BRUSH) ? 4 : 0);
+}
+
+static void body_paint_menu(PocoActivation* activation, int session)
+{
+	char word[64];
+	int k;
+
+	if (!sp_open(activation, session)) {
+		return;
+	}
+	sp.n[0] = sp_limit_radio();
+	sp.n[1] = sp_paint_marks();
+	sp.ok[0] = sp_state_has("limit=0");
+	/* each limit item: its mark alone, and the module's mode */
+	for (k = 5; k >= 0; k--) {
+		smode_dispatch_menu(ITEM_LIMIT_OFF + k);
+		smode_drain();
+		snprintf(word, sizeof(word), "limit=%d", k);
+		sp.n[2 + k] = sp_limit_radio() | (sp_state_has(word) ? 1 << 8 : 0);
+	}
+	/* Normal Cone: connected by default, then not */
+	smode_dispatch_menu(ITEM_LIMIT_OFF + 4);
+	sp.n[8] = sp_paint_marks();
+	smode_dispatch_menu(ITEM_CONNECTED);
+	sp.n[9] = sp_paint_marks();
+	sp.ok[1] = sp_state_has("limit_connected=0");
+	smode_dispatch_menu(ITEM_CONNECTED);
+	sp.n[10] = sp_paint_marks();
+	sp.ok[2] = sp_state_has("limit_connected=1");
+	/* Part: the choice holds */
+	smode_dispatch_menu(ITEM_LIMIT_OFF + 1);
+	sp.n[11] = sp_paint_marks();
+	/* the toggles */
+	smode_dispatch_menu(ITEM_PAINT_BACKFACES);
+	smode_dispatch_menu(ITEM_TEXEL_BRUSH);
+	sp.n[12] = sp_paint_marks();
+	sp.ok[3] = sp_state_has("paint_backfaces=1") && sp_state_has("texel_brush=1");
+	smode_dispatch_menu(ITEM_PAINT_BACKFACES);
+	smode_dispatch_menu(ITEM_TEXEL_BRUSH);
+	sp.n[13] = sp_paint_marks();
+	sp.ok[4] = sp_state_has("paint_backfaces=0") && sp_state_has("texel_brush=0");
+	/* Glancing Cutoff...: cancelled, then 70 */
+	smode_dispatch_menu(ITEM_GLANCING);
+	sp.ok[5] = sp_state_has("glancing=80");
+	sp.n[14] = sp_number_start;
+	sp.n[15] = sp_number_max;
+	snprintf(sp.status[0], sizeof(sp.status[0]), "%s", sp_number_head);
+	sp_number_answer = 70;
+	smode_dispatch_menu(ITEM_GLANCING);
+	sp.ok[6] = sp_state_has("glancing=70");
+	/* Seam Padding...: 3 */
+	sp_number_answer = 3;
+	smode_dispatch_menu(ITEM_SEAM_PADDING);
+	sp.ok[7] = sp_state_has("seam_padding=3");
+	sp.ok[8] = sp_number_start == 1 && sp_number_min == 0 && sp_number_max == 4;
+	snprintf(sp.status[1], sizeof(sp.status[1]), "%s", sp_number_head);
+	sp_number_answer = -1;
+	sp_quit();
+}
+
+MU_TEST(objpaint_paint_menu_sets_limit_mode_and_radio_checkmarks)
+{
+	int k;
+
+	mu_check(sp_begin());
+	memset(&sp, 0, sizeof(sp));
+	sp_run(body_paint_menu);
+	mu_check(sp_fresh_ok());
+	mu_assert_int_eq(Success, sp.begin[0]);
+	/* Off by default, nothing else on */
+	mu_assert_int_eq(1, sp.n[0]);
+	mu_assert_int_eq(0, sp.n[1]);
+	mu_check(sp.ok[0]);
+	for (k = 0; k < 6; k++) {
+		mu_assert_int_eq((1 << k) | (1 << 8), sp.n[2 + k]);
+	}
+	/* Connected Only: on for the cone by default, then off, then on */
+	mu_assert_int_eq(1, sp.n[8]);
+	mu_assert_int_eq(0, sp.n[9]);
+	mu_check(sp.ok[1]);
+	mu_assert_int_eq(1, sp.n[10]);
+	mu_check(sp.ok[2]);
+	mu_assert_int_eq(1, sp.n[11]);
+	/* Paint Backfaces and Texel-Size Brush on, then off */
+	mu_assert_int_eq(1 | 2 | 4, sp.n[12]);
+	mu_check(sp.ok[3]);
+	mu_assert_int_eq(1, sp.n[13]);
+	mu_check(sp.ok[4]);
+	/* the cutoff asked from its value, 0 .. 90; cancelling keeps it */
+	mu_assert_int_eq(3, sp_numbers);
+	mu_check(sp.ok[5]);
+	mu_assert_int_eq(80, sp.n[14]);
+	mu_assert_int_eq(90, sp.n[15]);
+	mu_check(strstr(sp.status[0], "90") != NULL);
+	mu_check(sp.ok[6]);
+	mu_check(sp.ok[7]);
+	mu_check(sp.ok[8]);
+	mu_check(sp.status[1][0] != 0);
+	mu_assert_int_eq(0, sp_unexpected);
+}
+
+static void body_paint_resume(PocoActivation* activation, int session)
+{
+	if (session > 0 || !sp_open(activation, session)) {
+		return;
+	}
+	if (!sp_resuming) {
+		smode_dispatch_menu(ITEM_LIMIT_OFF + 5); /* Plane */
+		smode_dispatch_menu(ITEM_CONNECTED);
+		smode_dispatch_menu(ITEM_PAINT_BACKFACES);
+		smode_dispatch_menu(ITEM_TEXEL_BRUSH);
+		sp_number_answer = 70;
+		smode_dispatch_menu(ITEM_GLANCING);
+		sp_number_answer = 3;
+		smode_dispatch_menu(ITEM_SEAM_PADDING);
+		sp_number_answer = -1;
+		sp.n[0] = sp_limit_radio();
+		sp.n[1] = sp_paint_marks();
+		sp_quit();
+		return;
+	}
+	sp.n[2] = sp_limit_radio();
+	sp.n[3] = sp_paint_marks();
+	sp.ok[0] = sp_state_has("limit=5") && sp_state_has("limit_connected=0") &&
+			   sp_state_has("paint_backfaces=1") && sp_state_has("texel_brush=1") &&
+			   sp_state_has("glancing=70") && sp_state_has("seam_padding=3");
+	/* the dialogs start from the restored values */
+	smode_dispatch_menu(ITEM_GLANCING);
+	sp.n[4] = sp_number_start;
+	smode_dispatch_menu(ITEM_SEAM_PADDING);
+	sp.n[5] = sp_number_start;
+	sp_quit();
+}
+
+MU_TEST(objpaint_paint_options_survive_quit_and_resume)
+{
+	mu_check(sp_begin());
+	memset(&sp, 0, sizeof(sp));
+	sp_run(body_paint_resume);
+	mu_check(sp_fresh_ok());
+	mu_assert_int_eq(Success, sp.begin[0]);
+	mu_assert_int_eq(1 << 5, sp.n[0]);
+	mu_assert_int_eq(2 | 4, sp.n[1]);
+	/* the next run resumes */
+	sp_resuming = true;
+	sp.begin[0] = Err_uninit;
+	sp_run(body_paint_resume);
+	sp_resuming = false;
+	mu_assert_int_eq(0, sp_unexpected);
+	mu_assert_int_eq(2, sp_questions); /* replace, then continue painting */
+	mu_assert_int_eq(Success, sp.begin[0]);
+	mu_assert_int_eq(1 << 5, sp.n[2]);
+	mu_assert_int_eq(2 | 4, sp.n[3]);
+	mu_check(sp.ok[0]);
+	mu_assert_int_eq(70, sp.n[4]);
+	mu_assert_int_eq(3, sp.n[5]);
+}
+
+/*--------------------------------------------------------------- resume */
 
 static void body_resume(PocoActivation* activation, int session)
 {
@@ -2046,6 +2269,8 @@ MU_TEST_SUITE(objpaint_3d_suite)
 	MU_RUN_TEST(objpaint_view_colours_sets_the_chosen_element_to_the_palette_colour);
 	MU_RUN_TEST(objpaint_up_axis_y_item_toggles_option_and_checkmark);
 	MU_RUN_TEST(objpaint_camera_and_layout_survive_quit_and_resume);
+	MU_RUN_TEST(objpaint_paint_menu_sets_limit_mode_and_radio_checkmarks);
+	MU_RUN_TEST(objpaint_paint_options_survive_quit_and_resume);
 }
 
 int main(void)

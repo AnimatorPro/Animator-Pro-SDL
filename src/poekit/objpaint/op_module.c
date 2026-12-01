@@ -668,7 +668,9 @@ static void obj_set_active_part(int kind, int ix)
 /* int ObjPick(int view, int x, int y, int kind);  The part of kind under
  * pixel (x, y) of the 3D view's picture as last rendered (its item
  * buffer): wires and dots are not in it, nor, with isolate on, the other
- * parts.  -1 on the background or for any other view.  x, y are relative
+ * parts.  Kind OBJ_PICK_TEXTURE (2) gives the texture the face there
+ * shows, which is its frame, -1 for a face with none.  -1 on the
+ * background or for any other view.  x, y are relative
  * to the rendered picture (the service's get_view_rect), which in the
  * split layout starts right of the divider: mode_click's x less 2 there. */
 static int obj_pick(int view, int x, int y, int kind)

@@ -621,26 +621,40 @@ static void proxy_procmouse(void)
 	smode_views_track_ring();
 }
 
-/* The brush a stamp would use, as render_brush reads it, into ring's
- * brush fields; false if it is what they hold already. */
-static bool ring_take_brush(void)
+static bool texel_brush_size(int x, int y, int* size);
+
+/* The brush a stamp at module point x, y would use, as render_brush reads
+ * it, into ring's brush fields; false if it is what they hold already.
+ * With "Texel-Size Brush" it is the brush a stroke begun there gets: the
+ * user's is set to that size for the copy and put straight back. */
+static bool ring_take_brush(int x, int y)
 {
 	UBYTE b[RING_BRUSH];
-	int bw = 1, bh = 1, cx = 0, cy = 0, y;
-	const Rbrush* rb = vl.brush;
+	int bw = 1, bh = 1, cx = 0, cy = 0, size, user = 0;
+	bool scaled = vs.use_brush && texel_brush_size(x, y, &size) && size != get_brush_size();
+	const Rbrush* rb;
 
+	if (scaled) {
+		user = get_brush_size();
+		set_brush_size(size);
+	}
+	rb = vl.brush;
 	b[0] = 1;
 	if (vs.use_brush && rb != NULL && rb->rast != NULL && rb->width > 0 && rb->height > 0) {
 		const UBYTE* plane = rb->rast->bm.bp[0];
 		int bpr = rb->rast->bm.bpr;
+		int row;
 
 		bw = rb->width < BRUSH_MAX_WIDTH ? rb->width : BRUSH_MAX_WIDTH;
 		bh = rb->height < BRUSH_MAX_HEIGHT ? rb->height : BRUSH_MAX_HEIGHT;
 		cx = rb->cent.x;
 		cy = rb->cent.y;
-		for (y = 0; y < bh; y++) {
-			memcpy(b + (size_t)y * bw, plane + (size_t)y * bpr, (size_t)bw);
+		for (row = 0; row < bh; row++) {
+			memcpy(b + (size_t)row * bw, plane + (size_t)row * bpr, (size_t)bw);
 		}
+	}
+	if (scaled) {
+		set_brush_size(user);
 	}
 	if (bw == ring.bw && bh == ring.bh && cx == ring.cx && cy == ring.cy &&
 		memcmp(b, ring.brush, (size_t)bw * bh) == 0) {
@@ -679,7 +693,7 @@ void smode_views_track_ring(void)
 	if (!ring_wanted(&x, &y)) {
 		ring_clear();
 	} else {
-		brush_new = ring_take_brush();
+		brush_new = ring_take_brush(x - views.divider, y);
 		if (!ring.valid || brush_new || x != ring.x || y != ring.y || ring.pic != proxy_pic) {
 			/* the module's picture starts right of the divider */
 			n = svc.ops->brush_footprint(svc.ud, SMODE_VIEW_PROXY, x - views.divider, y,
@@ -1422,27 +1436,39 @@ static void stroke_flush(void)
 	rdta = inner;
 }
 
-/* "Texel-Size Brush" (design 7.2): the brush for a stroke begun at module
- * point x, y, its width scaled from texels to the screen pixels per texel
- * the module reports there.  The flush puts the user's size back. */
-static void scale_brush(int x, int y)
+/* "Texel-Size Brush" (design 7.2): the brush size for a stroke begun at
+ * module point x, y, the user's brush's width scaled from texels to the
+ * screen pixels per texel the module reports there; false when it reports
+ * none (the option off, nothing paintable) or the brush is off. */
+static bool texel_brush_size(int x, int y, int* size)
 {
 	double ppt, across;
-	int size;
 
-	if (svc.ops->pixels_per_texel == NULL || !vs.use_brush) {
-		return;
+	if (svc.ops == NULL || svc.ops->pixels_per_texel == NULL || !vs.use_brush) {
+		return false;
 	}
 	ppt = svc.ops->pixels_per_texel(svc.ud, SMODE_VIEW_PROXY, x, y);
 	if (!(ppt > 0.0) || ppt > 1e6) {
+		return false;
+	}
+	across = floor((get_brush_size() + 1) * ppt + 0.5);
+	*size = across > SMODE_BRUSH_SIZE_MAX + 1 ? SMODE_BRUSH_SIZE_MAX : (int)across - 1;
+	if (*size < 0) {
+		*size = 0;
+	}
+	return true;
+}
+
+/* The brush for a stroke begun at module point x, y, scaled by
+ * texel_brush_size.  The flush puts the user's size back. */
+static void scale_brush(int x, int y)
+{
+	int size;
+
+	if (!texel_brush_size(x, y, &size)) {
 		return;
 	}
 	paint.brush_size = get_brush_size();
-	across = floor((paint.brush_size + 1) * ppt + 0.5);
-	size = across > SMODE_BRUSH_SIZE_MAX + 1 ? SMODE_BRUSH_SIZE_MAX : (int)across - 1;
-	if (size < 0) {
-		size = 0;
-	}
 	paint.brush_scaled = true;
 	set_brush_size(size);
 }

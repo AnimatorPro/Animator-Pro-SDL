@@ -424,6 +424,9 @@ MU_TEST(view_options_have_the_design_defaults_and_refuse_bad_values)
 /*----------------------------------------------------------------------------
  * The brush ring's footprint, on a hand-made render: tri 0 sampled the
  * active texture 0, tri 1 texture 1 (another material), tri 2 is flat.
+ * The three triangles are one front face with UVs, and the glancing test
+ * is off: the render has no projection to cast view rays from.  The
+ * footprint against the paint mask of real renders is in test_paint.c.
  *--------------------------------------------------------------------------*/
 
 #define FW 40
@@ -459,9 +462,29 @@ static void foot_render(int split, uint32_t item)
 				(uint16_t)(foot_item[i] == 0 || foot_item[i] == 3 ? OP_RASTER_NO_TEXEL : 1);
 		}
 	}
-	model.tri_count = 3;
+	op_model_free(&model);
+	op_model_init(&model);
+	model.pos = (OpVec3*)calloc(3, sizeof(OpVec3));
+	model.uv = (OpUv*)calloc(3, sizeof(OpUv));
+	model.tris = (OpTri*)calloc(3, sizeof(OpTri));
+	if (model.pos != NULL && model.uv != NULL && model.tris != NULL) {
+		model.pos[1].x = 1.0f;
+		model.pos[2].y = 1.0f;
+		model.pos_count = model.uv_count = 3;
+		model.tri_count = 3;
+		for (x = 0; x < 3; x++) {
+			model.tris[x].v[0] = model.tris[x].t[0] = 0;
+			model.tris[x].v[1] = model.tris[x].t[1] = 1;
+			model.tris[x].v[2] = model.tris[x].t[2] = 2;
+			model.tris[x].material = (uint16_t)x;
+		}
+	}
+	model.textures = (OpTexture*)calloc(2, sizeof(OpTexture));
+	model.texture_count = model.textures != NULL ? 2 : 0;
+	foot_planes[0].front = foot_planes[1].front = foot_planes[2].front = true;
 	view.raster = &foot_r;
 	view.active = 0;
+	view.glancing_cutoff = 90.0;
 }
 
 /* A round brush of radius 4: 9 x 9, centre (4, 4). */
@@ -609,15 +632,32 @@ MU_TEST(ring_excludes_pixels_of_another_material)
 
 		foot_render(20, 2);
 		view.active = 1;
-		n = op_view_brush_footprint(&view, &model, 19, 15, round_brush, RB, RB, 4, 4, p,
+		n = op_view_brush_footprint(&view, &model, 20, 15, round_brush, RB, RB, 4, 4, p,
 									RB * RB + 1);
 		mu_check(n > 0);
-		for (i = 0; i < n - 1; i++) {
+		for (i = 0; i < n; i++) {
 			mu_check(p[i].x >= 20);
 		}
-		/* the centre (19, 15) is off the set: still the dot */
-		mu_check(p[n - 1].x == 19 && p[n - 1].y == 15);
+		mu_check(foot_has(p, n, 20, 15));
+		/* centred on the old side, a stroke would be refused: no ring */
+		mu_assert_int_eq(0, op_view_brush_footprint(&view, &model, 19, 15, round_brush, RB, RB, 4,
+													4, p, RB * RB + 1));
 	}
+}
+
+/* ObjPick's OBJ_PICK_TEXTURE: the texture of the face under the pixel,
+ * which is the frame a refused pen-down offers to switch to. */
+MU_TEST(pick_texture_kind_is_the_texture_a_face_was_drawn_with)
+{
+	foot_render(20, 2);
+	mu_assert_int_eq(0, op_view_pick(&view, &model, 10, 15, OBJ_PICK_TEXTURE));
+	mu_assert_int_eq(1, op_view_pick(&view, &model, 30, 15, OBJ_PICK_TEXTURE));
+	foot_render(20, 3); /* flat */
+	mu_assert_int_eq(-1, op_view_pick(&view, &model, 30, 15, OBJ_PICK_TEXTURE));
+	foot_render(20, 0); /* background */
+	mu_assert_int_eq(-1, op_view_pick(&view, &model, 30, 15, OBJ_PICK_TEXTURE));
+	mu_assert_int_eq(-1, op_view_pick(&view, &model, FW, 15, OBJ_PICK_TEXTURE));
+	mu_assert_int_eq(-1, op_view_pick(&view, &model, 10, 15, OBJ_PICK_TEXTURE + 1));
 }
 
 /*----------------------------------------------------------------------------
@@ -1279,6 +1319,7 @@ MU_TEST_SUITE(view_unit_suite)
 	MU_RUN_TEST(ring_outline_of_a_round_brush_fully_on_the_model_is_a_closed_loop);
 	MU_RUN_TEST(ring_is_clipped_at_the_silhouette);
 	MU_RUN_TEST(ring_excludes_pixels_of_another_material);
+	MU_RUN_TEST(pick_texture_kind_is_the_texture_a_face_was_drawn_with);
 }
 
 MU_TEST_SUITE(view_ops_suite)

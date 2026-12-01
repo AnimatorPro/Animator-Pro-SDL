@@ -24,11 +24,13 @@ Errcode quse_poco();
  * PO_REQ_*; text is the formatted header (the prompt for a file, NULL for
  * Qcolor); buttons and count are Qchoice's buttons, Qmenu's choices or
  * Qlist's items (Qfile's: its button); path (path_size bytes) is Qfile's
- * starting path, and the answer goes there.  The hook returns -1 to show
+ * starting path, and the answer goes there; number is Qnumber's value
+ * (min .. max), and the answer goes there.  The hook returns -1 to show
  * the requester as usual, else the answer: Qchoice's button (1 up, 0
- * cancelled), Qquestion's 1 yes / 0 no, Qfile's 1 chosen / 0 cancelled,
- * Qmenu's choice (1 up, 0 cancelled), Qlist's item plus 1 and Qcolor's
- * colour plus 1 (0 cancelled); for Qtext any answer closes it. */
+ * cancelled), Qquestion's 1 yes / 0 no, Qfile's and Qnumber's 1 chosen /
+ * 0 cancelled, Qmenu's choice (1 up, 0 cancelled), Qlist's item plus 1
+ * and Qcolor's colour plus 1 (0 cancelled); for Qtext any answer closes
+ * it.  A Qnumber answer outside min .. max is clamped. */
 enum {
 	PO_REQ_TEXT,
 	PO_REQ_CHOICE,
@@ -36,7 +38,8 @@ enum {
 	PO_REQ_FILE,
 	PO_REQ_MENU,
 	PO_REQ_LIST,
-	PO_REQ_COLOR
+	PO_REQ_COLOR,
+	PO_REQ_NUMBER
 };
 typedef struct po_request {
 	int kind;
@@ -45,6 +48,8 @@ typedef struct po_request {
 	int count;
 	char* path;
 	int path_size;
+	int* number;
+	int min, max;
 } Po_request;
 typedef int (*Po_requester_hook)(const Po_request* req, void* data);
 void po_set_requester_hook(Po_requester_hook hook, void* data);
