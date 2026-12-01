@@ -1139,9 +1139,35 @@ MU_TEST(objpaint_paint_in_uv_view_then_export_round_trips_the_stroke)
 				   png.pal[i][1] != vb.pencel->cmap->ctab[i].g ||
 				   png.pal[i][2] != vb.pencel->cmap->ctab[i].b;
 	}
-	free(png.pixels);
 	mu_assert_int_eq(0, bad);
 	mu_assert_int_eq(0, bad_pal);
+
+	/* against the original a.png: only the stroke's texels changed, and
+	 * the original's palette entries are kept in order */
+	{
+		Png orig;
+		int changed = 0, wrong = 0;
+
+		mu_assert_int_eq(0, read_png(OBJPAINT_FIXTURE_DIR "/a.png", &orig));
+		mu_assert_int_eq(orig.w, png.w);
+		mu_assert_int_eq(orig.h, png.h);
+		for (y = 0; y < TEX_H; y++) {
+			for (x = 0; x < TEX_W; x++) {
+				bool on_stroke = y == STROKE_ROW && x >= 4 && x <= 20;
+				int want = on_stroke ? STROKE_COLOUR : orig.pixels[y * TEX_W + x];
+
+				changed += png.pixels[y * TEX_W + x] != orig.pixels[y * TEX_W + x];
+				wrong += png.pixels[y * TEX_W + x] != want;
+			}
+		}
+		mu_assert_int_eq(0, wrong);
+		mu_check(changed > 0);
+		/* the frame's palette is 256 entries; the original's come first */
+		mu_check(png.colors >= orig.colors);
+		mu_check(memcmp(orig.pal, png.pal, (size_t)orig.colors * 3) == 0);
+		free(orig.pixels);
+	}
+	free(png.pixels);
 }
 
 /* Session one picks Model > Save Flic...; session two is the painter back. */
