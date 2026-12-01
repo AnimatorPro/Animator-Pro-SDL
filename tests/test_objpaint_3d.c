@@ -12,10 +12,14 @@
  * (ObjPick, with the divider's columns taken off mode_click's x) and makes
  * it the active one, whose wires then show in the highlight colour.
  *
+ * Idle over the 3D view, with paint on for it, the brush ring shows the
+ * brush's footprint on the model: clipped at its edge, none off it.
+ *
  * With OBJPAINT_PNG_DIR set in the environment the tests write
- * objpaint_3d_proxy.png, objpaint_3d_split.png and objpaint_3d_pick.png
- * there: the screen in the proxy layout, in the split layout, and in the
- * split layout with the picked part highlighted. */
+ * objpaint_3d_proxy.png, objpaint_3d_split.png, objpaint_3d_pick.png and
+ * objpaint_3d_ring.png there: the screen in the proxy layout, in the split
+ * layout, in the split layout with the picked part highlighted, and with
+ * the brush ring over the model's right edge. */
 
 #define INPUT_INTERNALS
 #include "minunit.h"
@@ -28,6 +32,7 @@
 #include <SDL3/SDL.h>
 #include <poco/poco.h>
 
+#include "brush.h"
 #include "errcodes.h"
 #include "golden_frame.h"
 #include "input.h"
@@ -537,6 +542,120 @@ MU_TEST(ctrl_click_in_the_split_3d_view_picks_the_part_under_the_click)
 }
 
 /*----------------------------------------------------------------------------
+ * The brush ring
+ *--------------------------------------------------------------------------*/
+
+/* The cursor at window point x, y of the proxy view, idle; the ring
+ * tracked there. */
+static int ring_at(Wndo* p, int x, int y, int* xy, int capacity)
+{
+	icb.sx = (SHORT)(p->behind.x + x);
+	icb.sy = (SHORT)(p->behind.y + y);
+	icb.state = 0;
+	smode_views_track_ring();
+	return smode_view_ring(xy, capacity);
+}
+
+static int ring_xy[2 * (32 * 32 + 1)];
+
+static double ms_since(clock_t t0, int n);
+
+static void body_ring(PocoActivation* activation)
+{
+	enum { CAP = 32 * 32 + 1, N = 200 };
+
+	Wndo* p;
+	int x, w, h, n, i, edge, cy;
+	clock_t t0;
+	SHORT sx = icb.sx, sy = icb.sy;
+	GoldenFrame f;
+
+	(void)activation;
+	if (!open_framed() || (p = smode_view_wndo(SMODE_VIEW_PROXY)) == NULL) {
+		return;
+	}
+	w = p->width;
+	h = p->height;
+	cy = h / 2;
+	smode_set_paint(SMODE_VIEW_PROXY, true);
+	/* the model's right edge on the middle row, wires off */
+	smode_dispatch_menu(6);
+	smode_drain();
+	for (x = w - 1; x > 2 && proxy_px(x, cy) == proxy_px(w - 1, cy); x--) {
+	}
+	edge = x;
+	seen.n[0] = edge;
+	/* a 17 x 17 round brush centred on the edge (the quad's corner, seen
+	 * from the default camera): clipped there */
+	n = ring_at(p, edge, cy, ring_xy, CAP);
+	seen.n[1] = n;
+	for (i = 0; i < n; i++) {
+		int rx = ring_xy[2 * i], ry = ring_xy[2 * i + 1];
+		uint32_t bg = proxy_px(w - 1, ry); /* the gradient on that row */
+
+		/* nothing on the background, and the cut along the silhouette */
+		seen.n[2] += rx > edge || proxy_px(rx, ry) == bg;
+		seen.n[3] += proxy_px(rx - 1, ry) == bg || proxy_px(rx + 1, ry) == bg ||
+					 (ry > 0 && proxy_px(rx, ry - 1) == proxy_px(w - 1, ry - 1)) ||
+					 (ry + 1 < h && proxy_px(rx, ry + 1) == proxy_px(w - 1, ry + 1));
+	}
+	dump_png("objpaint_3d_ring");
+	/* shown in the contrast colour of the picture under it */
+	memset(&f, 0, sizeof(f));
+	if (golden_capture_screen(&f) == 0) {
+		for (i = 0; i < n; i++) {
+			size_t at = (size_t)(p->behind.y + ring_xy[2 * i + 1]) * f.width +
+						(size_t)(p->behind.x + ring_xy[2 * i]);
+			uint32_t c = ((uint32_t)f.rgb[3 * at] << 16) | ((uint32_t)f.rgb[3 * at + 1] << 8) |
+						 f.rgb[3 * at + 2];
+
+			seen.n[4] += c != pj_present_ring_contrast(
+								  proxy_px(ring_xy[2 * i], ring_xy[2 * i + 1]));
+		}
+		golden_frame_free(&f);
+	}
+	/* wholly on the model: a bigger ring, all of it */
+	seen.n[5] = ring_at(p, 2 + (w - 2) / 2, cy, ring_xy, CAP);
+	/* on the gradient: none */
+	seen.n[6] = ring_at(p, w - 3, 3, ring_xy, CAP);
+	/* the cost of a footprint at a moving cursor */
+	t0 = clock();
+	for (i = 0; i < N; i++) {
+		ring_at(p, 2 + (w - 2) / 2 + (i & 7), cy, NULL, 0);
+	}
+	printf("brush ring footprint (17 x 17 brush, real module): %.4f ms per cursor move\n",
+		   ms_since(t0, N));
+	icb.sx = sx;
+	icb.sy = sy;
+	smode_views_track_ring();
+	seen.ok[2] = true;
+}
+
+MU_TEST(ring_on_the_real_module_is_clipped_at_the_model_edge)
+{
+	SHORT use = vs.use_brush, type = vs.pen_brush_type, size = vs.circle_brush_size;
+
+	mu_check(begin());
+	memset(&seen, 0, sizeof(seen));
+	vs.use_brush = 1;
+	vs.circle_brush_size = 16;
+	set_brush_type(CIRCLE_BRUSH);
+	run_script(body_ring, SMODE_LAYOUT_SPLIT, 0);
+	vs.use_brush = use;
+	vs.circle_brush_size = size;
+	set_brush_type(type);
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(seen.ok[2]);
+	mu_check(seen.n[0] > 2);
+	mu_check(seen.n[1] > 0);
+	mu_assert_int_eq(0, seen.n[2]);
+	mu_check(seen.n[3] >= 5); /* the cut along the model's silhouette */
+	mu_assert_int_eq(0, seen.n[4]);
+	mu_check(seen.n[5] > seen.n[1]);
+	mu_assert_int_eq(0, seen.n[6]);
+}
+
+/*----------------------------------------------------------------------------
  * Layout switches
  *--------------------------------------------------------------------------*/
 
@@ -722,6 +841,7 @@ MU_TEST_SUITE(objpaint_3d_suite)
 	MU_RUN_TEST(proxy_layout_shows_the_rasterized_model_over_the_whole_screen);
 	MU_RUN_TEST(painting_in_the_2d_view_refreshes_the_3d_picture_within_one_waitask_tick);
 	MU_RUN_TEST(ctrl_click_in_the_split_3d_view_picks_the_part_under_the_click);
+	MU_RUN_TEST(ring_on_the_real_module_is_clipped_at_the_model_edge);
 	MU_RUN_TEST(layout_switch_between_texture_proxy_and_split_keeps_camera_and_zoom);
 	MU_RUN_TEST(split_drain_cost_is_reported);
 }

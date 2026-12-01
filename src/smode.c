@@ -258,6 +258,11 @@ void smode_set_in_tool(bool in_tool)
 	session.in_tool = session.open && in_tool;
 }
 
+bool smode_in_tool(void)
+{
+	return session.in_tool;
+}
+
 /*----------------------------------------------------------------------------
  * Callbacks
  *--------------------------------------------------------------------------*/

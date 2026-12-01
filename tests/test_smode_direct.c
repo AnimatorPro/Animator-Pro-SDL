@@ -181,6 +181,48 @@ MU_TEST(view_layer_leaves_pixels_its_window_does_not_own)
 	mu_check(s_out[at + 1] == (OPAQUE | v_direct[2 * VW + 8]));
 }
 
+/* The ring in the contrast colour: white over a dark picture, black over
+ * a light one, chosen per pixel at compose time from direct; direct, the
+ * index plane and ref are only read. */
+MU_TEST(ring_colour_flips_to_black_over_a_light_picture)
+{
+	static const Pj_present_ring_px ring[3] = {{2, 1, PJ_PRESENT_RING_CONTRAST},
+											   {3, 1, PJ_PRESENT_RING_CONTRAST},
+											   {4, 1, PJ_PRESENT_RING_CONTRAST}};
+	uint8_t index_before[SW * SH], ref_before[VW * VH];
+	uint32_t direct_before[VW * VH];
+
+	v_direct[VW + 2] = 0x202020u; /* dark */
+	v_direct[VW + 3] = 0xE0E0E0u; /* light */
+	v_direct[VW + 4] = 0x00FF00u; /* green is light too (luma 150) */
+	memcpy(index_before, s_index, sizeof(s_index));
+	memcpy(ref_before, v_ref, sizeof(v_ref));
+	memcpy(direct_before, v_direct, sizeof(v_direct));
+	uview.ring = ring;
+	uview.ring_count = 3;
+	unit_compose();
+	mu_check(s_out[(VY + 1) * SW + VX + 2] == 0xFFFFFFFFu);
+	mu_check(s_out[(VY + 1) * SW + VX + 3] == 0xFF000000u);
+	mu_check(s_out[(VY + 1) * SW + VX + 4] == 0xFF000000u);
+	/* the picture changes under a ring that stays: so does its colour */
+	v_direct[VW + 2] = 0xF0F0F0u;
+	v_direct[VW + 3] = 0x000080u;
+	unit_compose();
+	mu_check(s_out[(VY + 1) * SW + VX + 2] == 0xFF000000u);
+	mu_check(s_out[(VY + 1) * SW + VX + 3] == 0xFFFFFFFFu);
+	v_direct[VW + 2] = direct_before[VW + 2];
+	v_direct[VW + 3] = direct_before[VW + 3];
+	mu_check(memcmp(index_before, s_index, sizeof(s_index)) == 0);
+	mu_check(memcmp(ref_before, v_ref, sizeof(v_ref)) == 0);
+	mu_check(memcmp(direct_before, v_direct, sizeof(v_direct)) == 0);
+	/* the threshold: luma 128 is light */
+	mu_check(pj_present_ring_contrast(0x808080u) == 0x000000u);
+	mu_check(pj_present_ring_contrast(0x7F7F7Fu) == 0xFFFFFFu);
+	mu_check(pj_present_ring_contrast(0xFF000000u) == 0xFFFFFFu); /* alpha byte ignored */
+	uview.ring = NULL;
+	uview.ring_count = 0;
+}
+
 /* Move the view to x, y and make its ref the indices under it. */
 static void move_view(int x, int y)
 {
@@ -241,8 +283,18 @@ MU_TEST(view_layer_run_as_a_layer_gives_the_same_picture)
 	mu_check(s_out[(VY + 4) * SW + VX + 5] == 0xFFFFFFFFu);
 }
 
+enum { RING_N = 32 * 32 + 1 };
+static Pj_present_ring_px cost_ring[RING_N];
+
+static void cost_visible_row(void* data, int vy, uint8_t* out)
+{
+	(void)data;
+	(void)vy;
+	memset(out, 1, 1920);
+}
+
 /* Not a check: prints the cost of one 1920x1080 present with a view layer
- * covering the screen, for the record. */
+ * covering the screen, without and with a brush ring, for the record. */
 MU_TEST(present_cost_with_a_view_layer_at_1920x1080_is_reported)
 {
 	enum { CW = 1920, CH = 1080, N = 30 };
@@ -275,11 +327,27 @@ MU_TEST(present_cost_with_a_view_layer_at_1920x1080_is_reported)
 		big.row = row;
 		big.visible_row = NULL;
 		mu_check(pj_present_add_view(&big) == 0);
-		for (pass = 0; pass < 2; pass++) {
+		for (pass = 0; pass < 4; pass++) {
 			if (pass == 1) {
 				/* the picture everywhere: nothing painted, no UI pixels */
 				memcpy(ref, ix, (size_t)CW * CH);
 				memset(cl, PJ_CLASS_PIC, (size_t)CW * CH);
+			}
+			if (pass == 2) {
+				/* the window's visibility asked per row, as a view has it */
+				big.visible_row = cost_visible_row;
+			}
+			if (pass == 3) {
+				/* and a brush ring at its largest: every pixel of a 32 x 32
+				 * brush plus the dot, in the contrast colour */
+				for (i = 0; i < RING_N - 1; i++) {
+					cost_ring[i].x = 900 + (int)(i % 32);
+					cost_ring[i].y = 500 + (int)(i / 32);
+					cost_ring[i].rgb = PJ_PRESENT_RING_CONTRAST;
+				}
+				cost_ring[RING_N - 1] = cost_ring[16 * 32 + 16];
+				big.ring = cost_ring;
+				big.ring_count = RING_N;
 			}
 			t0 = clock();
 			for (n = 0; n < N; n++) {
@@ -287,10 +355,14 @@ MU_TEST(present_cost_with_a_view_layer_at_1920x1080_is_reported)
 			}
 			t1 = clock();
 			printf("present 1920x1080 with class plane and a full-screen view layer, %s: %.2f ms\n",
-				   pass == 0 ? "half painted, half UI" : "all picture",
+				   pass == 0   ? "half painted, half UI"
+				   : pass == 1 ? "all picture"
+				   : pass == 2 ? "all picture, visible_row"
+							   : "all picture, visible_row, 1025-pixel brush ring",
 				   (double)(t1 - t0) * 1000.0 / CLOCKS_PER_SEC / N);
 		}
 		mu_check(out[0] == (OPAQUE | direct[0]));
+		mu_check(out[516 * CW + 916] == (OPAQUE | pj_present_ring_contrast(direct[516 * CW + 916])));
 		pj_present_remove_view(&big);
 	}
 	free(ix);
@@ -307,6 +379,7 @@ MU_TEST_SUITE(direct_unit_suite)
 	MU_RUN_TEST(view_pixel_differing_from_ref_presents_palette_colour);
 	MU_RUN_TEST(ui_class_pixel_over_a_view_presents_ui_colour_whatever_its_index);
 	MU_RUN_TEST(view_layer_leaves_pixels_its_window_does_not_own);
+	MU_RUN_TEST(ring_colour_flips_to_black_over_a_light_picture);
 	MU_RUN_TEST(view_layer_clips_to_the_frame);
 	MU_RUN_TEST(view_layer_run_as_a_layer_gives_the_same_picture);
 	MU_RUN_TEST(present_cost_with_a_view_layer_at_1920x1080_is_reported);

@@ -11,16 +11,19 @@
  * in it goes to mode_click.  In the split layout its first two columns are
  * the divider, which the host draws; the module renders right of them.
  * While it is open a wait task re-renders it during a stroke in the texture
- * view, so the paint shows on the model as it goes on.
+ * view, so the paint shows on the model as it goes on.  Idle over it, the
+ * brush ring shows where the current brush would paint (smode.h).
  *
  * What a view shows is its true-colour picture (direct), composited by the
  * presentation loop over the window's indices: where the window still
  * holds the indices the picture was rendered over (ref), the picture
  * shows; where paint has changed them since, the palette does (present.h). */
 
+#define INPUT_INTERNALS /* icb.mcurs_up: is the cursor drawn */
 #include <string.h>
 
 #include "ani_poco_services.h"
+#include "brush.h"
 #include "errcodes.h"
 #include "input.h"
 #include "jimk.h"
@@ -59,6 +62,24 @@ static struct {
 	Wndo* w[SMODE_VIEW_COUNT];
 	View_picture pic[SMODE_VIEW_COUNT];
 } views;
+
+/* The brush ring over the proxy view, its points in the window's
+ * coordinates, and what it was asked for. */
+#define RING_CAP (BRUSH_MAX_WIDTH * BRUSH_MAX_HEIGHT + 1)
+#define RING_BRUSH (BRUSH_MAX_WIDTH * BRUSH_MAX_HEIGHT)
+
+static struct {
+	Pj_present_ring_px px[RING_CAP];
+	Short_xy pts[RING_CAP];
+	int count;
+	bool valid;              /* px is the footprint of what follows */
+	int x, y;                /* the cursor, window coordinates */
+	unsigned long pic;       /* the picture it was taken on */
+	UBYTE brush[RING_BRUSH]; /* the brush, rows bw apart */
+	int bw, bh, cx, cy;
+} ring;
+
+static unsigned long proxy_pic; /* bumped by every proxy picture */
 
 /* The native view service: the module's ops, and what the next drain is to
  * tell it. */
@@ -234,6 +255,9 @@ static void render_module(int view)
 		txp = &tx;
 	}
 	svc.ops->render(svc.ud, view, view, &out, txp, 0);
+	if (view == SMODE_VIEW_PROXY) {
+		proxy_pic++;
+	}
 }
 
 /* The divider: the proxy view's first columns, in the split layout. */
@@ -489,7 +513,177 @@ static int live_refresh_task(Waitask* wt)
 {
 	(void)wt;
 	smode_views_live_refresh(pj_clock_1000());
+	/* the picture may have changed, or the cursor left the view */
+	smode_views_track_ring();
 	return 0; /* stay */
+}
+
+/*----------------------------------------------------------------------------
+ * The brush ring
+ *--------------------------------------------------------------------------*/
+
+static void ring_cursor_show(Cursorhdr* ch);
+static void ring_cursor_hide(Cursorhdr* ch);
+
+/* The proxy view's cursor: the screen's, or none over a ring. */
+static Cursorhdr ring_cursor = {ring_cursor_show, ring_cursor_hide, ring_cursor_show};
+
+static Cursorhdr* plain_cursor(void)
+{
+	return vb.screen != NULL ? vb.screen->cursor : NULL;
+}
+
+static void ring_cursor_show(Cursorhdr* ch)
+{
+	Cursorhdr* plain = plain_cursor();
+
+	(void)ch;
+	smode_views_track_ring();
+	if (ring.count > 0) {
+		pj_present_set_cursor_sprite(NULL, 0, 0, 0, 0, 0, 0, 0);
+	} else if (plain != NULL && plain != &ring_cursor && plain->showit != NULL) {
+		plain->showit(plain);
+	}
+}
+
+static void ring_set(int count)
+{
+	View_picture* p = &views.pic[SMODE_VIEW_PROXY];
+
+	ring.count = count;
+	p->pv.ring = count > 0 ? ring.px : NULL;
+	p->pv.ring_count = count;
+}
+
+static void ring_clear(void)
+{
+	ring.valid = false;
+	ring_set(0);
+}
+
+/* Hidden with the cursor: a pen-down is coming, or the cursor went to
+ * another window. */
+static void ring_cursor_hide(Cursorhdr* ch)
+{
+	Cursorhdr* plain = plain_cursor();
+
+	(void)ch;
+	ring_clear();
+	if (plain != NULL && plain != &ring_cursor && plain->hideit != NULL) {
+		plain->hideit(plain);
+	} else {
+		pj_present_set_cursor_sprite(NULL, 0, 0, 0, 0, 0, 0, 0);
+	}
+}
+
+/* The proxy view's procmouse: the cursor moved over it. */
+static void proxy_procmouse(void)
+{
+	smode_views_track_ring();
+}
+
+/* The brush a stamp would use, as render_brush reads it, into ring's
+ * brush fields; false if it is what they hold already. */
+static bool ring_take_brush(void)
+{
+	UBYTE b[RING_BRUSH];
+	int bw = 1, bh = 1, cx = 0, cy = 0, y;
+	const Rbrush* rb = vl.brush;
+
+	b[0] = 1;
+	if (vs.use_brush && rb != NULL && rb->rast != NULL && rb->width > 0 && rb->height > 0) {
+		const UBYTE* plane = rb->rast->bm.bp[0];
+		int bpr = rb->rast->bm.bpr;
+
+		bw = rb->width < BRUSH_MAX_WIDTH ? rb->width : BRUSH_MAX_WIDTH;
+		bh = rb->height < BRUSH_MAX_HEIGHT ? rb->height : BRUSH_MAX_HEIGHT;
+		cx = rb->cent.x;
+		cy = rb->cent.y;
+		for (y = 0; y < bh; y++) {
+			memcpy(b + (size_t)y * bw, plane + (size_t)y * bpr, (size_t)bw);
+		}
+	}
+	if (bw == ring.bw && bh == ring.bh && cx == ring.cx && cy == ring.cy &&
+		memcmp(b, ring.brush, (size_t)bw * bh) == 0) {
+		return false;
+	}
+	memcpy(ring.brush, b, (size_t)bw * bh);
+	ring.bw = bw;
+	ring.bh = bh;
+	ring.cx = cx;
+	ring.cy = cy;
+	return true;
+}
+
+/* The cursor's point in the proxy view's window if the ring is to show
+ * there. */
+static bool ring_wanted(int* x, int* y)
+{
+	Wndo* w = views.w[SMODE_VIEW_PROXY];
+
+	if (w == NULL || views.pic[SMODE_VIEW_PROXY].direct == NULL || svc.ops == NULL ||
+		svc.ops->brush_footprint == NULL || !views.paint[SMODE_VIEW_PROXY] || smode_in_tool() ||
+		smode_in_callback() || vl.hide_brush || (icb.state & (MBPEN | MBRIGHT)) != 0 ||
+		!mouseon_wndo(w)) {
+		return false;
+	}
+	*x = icb.sx - w->behind.x;
+	*y = icb.sy - w->behind.y;
+	return *x >= views.divider;
+}
+
+void smode_views_track_ring(void)
+{
+	int x, y, n, i, before = ring.count;
+	bool brush_new;
+
+	if (!ring_wanted(&x, &y)) {
+		ring_clear();
+	} else {
+		brush_new = ring_take_brush();
+		if (!ring.valid || brush_new || x != ring.x || y != ring.y || ring.pic != proxy_pic) {
+			/* the module's picture starts right of the divider */
+			n = svc.ops->brush_footprint(svc.ud, SMODE_VIEW_PROXY, x - views.divider, y,
+										 ring.brush, ring.bw, ring.bh, ring.cx, ring.cy,
+										 ring.pts, RING_CAP);
+			if (n < 0) {
+				n = 0;
+			}
+			if (n > RING_CAP) {
+				n = RING_CAP;
+			}
+			for (i = 0; i < n; i++) {
+				ring.px[i].x = ring.pts[i].x + views.divider;
+				ring.px[i].y = ring.pts[i].y;
+				ring.px[i].rgb = PJ_PRESENT_RING_CONTRAST;
+			}
+			ring_set(n);
+			ring.valid = true;
+			ring.x = x;
+			ring.y = y;
+			ring.pic = proxy_pic;
+		}
+	}
+	/* a ring appearing or going changes the sprite under the cursor */
+	if ((before > 0) != (ring.count > 0) && icb.curs == &ring_cursor && icb.mset.on &&
+		icb.mcurs_up > 0) {
+		if (ring.count > 0) {
+			pj_present_set_cursor_sprite(NULL, 0, 0, 0, 0, 0, 0, 0);
+		} else if (plain_cursor() != NULL && plain_cursor()->showit != NULL) {
+			plain_cursor()->showit(plain_cursor());
+		}
+	}
+}
+
+int smode_view_ring(int* xy, int capacity)
+{
+	int i;
+
+	for (i = 0; xy != NULL && i < ring.count && i < capacity; i++) {
+		xy[2 * i] = ring.px[i].x;
+		xy[2 * i + 1] = ring.px[i].y;
+	}
+	return ring.count;
 }
 
 Errcode smode_view_buffers(int view, uint32_t** direct, UBYTE** ref)
@@ -609,16 +803,18 @@ static Errcode open_proxy_view(const Rectangle* r, int divider)
 	Wndo* w;
 	Errcode err;
 
-	if ((err = open_view_wndo(&w, r, NULL)) < Success) {
+	if ((err = open_view_wndo(&w, r, &ring_cursor)) < Success) {
 		return err;
 	}
 	w->ioflags = MBPEN;
 	w->doit = smode_proxy_doit;
+	w->procmouse = proxy_procmouse;
 	pj_class_push(PJ_CLASS_PIC);
 	pj_set_rast(w, PROXY_FILL);
 	pj_class_pop();
 	views.w[SMODE_VIEW_PROXY] = w;
 	views.divider = divider;
+	memset(&ring, 0, sizeof(ring));
 	if ((err = alloc_picture(SMODE_VIEW_PROXY)) < Success) {
 		close_wndo(w);
 		views.w[SMODE_VIEW_PROXY] = NULL;
@@ -640,6 +836,7 @@ static void close_views(void)
 		rem_waitask(&views.live);
 	}
 	views.divider = 0;
+	memset(&ring, 0, sizeof(ring));
 	detach_texture();
 	for (i = 0; i < SMODE_VIEW_COUNT; ++i) {
 		free_picture(i);
@@ -857,6 +1054,8 @@ int smode_proxy_doit(void* wndo)
 	if (w == NULL || w != views.w[SMODE_VIEW_PROXY]) {
 		return 0;
 	}
+	/* no ring while the script has the pen: a navigation drag */
+	ring_clear();
 	click_to_script(SMODE_VIEW_PROXY, w, smode_modifiers());
 	return 1;
 }

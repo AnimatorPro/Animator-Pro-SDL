@@ -320,8 +320,9 @@ void smode_views_refresh(void);
  *
  * Ops are plain C calls, made at any time (inside a callback too) and never
  * into Poco.  No op is handed display colours to interpret, and none reads
- * direct back.  stroke_begin, stroke_bake, render_index, pick_index and
- * brush_footprint are declared here and called by the 3D painting work. */
+ * direct back.  brush_footprint gives the brush ring (below); stroke_begin,
+ * stroke_bake, render_index and pick_index are declared here and called by
+ * the 3D painting work. */
 #define SMODE_VIEW_SERVICE_NAME "ani.mode.view"
 #define SMODE_VIEW_SERVICE_ABI 1u
 
@@ -412,6 +413,26 @@ void smode_views_drain(unsigned dirty);
 #define SMODE_LIVE_REFRESH_MS 33
 bool smode_views_live_refresh(long now);
 
+/* The brush ring (design 7.2a): the footprint on the model of the brush
+ * a stamp at the cursor would paint, drawn by the presentation loop over
+ * the proxy view's picture in the contrast colour (white, black over a
+ * light picture).  It is shown while the cursor is over a part of the
+ * proxy view its window owns, right of the divider, no button is down, no
+ * tool or callback runs, paint is on for the proxy view and the module
+ * has a brush_footprint op; the footprint is asked again when the
+ * position, the brush (vl.brush, one pixel with vs.use_brush off) or the
+ * picture changes.  Nothing is written to the window, ref or direct.
+ * Where the footprint is empty the cursor sprite is the screen's cursor;
+ * where there is a ring there is no sprite.
+ *
+ * smode_views_track_ring updates it for the cursor now: the proxy view's
+ * procmouse, its cursor and the live refresh's wait task call it.
+ * smode_view_ring copies up to capacity of its points as x, y pairs in the
+ * proxy window's coordinates into xy (may be NULL) and returns how many
+ * there are. */
+void smode_views_track_ring(void);
+int smode_view_ring(int* xy, int capacity);
+
 /* GetModifiers(): SMODE_SHIFT | SMODE_CTRL | SMODE_ALT of the current
  * input. */
 int smode_modifiers(void);
@@ -434,6 +455,7 @@ void smode_views_end(void);
 /* While the host runs a pen tool in a view no callback is made: host
  * events only set dirty bits, drained once the tool returns. */
 void smode_set_in_tool(bool in_tool);
+bool smode_in_tool(void);
 
 /* The panel (smodedat.c): Tween's row of standard controls, then up to
  * SMODE_PANEL_BUTTONS script buttons and a status line.  Labels come from

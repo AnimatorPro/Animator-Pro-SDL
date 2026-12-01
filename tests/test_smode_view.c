@@ -29,6 +29,7 @@
 #include "mask.h"
 #include "menus.h"
 #include "present.h"
+#include "brush.h"
 #include "options.h"
 #include "pentools.h"
 #include "ptrmacro.h"
@@ -2021,6 +2022,473 @@ MU_TEST(pen_down_in_proxy_view_reaches_mode_click)
 	mu_assert_int_eq(0, in.cmods);
 }
 
+/*----------------------------------------------------------------------------
+ * The brush ring over the proxy view (design 7.2a), on fake ops whose
+ * footprint is the brush stamp left of a model edge in the picture
+ *--------------------------------------------------------------------------*/
+
+static struct {
+	int calls;
+	int view, x, y, bw, bh, cx, cy, set;
+	int edge; /* picture x from which there is no model */
+} fring;
+
+static int fake_footprint(void* ud, int view, int x, int y, const UBYTE* brush, int bw, int bh,
+						  int cx, int cy, Short_xy* out, int capacity)
+{
+	int bx, by, n = 0;
+
+	(void)ud;
+	fring.calls++;
+	fring.view = view;
+	fring.x = x;
+	fring.y = y;
+	fring.bw = bw;
+	fring.bh = bh;
+	fring.cx = cx;
+	fring.cy = cy;
+	fring.set = 0;
+	for (by = 0; by < bh; by++) {
+		for (bx = 0; bx < bw; bx++) {
+			if (brush[by * bw + bx] == 0) {
+				continue;
+			}
+			fring.set++;
+			if (x - cx + bx < fring.edge && n < capacity) {
+				out[n].x = (SHORT)(x - cx + bx);
+				out[n].y = (SHORT)(y - cy + by);
+				n++;
+			}
+		}
+	}
+	return n;
+}
+
+static const AniModeViewOps fake_ring_ops = {
+	fake_render, NULL, NULL, NULL, NULL, fake_footprint, fake_texture_changed, fake_frame_changed,
+};
+
+static struct {
+	SHORT use_brush, type, circle, square;
+	bool saved;
+} brush_saved;
+
+static void save_brush(void)
+{
+	brush_saved.use_brush = vs.use_brush;
+	brush_saved.type = vs.pen_brush_type;
+	brush_saved.circle = vs.circle_brush_size;
+	brush_saved.square = vs.square_brush_size;
+	brush_saved.saved = true;
+	vs.use_brush = 1;
+	vs.circle_brush_size = 4; /* 5 x 5 */
+	set_brush_type(CIRCLE_BRUSH);
+}
+
+static void restore_brush(void)
+{
+	if (!brush_saved.saved) {
+		return;
+	}
+	vs.use_brush = brush_saved.use_brush;
+	vs.circle_brush_size = brush_saved.circle;
+	vs.square_brush_size = brush_saved.square;
+	set_brush_type(brush_saved.type);
+	brush_saved.saved = false;
+}
+
+/* The ring session: SPLIT with the fake ring ops and paint on for the
+ * proxy view; on_x, on_y a screen point on the model, off_x off it, both
+ * where the proxy view is the top window; the model's edge 2 pixels right
+ * of the on point. */
+static struct {
+	Wndo* p;  /* only while the session is open */
+	int bx, by; /* its window's screen position */
+	int on_x, on_y, off_x;
+	int n[16];
+	bool ok[16];
+	int ring[8][2]; /* the first points of the ring at probe_ring_on */
+	unsigned long sum[3][4]; /* direct, ref, index plane, class plane */
+	int snaps;
+	int probes;
+} rs;
+
+static bool ring_session(void)
+{
+	const AniModeViewService* svc;
+	Wndo* p;
+	int x, y;
+
+	set_global_int("start_layout", SMODE_LAYOUT_SPLIT);
+	set_global_int("start_scale", 2);
+	body_begin = smode_begin(act);
+	if (body_begin < Success || (p = proxyview()) == NULL || (svc = view_service()) == NULL ||
+		svc->set_ops(&fake_ring_ops, &fake_ud) < Success || !point_on(p, &x, &y) ||
+		wndo_at(x + 30, y) != p) {
+		return false;
+	}
+	smode_drain();
+	smode_set_paint(SMODE_VIEW_PROXY, true);
+	rs.p = p;
+	rs.bx = p->behind.x;
+	rs.by = p->behind.y;
+	rs.on_x = x;
+	rs.on_y = y;
+	rs.off_x = x + 30;
+	fring.edge = x - p->behind.x - SMODE_DIVIDER_COLS + 2;
+	fring.calls = 0;
+	return true;
+}
+
+static unsigned long sum_bytes(const UBYTE* b, size_t n)
+{
+	unsigned long s = 0;
+	size_t i;
+
+	for (i = 0; i < n; i++) {
+		s = s * 31u + b[i];
+	}
+	return s;
+}
+
+/* Checksums of what the ring must not write: direct, ref, and the
+ * window's index and class planes. */
+static void probe_ring_snapshot(void)
+{
+	uint32_t* direct;
+	UBYTE* ref;
+	UBYTE* row;
+	Wndo* p = rs.p;
+	unsigned long si = 0, sc = 0;
+	int y, k = rs.snaps < 3 ? rs.snaps : 2;
+
+	if (smode_view_buffers(SMODE_VIEW_PROXY, &direct, &ref) < Success ||
+		(row = malloc((size_t)p->width)) == NULL) {
+		return;
+	}
+	for (y = 0; y < p->height; y++) {
+		pj_get_hseg(p, row, 0, (Coor)y, p->width);
+		si = si * 7u + sum_bytes(row, (size_t)p->width);
+		wndo_get_class_hseg(p, row, 0, (Coor)y, p->width);
+		sc = sc * 7u + sum_bytes(row, (size_t)p->width);
+	}
+	free(row);
+	rs.sum[k][0] = sum_bytes((const UBYTE*)direct, (size_t)p->width * p->height * 4);
+	rs.sum[k][1] = sum_bytes(ref, (size_t)p->width * p->height);
+	rs.sum[k][2] = si;
+	rs.sum[k][3] = sc;
+	rs.snaps++;
+}
+
+static void probe_ring_off_start(void)
+{
+	rs.n[0] = smode_view_ring(NULL, 0);
+	probe_ring_snapshot();
+}
+
+/* Over the model: the ring, no sprite, and the screen shows it. */
+static void probe_ring_on(void)
+{
+	int xy[2 * 64];
+	uint32_t* direct;
+	UBYTE* ref;
+	GoldenFrame f;
+	int n, i, shown = 0, wrong = 0;
+	Wndo* p = rs.p;
+
+	n = smode_view_ring(xy, 64);
+	rs.n[1] = n;
+	rs.ok[0] = !pj_present_cursor_sprite_visible();
+	rs.n[2] = fring.x;
+	rs.n[3] = fring.y;
+	rs.n[4] = fring.view;
+	for (i = 0; i < n && i < 8; i++) {
+		rs.ring[i][0] = xy[2 * i];
+		rs.ring[i][1] = xy[2 * i + 1];
+	}
+	probe_ring_snapshot();
+	memset(&f, 0, sizeof(f));
+	if (smode_view_buffers(SMODE_VIEW_PROXY, &direct, &ref) >= Success &&
+		golden_capture_screen(&f) == 0) {
+		for (i = 0; i < n && i < 64; i++) {
+			int vx = xy[2 * i], vy = xy[2 * i + 1];
+
+			if (!wndo_dot_visible(p, (Coor)vx, (Coor)vy)) {
+				continue;
+			}
+			shown++;
+			wrong += screen_rgb(&f, p->behind.x + vx, p->behind.y + vy) !=
+					 pj_present_ring_contrast(direct[(size_t)vy * p->width + vx]);
+		}
+		golden_frame_free(&f);
+	}
+	rs.n[5] = shown;
+	rs.n[6] = wrong;
+}
+
+/* Off the model: no ring, and the sprite is the screen's cursor. */
+static void probe_ring_off(void)
+{
+	rs.n[7] = smode_view_ring(NULL, 0);
+	rs.ok[1] = pj_present_cursor_sprite_visible() != 0;
+	probe_ring_snapshot();
+}
+
+static void body_ring_track(PocoActivation* activation)
+{
+	int i;
+
+	(void)activation;
+	if (!ring_session()) {
+		return;
+	}
+	add_step(rs.off_x, rs.on_y, 0, 0, SDL_KMOD_NONE, NULL);
+	add_step(rs.off_x, rs.on_y, 0, 0, SDL_KMOD_NONE, probe_ring_off_start);
+	add_step(rs.on_x, rs.on_y, 0, 0, SDL_KMOD_NONE, NULL);
+	add_step(rs.on_x, rs.on_y, 0, 0, SDL_KMOD_NONE, probe_ring_on);
+	add_step(rs.off_x, rs.on_y, 0, 0, SDL_KMOD_NONE, NULL);
+	for (i = 0; i < 3; i++) {
+		add_step(rs.off_x, rs.on_y, 0, 0, SDL_KMOD_NONE, NULL);
+	}
+	add_step(rs.off_x, rs.on_y, 0, 0, SDL_KMOD_NONE, probe_ring_off);
+	run_loop(rs.off_x, rs.on_y);
+}
+
+static void run_ring_track(void)
+{
+	mu_check(begin());
+	memset(&rs, 0, sizeof(rs));
+	memset(&fring, 0, sizeof(fring));
+	save_brush();
+	run_view_script(body_ring_track);
+	restore_brush();
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(rs.p != NULL);
+}
+
+MU_TEST(ring_is_empty_off_the_model_and_cursor_sprite_shows)
+{
+	run_ring_track();
+	mu_assert_int_eq(0, rs.n[0]);
+	mu_assert_int_eq(0, rs.n[7]);
+	mu_check(rs.ok[1]);
+	/* the footprint was asked for there too, and came back empty */
+	mu_check(fring.calls >= 2);
+}
+
+MU_TEST(ring_hides_the_cursor_sprite_where_it_is_drawn)
+{
+	int i, near = 0;
+
+	run_ring_track();
+	/* a 5 x 5 round brush, 2 pixels short of the edge: 3 columns of it */
+	mu_check(rs.n[1] > 0);
+	mu_check(rs.ok[0]);
+	/* asked at the cursor, in the module's picture (right of the divider) */
+	mu_assert_int_eq(SMODE_VIEW_PROXY, rs.n[4]);
+	mu_assert_int_eq(rs.on_x - rs.bx - SMODE_DIVIDER_COLS, rs.n[2]);
+	mu_assert_int_eq(rs.on_y - rs.by, rs.n[3]);
+	/* and drawn round the cursor, in window coordinates */
+	for (i = 0; i < rs.n[1] && i < 8; i++) {
+		int dx = rs.ring[i][0] - (rs.on_x - rs.bx);
+		int dy = rs.ring[i][1] - (rs.on_y - rs.by);
+
+		near += dx >= -2 && dx <= 1 && dy >= -2 && dy <= 2;
+	}
+	mu_assert_int_eq(rs.n[1] < 8 ? rs.n[1] : 8, near);
+}
+
+MU_TEST(ring_pixels_are_composited_over_direct_and_write_no_plane)
+{
+	int k, j;
+
+	run_ring_track();
+	mu_check(rs.n[1] > 0);
+	mu_check(rs.n[5] > 0);
+	mu_assert_int_eq(0, rs.n[6]);
+	mu_assert_int_eq(3, rs.snaps);
+	/* before, with and after the ring: direct, ref and both planes alike */
+	for (k = 1; k < 3; k++) {
+		for (j = 0; j < 4; j++) {
+			mu_check(rs.sum[k][j] == rs.sum[0][j]);
+		}
+	}
+}
+
+/* The brush changes under a still cursor: the ring follows. */
+static void probe_brush_a(void)
+{
+	rs.n[0] = fring.bw;
+	rs.n[1] = fring.set;
+	rs.n[2] = smode_view_ring(NULL, 0);
+	rs.n[3] = fring.calls;
+	vs.circle_brush_size = 8; /* 9 x 9 */
+	set_brush_type(CIRCLE_BRUSH);
+}
+
+static void probe_brush_b(void)
+{
+	rs.n[4] = fring.bw;
+	rs.n[5] = fring.set;
+	rs.n[6] = smode_view_ring(NULL, 0);
+	rs.n[7] = fring.calls;
+	vs.square_brush_size = 8;
+	set_brush_type(SQUARE_BRUSH);
+}
+
+static void probe_brush_c(void)
+{
+	rs.n[8] = fring.bw;
+	rs.n[9] = fring.set;
+	rs.n[10] = smode_view_ring(NULL, 0);
+	vs.use_brush = 0;
+}
+
+static void probe_brush_d(void)
+{
+	rs.n[11] = fring.bw;
+	rs.n[12] = fring.bh;
+	rs.n[13] = smode_view_ring(NULL, 0);
+	rs.n[14] = fring.calls;
+}
+
+static void add_idle_steps(int x, int y, int n, void (*probe)(void))
+{
+	int i;
+
+	for (i = 0; i < n; i++) {
+		add_step(x, y, 0, 0, SDL_KMOD_NONE, i == n - 1 ? probe : NULL);
+	}
+}
+
+static void body_ring_brush(PocoActivation* activation)
+{
+	(void)activation;
+	if (!ring_session()) {
+		return;
+	}
+	add_step(rs.on_x, rs.on_y, 0, 0, SDL_KMOD_NONE, NULL);
+	add_idle_steps(rs.on_x, rs.on_y, 4, probe_brush_a);
+	add_idle_steps(rs.on_x, rs.on_y, 8, probe_brush_b);
+	add_idle_steps(rs.on_x, rs.on_y, 8, probe_brush_c);
+	add_idle_steps(rs.on_x, rs.on_y, 8, probe_brush_d);
+	add_idle_steps(rs.on_x, rs.on_y, 8, NULL);
+	run_loop(rs.off_x, rs.on_y);
+}
+
+MU_TEST(ring_follows_brush_size_and_shape_changes)
+{
+	mu_check(begin());
+	memset(&rs, 0, sizeof(rs));
+	memset(&fring, 0, sizeof(fring));
+	save_brush();
+	run_view_script(body_ring_brush);
+	restore_brush();
+	mu_assert_int_eq(Success, body_begin);
+	/* 5 x 5 circle */
+	mu_assert_int_eq(5, rs.n[0]);
+	mu_check(rs.n[2] > 0);
+	/* 9 x 9 circle, without the cursor moving: asked again, a bigger ring */
+	mu_assert_int_eq(9, rs.n[4]);
+	mu_check(rs.n[7] > rs.n[3]);
+	mu_check(rs.n[5] > rs.n[1]);
+	mu_check(rs.n[6] > rs.n[2]);
+	/* 9 x 9 square: more pixels than the circle */
+	mu_assert_int_eq(9, rs.n[8]);
+	mu_assert_int_eq(81, rs.n[9]);
+	mu_check(rs.n[10] > rs.n[6]);
+	/* brush off: one pixel */
+	mu_assert_int_eq(1, rs.n[11]);
+	mu_assert_int_eq(1, rs.n[12]);
+	mu_assert_int_eq(1, rs.n[13]);
+	/* and no asking while nothing changes */
+	mu_check(rs.n[14] <= rs.n[7] + 3);
+}
+
+/* A pen-down over the ring: gone for the drag (the script's mode_click
+ * has the pen) and while a tool runs; back once the button is up. */
+static void probe_nav_before(void)
+{
+	rs.n[0] = smode_view_ring(NULL, 0);
+}
+
+static void probe_nav_drag(void)
+{
+	rs.n[1] = smode_view_ring(NULL, 0);
+	rs.n[2] = global_int("clicks");
+}
+
+static void probe_nav_after(void)
+{
+	rs.n[3] = smode_view_ring(NULL, 0);
+	/* a tool running elsewhere: no ring either */
+	smode_set_in_tool(true);
+	smode_views_track_ring();
+	rs.n[4] = smode_view_ring(NULL, 0);
+	smode_set_in_tool(false);
+	smode_views_track_ring();
+	rs.n[5] = smode_view_ring(NULL, 0);
+	/* nor with paint off for the proxy view */
+	smode_set_paint(SMODE_VIEW_PROXY, false);
+	smode_views_track_ring();
+	rs.n[6] = smode_view_ring(NULL, 0);
+	rs.ok[0] = pj_present_cursor_sprite_visible() != 0;
+	smode_set_paint(SMODE_VIEW_PROXY, true);
+	smode_views_track_ring();
+	/* a drain that re-renders both views does not ask for the footprint:
+	 * the ring is the presentation's, taken at the next track */
+	rs.n[7] = fring.calls;
+	smode_invalidate(SMODE_DIRTY_FRAME);
+	smode_drain();
+	rs.n[8] = fring.calls;
+	smode_views_track_ring();
+	rs.n[9] = fring.calls;
+}
+
+static void body_ring_nav(PocoActivation* activation)
+{
+	int x, y;
+
+	(void)activation;
+	if (!ring_session()) {
+		return;
+	}
+	x = rs.on_x;
+	y = rs.on_y;
+	add_step(x, y, 0, 0, SDL_KMOD_NONE, NULL);
+	add_idle_steps(x, y, 3, probe_nav_before);
+	/* down, a drag with the button held, up */
+	add_step(x, y, MBPEN, 0, SDL_KMOD_NONE, NULL);
+	add_step(x - 1, y, MBPEN, 0, SDL_KMOD_NONE, NULL);
+	add_step(x - 2, y, MBPEN, 0, SDL_KMOD_NONE, NULL);
+	add_step(x - 3, y, MBPEN, 0, SDL_KMOD_NONE, probe_nav_drag);
+	add_step(x - 3, y, 0, 0, SDL_KMOD_NONE, NULL);
+	add_step(x - 2, y, 0, 0, SDL_KMOD_NONE, NULL);
+	add_idle_steps(x - 2, y, 4, probe_nav_after);
+	run_loop(x, y);
+}
+
+MU_TEST(ring_is_hidden_during_a_navigation_drag)
+{
+	mu_check(begin());
+	memset(&rs, 0, sizeof(rs));
+	memset(&fring, 0, sizeof(fring));
+	save_brush();
+	run_view_script(body_ring_nav);
+	restore_brush();
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(rs.n[0] > 0);
+	mu_assert_int_eq(1, rs.n[2]); /* the pen-down went to mode_click */
+	mu_assert_int_eq(0, rs.n[1]);
+	mu_check(rs.n[3] > 0);
+	mu_assert_int_eq(0, rs.n[4]);
+	mu_check(rs.n[5] > 0);
+	mu_assert_int_eq(0, rs.n[6]);
+	mu_check(rs.ok[0]);
+	mu_assert_int_eq(rs.n[7], rs.n[8]);
+	mu_assert_int_eq(rs.n[7] + 1, rs.n[9]); /* the new picture: asked again */
+}
+
 /* Live refresh: the proxy view follows texels painted in the texture view
  * while the tool is still running, at most every SMODE_LIVE_REFRESH_MS. */
 static void body_live_idle(PocoActivation* activation)
@@ -3808,6 +4276,11 @@ MU_TEST_SUITE(smode_view_suite)
 	MU_RUN_TEST(idle_proxy_view_presents_only_direct);
 	MU_RUN_TEST(pen_down_in_proxy_view_reaches_mode_click);
 	MU_RUN_TEST(live_refresh_does_not_run_when_nothing_changed);
+	MU_RUN_TEST(ring_is_empty_off_the_model_and_cursor_sprite_shows);
+	MU_RUN_TEST(ring_hides_the_cursor_sprite_where_it_is_drawn);
+	MU_RUN_TEST(ring_pixels_are_composited_over_direct_and_write_no_plane);
+	MU_RUN_TEST(ring_follows_brush_size_and_shape_changes);
+	MU_RUN_TEST(ring_is_hidden_during_a_navigation_drag);
 #ifdef OBJPAINT_POE
 	MU_RUN_TEST(objpaint_registers_view_ops_when_the_service_exists);
 #endif

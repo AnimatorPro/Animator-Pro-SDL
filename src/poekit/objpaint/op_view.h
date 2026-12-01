@@ -101,6 +101,17 @@ bool op_view_set_active_part(OpView* v, const OpModel* m, int kind, int ix);
  * columns. */
 int op_view_pick(const OpView* v, const OpModel* m, int x, int y, int kind);
 
+/* brush_footprint (design 7.2a): the pixels of the 3D view's last render
+ * a brush stamped with its centre (cx, cy) at pixel (x, y) would paint:
+ * brush bytes that are non-zero (bw x bh, rows bw apart) landing on a
+ * triangle that sampled the active texture.  Writes the outline of that
+ * set (set pixels with a 4-neighbour outside it) and then, unless it is
+ * already there, the centre pixel (x, y), as view coordinates, up to
+ * capacity points; returns the count.  0 when the set is empty, with no
+ * render or no active texture. */
+int op_view_brush_footprint(const OpView* v, const OpModel* m, int x, int y, const uint8_t* brush,
+							int bw, int bh, int cx, int cy, Short_xy* out, int capacity);
+
 /* ObjGetState / ObjSetState: the view options and the camera as one line
  * of "key=value" words, "wire=1 wire_rgb=dcdcdc dot_rgb=ff0000
  * surround_rgb=303030 backfaces=0 affine=0 grad_top=87ceeb

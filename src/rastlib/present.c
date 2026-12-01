@@ -241,14 +241,22 @@ static int view_clip(const Pj_present_view* v, int w, int h, int* x0, int* x1, i
 	return *x0 < *x1 && *y0 < *y1;
 }
 
+uint32_t pj_present_ring_contrast(uint32_t under)
+{
+	uint32_t luma = ((under >> 16) & 0xFFu) * 299u + ((under >> 8) & 0xFFu) * 587u +
+					(under & 0xFFu) * 114u;
+
+	return luma >= 128u * 1000u ? 0x000000u : 0xFFFFFFu;
+}
+
 /* The ring of v, over the picture only. */
 static void view_ring(Pj_present_view* v, const Pj_present_frame* f, int x0, int x1, int y0, int y1)
 {
-	int i;
+	const uint8_t* vis = NULL;
+	int i, vis_y = -1;
 
 	for (i = 0; i < v->ring_count; i++) {
 		const Pj_present_ring_px* r = &v->ring[i];
-		const uint8_t* vis;
 		size_t sx, sy;
 
 		if (r->x < x0 || r->x >= x1 || r->y < y0 || r->y >= y1) {
@@ -256,11 +264,20 @@ static void view_ring(Pj_present_view* v, const Pj_present_frame* f, int x0, int
 		}
 		sx = (size_t)(v->x + r->x);
 		sy = (size_t)(v->y + r->y);
-		vis = view_visible(v, r->y);
+		/* a ring comes row by row: one visibility row per row */
+		if (r->y != vis_y) {
+			vis = view_visible(v, r->y);
+			vis_y = r->y;
+		}
 		if ((vis == NULL || vis[r->x]) &&
 			(f->cls == NULL || !(f->cls[sy * f->cls_pitch + sx] & 1)) &&
 			f->index[sy * f->index_pitch + sx] == v->ref[(size_t)r->y * v->w + r->x]) {
-			f->out[sy * f->out_pitch + sx] = OPAQUE | r->rgb;
+			uint32_t rgb = r->rgb;
+
+			if (rgb & PJ_PRESENT_RING_CONTRAST) {
+				rgb = pj_present_ring_contrast(v->direct[(size_t)r->y * v->w + r->x]);
+			}
+			f->out[sy * f->out_pitch + sx] = OPAQUE | (rgb & 0xFFFFFFu);
 		}
 	}
 }
@@ -367,6 +384,11 @@ void pj_present_set_cursor_sprite(const uint8_t* image, int w, int h, int hot_x,
 	sprite.x = x - hot_x;
 	sprite.y = y - hot_y;
 	sprite.visible = visible && image != NULL && w > 0 && h > 0;
+}
+
+int pj_present_cursor_sprite_visible(void)
+{
+	return sprite.visible;
 }
 
 static void draw_sprite(uint32_t* out, int out_pitch, int w, int h)

@@ -73,6 +73,82 @@ int op_view_pick(const OpView* v, const OpModel* m, int x, int y, int kind)
 	return kind == OBJ_PART_GROUP ? (int)t->part : (int)t->material;
 }
 
+/* Pixel (px, py) of r shows a triangle that sampled the active texture. */
+static bool paintable(const OpView* v, const OpModel* m, int px, int py)
+{
+	const OpRaster* r = v->raster;
+	size_t i;
+	uint32_t it;
+	const OpRasterPlane* p;
+
+	if (px < 0 || py < 0 || px >= r->w || py >= r->h) {
+		return false;
+	}
+	i = (size_t)py * (size_t)r->w + (size_t)px;
+	it = r->item[i];
+	if (it == 0 || it - 1 >= m->tri_count || r->texel[i * 2] == OP_RASTER_NO_TEXEL) {
+		return false;
+	}
+	p = &r->planes[it - 1];
+	return p->valid && p->texture >= 0 && p->texture == v->active;
+}
+
+/* Brush cells up to this many are marked on the stack. */
+#define FOOT_STACK 4096
+
+int op_view_brush_footprint(const OpView* v, const OpModel* m, int x, int y, const uint8_t* brush,
+							int bw, int bh, int cx, int cy, Short_xy* out, int capacity)
+{
+	const OpRaster* r = v->raster;
+	uint8_t stack_set[FOOT_STACK];
+	uint8_t* set = stack_set;
+	size_t cells;
+	int bx, by, n = 0, any = 0, centre = 0;
+
+	if (r == NULL || r->item == NULL || r->texel == NULL || r->planes == NULL ||
+		r->plane_count != m->tri_count || v->active < 0 || brush == NULL || bw <= 0 ||
+		bh <= 0 || out == NULL || capacity <= 0) {
+		return 0;
+	}
+	cells = (size_t)bw * (size_t)bh;
+	if (cells > FOOT_STACK && (set = (uint8_t*)malloc(cells)) == NULL) {
+		return 0;
+	}
+	x -= cx;
+	y -= cy;
+	for (by = 0; by < bh; by++) {
+		for (bx = 0; bx < bw; bx++) {
+			size_t i = (size_t)by * (size_t)bw + (size_t)bx;
+
+			set[i] = (uint8_t)(brush[i] != 0 && paintable(v, m, x + bx, y + by));
+			any |= set[i];
+		}
+	}
+	for (by = 0; any && by < bh; by++) {
+		for (bx = 0; bx < bw && n < capacity; bx++) {
+			const uint8_t* s = set + (size_t)by * (size_t)bw + (size_t)bx;
+
+			if (!*s || (bx > 0 && s[-1] && bx < bw - 1 && s[1] && by > 0 && s[-bw] &&
+						by < bh - 1 && s[bw])) {
+				continue;
+			}
+			out[n].x = (SHORT)(x + bx);
+			out[n].y = (SHORT)(y + by);
+			centre |= bx == cx && by == cy;
+			n++;
+		}
+	}
+	if (any && !centre && n < capacity) {
+		out[n].x = (SHORT)(x + cx);
+		out[n].y = (SHORT)(y + cy);
+		n++;
+	}
+	if (set != stack_set) {
+		free(set);
+	}
+	return n;
+}
+
 void op_view_wire_opts(const OpView* v, OpWireOpts* w)
 {
 	op_raster_default_wire(w);

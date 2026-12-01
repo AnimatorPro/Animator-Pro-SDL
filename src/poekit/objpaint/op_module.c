@@ -13,7 +13,8 @@
  * the FLIC's frames (op_texture.c): one frame per texture, all of one size.
  *
  * The view ops draw the texture view and the 3D view (op_view.c,
- * op_raster.c); the painting ones are stubs for now.  They are plain C and
+ * op_raster.c) and give the brush ring's footprint; the painting ones are
+ * stubs for now.  They are plain C and
  * never call into Poco. */
 #include "op_module.h"
 
@@ -51,8 +52,8 @@ struct OpView* op_module_view(void)
 /*----------------------------------------------------------------------------
  * View ops
  *
- * render, texture_changed and frame_changed keep and draw the views
- * (op_view.c); the 3D painting ops are stubs still.
+ * render, texture_changed, frame_changed and brush_footprint keep, draw
+ * and read the views (op_view.c); the 3D painting ops are stubs still.
  *--------------------------------------------------------------------------*/
 
 static void op_render(void* ud, int view, int kind, const AniModeDirect* out,
@@ -107,17 +108,11 @@ static int op_brush_footprint(void* ud, int view, int x, int y, const UBYTE* bru
 							  int cx, int cy, Short_xy* out, int capacity)
 {
 	(void)ud;
-	(void)view;
-	(void)x;
-	(void)y;
-	(void)brush;
-	(void)bw;
-	(void)bh;
-	(void)cx;
-	(void)cy;
-	(void)out;
-	(void)capacity;
-	return 0;
+	if (view != SMODE_VIEW_PROXY) {
+		return 0;
+	}
+	return op_view_brush_footprint(&op_mod.view, &op_mod.model, x, y, brush, bw, bh, cx, cy, out,
+								   capacity);
 }
 
 static void op_texture_changed(void* ud, Rcel* texture, const Rectangle* rect)

@@ -422,6 +422,205 @@ MU_TEST(view_options_have_the_design_defaults_and_refuse_bad_values)
 }
 
 /*----------------------------------------------------------------------------
+ * The brush ring's footprint, on a hand-made render: tri 0 sampled the
+ * active texture 0, tri 1 texture 1 (another material), tri 2 is flat.
+ *--------------------------------------------------------------------------*/
+
+#define FW 40
+#define FH 30
+static OpRaster foot_r;
+static uint32_t foot_item[FW * FH];
+static uint16_t foot_texel[FW * FH * 2];
+static OpRasterPlane foot_planes[3];
+
+/* Every pixel tri 0; x >= split shows item (0 for the background). */
+static void foot_render(int split, uint32_t item)
+{
+	int x, y;
+
+	memset(&foot_r, 0, sizeof(foot_r));
+	foot_r.w = FW;
+	foot_r.h = FH;
+	foot_r.item = foot_item;
+	foot_r.texel = foot_texel;
+	foot_r.planes = foot_planes;
+	foot_r.plane_count = 3;
+	memset(foot_planes, 0, sizeof(foot_planes));
+	foot_planes[0].valid = foot_planes[1].valid = foot_planes[2].valid = true;
+	foot_planes[0].texture = 0;
+	foot_planes[1].texture = 1;
+	foot_planes[2].texture = -1;
+	for (y = 0; y < FH; y++) {
+		for (x = 0; x < FW; x++) {
+			size_t i = (size_t)y * FW + (size_t)x;
+
+			foot_item[i] = x >= split ? item : 1u;
+			foot_texel[i * 2] = foot_texel[i * 2 + 1] =
+				(uint16_t)(foot_item[i] == 0 || foot_item[i] == 3 ? OP_RASTER_NO_TEXEL : 1);
+		}
+	}
+	model.tri_count = 3;
+	view.raster = &foot_r;
+	view.active = 0;
+}
+
+/* A round brush of radius 4: 9 x 9, centre (4, 4). */
+#define RB 9
+static uint8_t round_brush[RB * RB];
+
+static void make_round_brush(void)
+{
+	int x, y;
+
+	for (y = 0; y < RB; y++) {
+		for (x = 0; x < RB; x++) {
+			round_brush[y * RB + x] = (uint8_t)((x - 4) * (x - 4) + (y - 4) * (y - 4) <= 16);
+		}
+	}
+}
+
+static bool foot_has(const Short_xy* p, int n, int x, int y)
+{
+	int i;
+
+	for (i = 0; i < n; i++) {
+		if (p[i].x == x && p[i].y == y) {
+			return true;
+		}
+	}
+	return false;
+}
+
+MU_TEST(ring_outline_of_a_round_brush_fully_on_the_model_is_a_closed_loop)
+{
+	Short_xy p[RB * RB + 1];
+	bool reached[RB * RB + 1];
+	int stack[RB * RB + 1];
+	int n, i, j, top, nreach, outline = 0;
+
+	make_round_brush();
+	foot_render(FW, 0);
+	n = op_view_brush_footprint(&view, &model, 20, 15, round_brush, RB, RB, 4, 4, p, RB * RB + 1);
+	/* the outline: brush pixels with a 4-neighbour outside the disc */
+	for (i = 0; i < RB * RB; i++) {
+		int x = i % RB, y = i / RB;
+		bool in = round_brush[i] != 0;
+		bool edge = in && (x == 0 || !round_brush[i - 1] || x == RB - 1 || !round_brush[i + 1] ||
+						   y == 0 || !round_brush[i - RB] || y == RB - 1 || !round_brush[i + RB]);
+
+		if (edge) {
+			outline++;
+			mu_check(foot_has(p, n, 16 + x, 11 + y));
+		}
+	}
+	mu_check(outline > 8);
+	/* plus the centre dot, last */
+	mu_assert_int_eq(outline + 1, n);
+	mu_check(p[n - 1].x == 20 && p[n - 1].y == 15);
+	/* the outline is one closed loop: each pixel has two 8-neighbours on
+	 * it, and all of it is 8-connected */
+	for (i = 0; i < outline; i++) {
+		int nb = 0;
+
+		for (j = 0; j < outline; j++) {
+			int dx = p[i].x - p[j].x, dy = p[i].y - p[j].y;
+
+			nb += j != i && dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1;
+		}
+		mu_check(nb >= 2);
+	}
+	memset(reached, 0, sizeof(reached));
+	reached[0] = true;
+	stack[0] = 0;
+	top = 1;
+	nreach = 1;
+	while (top > 0) {
+		i = stack[--top];
+		for (j = 0; j < outline; j++) {
+			int dx = p[i].x - p[j].x, dy = p[i].y - p[j].y;
+
+			if (!reached[j] && dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1) {
+				reached[j] = true;
+				stack[top++] = j;
+				nreach++;
+			}
+		}
+	}
+	mu_assert_int_eq(outline, nreach);
+	/* off the model: no ring */
+	foot_render(0, 0);
+	mu_assert_int_eq(0, op_view_brush_footprint(&view, &model, 20, 15, round_brush, RB, RB, 4, 4,
+												p, RB * RB + 1));
+}
+
+/* Brush centred one pixel left of the edge at x = 20: the set is clipped
+ * there; its new edge runs down column 19, and the centre dot stays. */
+static void check_clipped_at_20(void)
+{
+	Short_xy p[RB * RB + 1];
+	int n, i, col19 = 0;
+
+	n = op_view_brush_footprint(&view, &model, 19, 15, round_brush, RB, RB, 4, 4, p, RB * RB + 1);
+	mu_check(n > 0);
+	for (i = 0; i < n; i++) {
+		mu_check(p[i].x < 20);
+		col19 += p[i].x == 19;
+	}
+	/* rows 11..19 of the disc reach column 19; each is a clipped edge */
+	mu_assert_int_eq(9, col19);
+	mu_check(foot_has(p, n, 19, 15));
+}
+
+MU_TEST(ring_is_clipped_at_the_silhouette)
+{
+	make_round_brush();
+	foot_render(20, 0);
+	check_clipped_at_20();
+	/* a brush wholly on the background has no ring */
+	{
+		Short_xy p[RB * RB + 1];
+
+		mu_assert_int_eq(0, op_view_brush_footprint(&view, &model, 30, 15, round_brush, RB, RB, 4,
+													4, p, RB * RB + 1));
+		/* nor does a render with no active texture */
+		view.active = -1;
+		mu_assert_int_eq(0, op_view_brush_footprint(&view, &model, 10, 15, round_brush, RB, RB, 4,
+													4, p, RB * RB + 1));
+		/* the capacity is kept */
+		view.active = 0;
+		mu_assert_int_eq(5, op_view_brush_footprint(&view, &model, 10, 15, round_brush, RB, RB, 4,
+													4, p, 5));
+	}
+}
+
+MU_TEST(ring_excludes_pixels_of_another_material)
+{
+	make_round_brush();
+	/* textured by another texture */
+	foot_render(20, 2);
+	check_clipped_at_20();
+	/* a flat face (no texture, no texel) */
+	foot_render(20, 3);
+	check_clipped_at_20();
+	/* that other texture becomes the active one: now only its side */
+	{
+		Short_xy p[RB * RB + 1];
+		int n, i;
+
+		foot_render(20, 2);
+		view.active = 1;
+		n = op_view_brush_footprint(&view, &model, 19, 15, round_brush, RB, RB, 4, 4, p,
+									RB * RB + 1);
+		mu_check(n > 0);
+		for (i = 0; i < n - 1; i++) {
+			mu_check(p[i].x >= 20);
+		}
+		/* the centre (19, 15) is off the set: still the dot */
+		mu_check(p[n - 1].x == 19 && p[n - 1].y == 15);
+	}
+}
+
+/*----------------------------------------------------------------------------
  * Integration: the module's ops on a fake service, with real frames
  *--------------------------------------------------------------------------*/
 
@@ -877,6 +1076,30 @@ MU_TEST(obj_pick_and_set_active_part_builtins)
 	mu_assert_int_eq(-1, v->part_ix);
 }
 
+/* The brush_footprint op on the real module: the quad's last 3D render,
+ * after ObjFrame; texture 0 is material A's, so a one-pixel brush rings
+ * only on A's triangle; the texture view has none. */
+MU_TEST(brush_footprint_op_reads_the_proxy_views_last_render)
+{
+	static const UBYTE dot = 1;
+	Short_xy p[4];
+	int cx = VW / 2, cy = VH / 2, l, r;
+
+	mu_check(quad_session(4, 4, 0));
+	drain_full(0);
+	CALL(FnIII, "ObjFrame")(SMODE_VIEW_PROXY, OBJ_PART_GROUP, -1);
+	svc_ops->render(svc_ud, SMODE_VIEW_PROXY, SMODE_VIEW_PROXY, &out, NULL, 0);
+	l = svc_ops->brush_footprint(svc_ud, SMODE_VIEW_PROXY, cx - 6, cy, &dot, 1, 1, 0, 0, p, 4);
+	r = svc_ops->brush_footprint(svc_ud, SMODE_VIEW_PROXY, cx + 6, cy, &dot, 1, 1, 0, 0, p, 4);
+	mu_check((l == 1) != (r == 1));
+	mu_check(l + r == 1);
+	mu_check(p[0].y == cy);
+	mu_assert_int_eq(0, svc_ops->brush_footprint(svc_ud, SMODE_VIEW_PROXY, 0, 0, &dot, 1, 1, 0, 0,
+												 p, 4));
+	mu_assert_int_eq(0, svc_ops->brush_footprint(svc_ud, SMODE_VIEW_TEXTURE, cx - 6, cy, &dot, 1,
+												 1, 0, 0, p, 4));
+}
+
 MU_TEST_SUITE(view_unit_suite)
 {
 	MU_SUITE_CONFIGURE(&view_setup, &view_teardown);
@@ -888,6 +1111,9 @@ MU_TEST_SUITE(view_unit_suite)
 	MU_RUN_TEST(view_options_have_the_design_defaults_and_refuse_bad_values);
 	MU_RUN_TEST(view_state_string_round_trips_and_skips_unknown_words);
 	MU_RUN_TEST(view_3d_options_have_defaults_and_feed_the_rasterizer);
+	MU_RUN_TEST(ring_outline_of_a_round_brush_fully_on_the_model_is_a_closed_loop);
+	MU_RUN_TEST(ring_is_clipped_at_the_silhouette);
+	MU_RUN_TEST(ring_excludes_pixels_of_another_material);
 }
 
 MU_TEST_SUITE(view_ops_suite)
@@ -897,6 +1123,7 @@ MU_TEST_SUITE(view_ops_suite)
 	MU_RUN_TEST(texture_changed_rect_updates_only_that_part_of_the_shadow);
 	MU_RUN_TEST(frame_changed_switches_active_texture_and_rebuilds_rgb);
 	MU_RUN_TEST(obj_pick_and_set_active_part_builtins);
+	MU_RUN_TEST(brush_footprint_op_reads_the_proxy_views_last_render);
 }
 
 int test_view_run(void)

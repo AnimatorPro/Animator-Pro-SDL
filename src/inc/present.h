@@ -80,8 +80,17 @@ void pj_present_remove_view_layer(Pj_present_layer_fn fn, void* data);
  * colour (paint since the picture was rendered). */
 typedef struct pj_present_ring_px {
 	int x, y;     /* view coordinates */
-	uint32_t rgb; /* XRGB */
+	uint32_t rgb; /* XRGB, or PJ_PRESENT_RING_CONTRAST */
 } Pj_present_ring_px;
+
+/* A ring pixel's rgb: white, or black where the direct colour under it is
+ * light (pj_present_ring_contrast), chosen as the frame is composed. */
+#define PJ_PRESENT_RING_CONTRAST 0x01000000u
+
+/* The contrast ring's colour over direct colour under (XRGB): 0x000000
+ * when its luma (0.299 R + 0.587 G + 0.114 B) is 128 or more, else
+ * 0xFFFFFF. */
+uint32_t pj_present_ring_contrast(uint32_t under);
 
 typedef struct pj_present_view {
 	int x, y, w, h;         /* screen rectangle */
@@ -115,6 +124,9 @@ void pj_present_flatten_views(uint8_t* buf, const uint8_t* cls, int x, int y, in
  * A NULL image or visible false draws no sprite. */
 void pj_present_set_cursor_sprite(const uint8_t* image, int w, int h, int hot_x, int hot_y, int x,
 								  int y, int visible);
+
+/* For tests: whether the cursor sprite is drawn now. */
+int pj_present_cursor_sprite_visible(void);
 
 /* For tests: the table pj_present_compose() reads, and how many times it
  * has been rebuilt. */
