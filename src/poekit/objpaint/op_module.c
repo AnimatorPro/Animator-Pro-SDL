@@ -12,8 +12,8 @@
  * The builtins load a model (op_obj.c) and move its textures in and out of
  * the FLIC's frames (op_texture.c): one frame per texture, all of one size.
  *
- * The view ops are stubs for now: render fills the view with the surround,
- * the rest do nothing.  They are plain C and never call into Poco. */
+ * The view ops draw the texture view (op_view.c); the 3D ones are stubs for
+ * now.  They are plain C and never call into Poco. */
 #include "op_module.h"
 
 #include <stddef.h>
@@ -22,6 +22,7 @@
 
 #include "errcodes.h"
 #include "op_model.h"
+#include "op_view.h"
 #include "rastcall.h"
 #include "smode.h"
 
@@ -30,6 +31,7 @@ static struct {
 	const PocoModuleHost* host; /* valid from initialize until cleanup */
 	bool attached;              /* our ops were registered with the service */
 	OpModel model;              /* the loaded model, empty when there is none */
+	OpView view;                /* the active texture and the view options */
 } op_mod;
 
 struct OpModel* op_module_model(void)
@@ -38,28 +40,18 @@ struct OpModel* op_module_model(void)
 }
 
 /*----------------------------------------------------------------------------
- * View ops (stubs)
+ * View ops
+ *
+ * render, texture_changed and frame_changed keep and draw the texture view
+ * (op_view.c); the 3D ops are stubs still.
  *--------------------------------------------------------------------------*/
 
 static void op_render(void* ud, int view, int kind, const AniModeDirect* out,
 					  const AniModeTexXform* tx, unsigned flags)
 {
-	int x, y;
-
 	(void)ud;
 	(void)view;
-	(void)kind;
-	(void)tx;
-	(void)flags;
-	if (out == NULL || out->pixels == NULL) {
-		return;
-	}
-	for (y = 0; y < out->height; y++) {
-		uint32_t* row = out->pixels + (size_t)y * (size_t)out->pitch;
-		for (x = 0; x < out->width; x++) {
-			row[x] = SMODE_SURROUND_RGB;
-		}
-	}
+	op_view_render(&op_mod.view, &op_mod.model, kind, out, tx, flags);
 }
 
 static void op_render_index(void* ud, int view, Rcel* target, Pixel fill)
@@ -122,15 +114,13 @@ static int op_brush_footprint(void* ud, int view, int x, int y, const UBYTE* bru
 static void op_texture_changed(void* ud, Rcel* texture, const Rectangle* rect)
 {
 	(void)ud;
-	(void)texture;
-	(void)rect;
+	op_view_texture_changed(&op_mod.view, texture, rect);
 }
 
 static void op_frame_changed(void* ud, int frame_ix, const Cmap* cmap)
 {
 	(void)ud;
-	(void)frame_ix;
-	(void)cmap;
+	op_view_frame_changed(&op_mod.view, &op_mod.model, frame_ix, cmap);
 }
 
 static const AniModeViewOps op_view_ops = {
@@ -183,6 +173,9 @@ static int obj_view_attach(void)
 	if (svc == NULL) {
 		return 0;
 	}
+	/* the host reports the whole pencel and the frame after set_ops */
+	op_mod.view.pending_src = NULL;
+	op_mod.view.active = -1;
 	if (svc->set_ops(&op_view_ops, &op_mod) < Success) {
 		return 0;
 	}
@@ -517,6 +510,20 @@ static void obj_texture_set_alpha(int ix, int on)
 	}
 }
 
+/* void ObjSetOption(int option, double value);  OBJ_OPT_* (op_view.h);
+ * an unknown option or a bad value changes nothing.  The script redraws
+ * (ModeInvalidate). */
+static void obj_set_option(int option, double value)
+{
+	op_view_set_option(&op_mod.view, option, value);
+}
+
+/* double ObjGetOption(int option);  -1 for an unknown option. */
+static double obj_get_option(int option)
+{
+	return op_view_get_option(&op_mod.view, option);
+}
+
 /*----------------------------------------------------------------------------
  * Pointer contracts: what each pointer argument must reach
  *--------------------------------------------------------------------------*/
@@ -588,6 +595,9 @@ static const PocoBinding op_bindings[] = {
 	{"ErrCode ObjTextureSync(int ix, Screen *src);", (PocoNativeFunction)obj_texture_sync},
 	{"Boolean ObjTextureGetAlpha(int ix);", (PocoNativeFunction)obj_texture_get_alpha},
 	{"void    ObjTextureSetAlpha(int ix, Boolean on);", (PocoNativeFunction)obj_texture_set_alpha},
+	/* view */
+	{"void    ObjSetOption(int option, double value);", (PocoNativeFunction)obj_set_option},
+	{"double  ObjGetOption(int option);", (PocoNativeFunction)obj_get_option},
 };
 
 static const PocoLibrary op_library = {
@@ -607,6 +617,7 @@ static PocoStatus op_initialize(const PocoModuleHost* host, void** out_module_da
 {
 	op_mod.host = host;
 	op_mod.attached = false;
+	op_view_init(&op_mod.view);
 	if (out_module_data != NULL) {
 		*out_module_data = &op_mod;
 	}
@@ -624,6 +635,7 @@ static void op_cleanup(void* module_data)
 	op_mod.attached = false;
 	op_mod.host = NULL;
 	op_model_free(&op_mod.model);
+	op_view_init(&op_mod.view);
 }
 
 static const PocoModuleDescriptor op_descriptor = {

@@ -28,6 +28,7 @@
 #include "jimk.h"
 #include "mask.h"
 #include "menus.h"
+#include "present.h"
 #include "options.h"
 #include "pentools.h"
 #include "ptrmacro.h"
@@ -1791,7 +1792,7 @@ MU_TEST(objpaint_registers_view_ops_when_the_service_exists)
 	memset(&op_seen, 0, sizeof(op_seen));
 	run_objpaint_script(body_objpaint);
 	mu_assert_int_eq(Success, body_begin);
-	mu_assert_int_eq(2, op_seen.version);
+	mu_assert_int_eq(3, op_seen.version);
 	mu_assert_int_eq(37, op_seen.pencel_dot);
 	mu_assert_int_eq(37, op_seen.probe);
 	mu_assert_int_eq(-1, op_seen.probe_null);
@@ -3104,6 +3105,235 @@ MU_TEST(a_restarted_main_that_never_returns_is_cancelled_by_escape)
 	mu_check(err < Success);
 }
 
+#ifdef OBJPAINT_POE
+
+/*----------------------------------------------------------------------------
+ * objpaint.poe draws the texture view: the frame through its palette and
+ * the model's UV wires; paint in progress shows over the wires
+ *--------------------------------------------------------------------------*/
+
+/* A unit quad over UVs 0..1 of one blank texture the pencel's size: the
+ * wires are the texture's edges and its diagonal. */
+#define WIRE_OBJ                           \
+	"v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n" \
+	"vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n"     \
+	"f 1/1 2/2 3/3\nf 1/1 3/3 4/4\n"
+
+#define WIRE_SCRIPT                              \
+	"#pragma poco library \"objpaint.poe\"\n"    \
+	"int start_layout, start_scale, tw, th;\n"   \
+	"int loaded = -99, attached = -1;\n"         \
+	"void mode_enter(void)\n{\n"                 \
+	"\tModeSetLayout(start_layout);\n"           \
+	"\tModeSetTextureZoom(start_scale, 0, 0);\n" \
+	"\tattached = ObjViewAttach();\n"            \
+	"}\n"                                        \
+	"void mode_menu(int id)\n{\n}\n"             \
+	"void main(void)\n{\n"                       \
+	"\tloaded = ObjLoad(\"%s\");\n"              \
+	"\tif (loaded >= 0)\n"                       \
+	"\t\tloaded = ObjTextureAddBlank(%d, %d);\n" \
+	"\tObjTexturePlanSizes(&tw, &th);\n"         \
+	"\tstart_layout = 1;\n"                      \
+	"\tstart_scale = 4;\n"                       \
+	"\tEnterMode(\"view\", 0);\n"                \
+	"}\n"
+
+#define WIRE_RGB 0xDCDCDCu
+#define DOT_RGB 0xFF0000u
+
+static struct {
+	int loaded, attached, tw, th;
+	int wires, mismatches;
+	Pixel before, painted;
+	uint32_t at_start, during, after, inside_after, direct_during;
+	uint32_t paint_pal, paint_rgb;
+} wire_seen;
+
+/* The presented colour of the texture view's pixel vx, vy. */
+static uint32_t presented(int vx, int vy)
+{
+	Wndo* w = texview();
+	GoldenFrame f;
+	uint32_t c = 0xFFFFFFFFu;
+	size_t i;
+
+	memset(&f, 0, sizeof(f));
+	if (golden_capture_screen(&f) == 0) {
+		i = (size_t)(w->behind.y + vy) * (size_t)f.width + (size_t)(w->behind.x + vx);
+		c = ((uint32_t)f.rgb[3 * i] << 16) | ((uint32_t)f.rgb[3 * i + 1] << 8) | f.rgb[3 * i + 2];
+		golden_frame_free(&f);
+	}
+	return c;
+}
+
+static uint32_t pencel_rgb(Pixel i)
+{
+	const Rgb3* c = &vb.pencel->cmap->ctab[i];
+
+	return ((uint32_t)c->r << 16) | ((uint32_t)c->g << 8) | (uint32_t)c->b;
+}
+
+static uint32_t direct_at(int vx, int vy)
+{
+	uint32_t* direct;
+	UBYTE* ref;
+
+	if (smode_view_buffers(SMODE_VIEW_TEXTURE, &direct, &ref) < Success) {
+		return 0xFFFFFFFFu;
+	}
+	return direct[(size_t)vy * texview()->width + vx];
+}
+
+/* The wire pixel watched: the quad's left edge (u = 0) on texel row 10,
+ * and an inside pixel of texel (2, 12).  The stroke runs diagonally from
+ * texel (0, 10), so the cursor's crosshair, at the pen, covers neither. */
+#define WATCH_ROW 10
+
+static void watch_points(int* wx, int* wy, int* ix, int* iy)
+{
+	Rectangle* box = zoom_box_rect_for_test();
+
+	*wx = box->x;
+	*wy = box->y + WATCH_ROW * 4 + 1;
+	*ix = box->x + 2 * 4 + 1;
+	*iy = box->y + (WATCH_ROW + 2) * 4 + 1;
+}
+
+static void probe_wire_during(void)
+{
+	int wx, wy, ix, iy;
+
+	watch_points(&wx, &wy, &ix, &iy);
+	wire_seen.during = presented(wx, wy);
+	wire_seen.direct_during = direct_at(wx, wy);
+	wire_seen.paint_pal = pj_present_table()[wire_seen.painted] & 0xFFFFFFu;
+	dump_png("objpaint_wire_stroke");
+}
+
+static void probe_wire_after(void)
+{
+	int wx, wy, ix, iy;
+
+	watch_points(&wx, &wy, &ix, &iy);
+	wire_seen.after = presented(wx, wy);
+	wire_seen.inside_after = presented(ix, iy);
+	wire_seen.paint_rgb = pencel_rgb(wire_seen.painted);
+	dump_png("objpaint_wire_after");
+}
+
+static void body_wire(PocoActivation* activation)
+{
+	Rectangle* box;
+	uint32_t* direct;
+	UBYTE* ref;
+	Wndo* w;
+	int pts[8];
+	int i, x, y, wx, wy, ix, iy;
+
+	(void)activation;
+	wire_seen.loaded = global_int("loaded");
+	wire_seen.tw = global_int("tw");
+	wire_seen.th = global_int("th");
+	if (begin_texture_session(4) < Success || (w = texview()) == NULL) {
+		return;
+	}
+	wire_seen.attached = global_int("attached");
+	/* the drain after set_ops reads the pencel and renders */
+	smode_drain();
+	if (smode_view_buffers(SMODE_VIEW_TEXTURE, &direct, &ref) < Success) {
+		return;
+	}
+	box = zoom_box_rect_for_test();
+	for (y = box->y; y < box->y + box->height; y++) {
+		for (x = box->x; x < box->x + box->width; x++) {
+			int tx = vl.zrect.x + (x - box->x) / 4, ty = vl.zrect.y + (y - box->y) / 4;
+			uint32_t c = direct[(size_t)y * w->width + x];
+
+			if (c == WIRE_RGB || c == DOT_RGB) {
+				wire_seen.wires++;
+			} else if (c != pencel_rgb((Pixel)pj_get_dot(vb.pencel, tx, ty))) {
+				wire_seen.mismatches++;
+			}
+		}
+	}
+	watch_points(&wx, &wy, &ix, &iy);
+	wire_seen.at_start = presented(wx, wy);
+	dump_png("objpaint_wire_scale4");
+
+	/* a Draw stroke from texel (0, 10) down to the right, off the wire */
+	demo_paint_setup();
+	wire_seen.before = (Pixel)pj_get_dot(vb.pencel, 0, WATCH_ROW);
+	wire_seen.painted = picks[0].colour;
+	for (i = 0; i < 4; i++) {
+		texel_point(4 * i, WATCH_ROW + 4 * i, 1, &pts[2 * i], &pts[2 * i + 1]);
+	}
+	add_drag(pts, 4, SDL_KMOD_NONE, probe_wire_during);
+	/* the pen moves away, up: the tool returns and the drain re-renders */
+	texel_point(40, 40, 1, &x, &y);
+	for (i = 0; i < 3; i++) {
+		add_step(x, y, 0, 0, SDL_KMOD_NONE, NULL);
+	}
+	add_step(x, y, 0, 0, SDL_KMOD_NONE, probe_wire_after);
+	run_loop(x, y);
+}
+
+static Errcode run_wire_script(void)
+{
+	static char script[4096];
+	char obj[1024];
+	char path[1024];
+	char mu[1024];
+	char poe[1024];
+
+	session_body = body_wire;
+	body_begin = Err_uninit;
+	smode_set_runner(run_body, NULL);
+	smode_set_abort_check(never_abort, NULL);
+	snprintf(obj, sizeof(obj), "%s/wire.obj", undo_fixture_dir());
+	snprintf(path, sizeof(path), "%s/objpaint_wire.poc", undo_fixture_dir());
+	snprintf(mu, sizeof(mu), "%s/objpaint_wire.mu", undo_fixture_dir());
+	snprintf(poe, sizeof(poe), "%s/objpaint.poe", undo_fixture_dir());
+	snprintf(script, sizeof(script), WIRE_SCRIPT, obj, PEN_W, PEN_H);
+	if (copy_file(OBJPAINT_POE, poe) < 0 || write_file(obj, WIRE_OBJ) < 0 ||
+		write_file(path, script) < 0 || write_file(mu, VIEW_MU) < 0) {
+		return Err_create;
+	}
+	return qrun_pocofile(path, false);
+}
+
+MU_TEST(painting_in_the_2d_view_shows_over_wires_and_wires_return_after)
+{
+	mu_check(begin());
+	memset(&wire_seen, 0, sizeof(wire_seen));
+	memset(&demo, 0, sizeof(demo));
+	pick_count = 0;
+	add_pick(DRAW_PTOOL, opq_INKID, 0x41);
+	run_wire_script();
+	mu_assert_int_eq(Success, body_begin);
+	mu_assert_int_eq(Success, wire_seen.loaded);
+	mu_assert_int_eq(PEN_W, wire_seen.tw);
+	mu_assert_int_eq(PEN_H, wire_seen.th);
+	mu_assert_int_eq(1, wire_seen.attached);
+	/* texture_view_picture_equals_palette_lookup_of_the_frame, in a
+	 * session: every pixel of the box is its texel's colour or overlay */
+	mu_check(wire_seen.wires > 0);
+	mu_assert_int_eq(0, wire_seen.mismatches);
+	mu_check(wire_seen.at_start == WIRE_RGB);
+	mu_check(wire_seen.before != wire_seen.painted);
+	mu_check(wire_seen.paint_pal != WIRE_RGB);
+	/* during the stroke the picture still has the wire, but the painted
+	 * pixel shows through the palette over it */
+	mu_check(wire_seen.direct_during == WIRE_RGB);
+	mu_check(wire_seen.during == wire_seen.paint_pal);
+	/* after it the wire is back, over the painted texel's new colour */
+	mu_check(wire_seen.after == WIRE_RGB);
+	mu_check(wire_seen.inside_after == wire_seen.paint_rgb);
+	mu_assert_int_eq((int)wire_seen.painted, (int)pj_get_dot(vb.pencel, 0, WATCH_ROW));
+}
+
+#endif /* OBJPAINT_POE */
+
 MU_TEST_SUITE(smode_view_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -3147,6 +3377,9 @@ MU_TEST_SUITE(smode_view_suite)
 	MU_RUN_TEST(a_key_before_exitmode_or_moderestart_reaches_no_later_reader);
 	MU_RUN_TEST(a_pen_down_during_a_callback_that_rezooms_does_not_paint);
 	MU_RUN_TEST(a_restarted_main_that_never_returns_is_cancelled_by_escape);
+#ifdef OBJPAINT_POE
+	MU_RUN_TEST(painting_in_the_2d_view_shows_over_wires_and_wires_return_after);
+#endif
 }
 
 int main(void)

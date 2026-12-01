@@ -1,0 +1,77 @@
+/* op_view.h - objpaint.poe: what the views show, and the view options.
+ *
+ * The texture view's picture is the active texture through its own colours:
+ * each view pixel inside the texture's rectangle is rgb[texel] of the
+ * texture's shadow copy, at the view's zoom and pan; outside it, the
+ * surround.  Over it, unless the render is clean or the wire option is off,
+ * the UV edges of the triangles that use the active texture, and at zoom 4
+ * and above a 3 x 3 dot on each of their vertices.  All of it is direct
+ * colour: nothing is matched to a palette.
+ *
+ * The active texture is the current frame's (frame index = texture index).
+ * The host reports pencel changes (texture_changed) before it reports a new
+ * frame (frame_changed), so a changed rectangle is only remembered when it
+ * arrives and read from the pencel at the next frame_changed or render, once
+ * the active texture is known. */
+#ifndef OP_VIEW_H
+#define OP_VIEW_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "op_model.h"
+#include "smode.h"
+
+/* ObjSetOption / ObjGetOption.  Colours are 0xRRGGBB. */
+#define OBJ_OPT_WIRE 0         /* wires and vertex dots on (1) or off (0) */
+#define OBJ_OPT_WIRE_RGB 1     /* UV wire colour */
+#define OBJ_OPT_DOT_RGB 2      /* vertex dot colour */
+#define OBJ_OPT_SURROUND_RGB 3 /* outside the texture in the 2D view */
+
+/* Defaults (design 6.5). */
+#define OP_WIRE_RGB 0xDCDCDCu
+#define OP_DOT_RGB 0xFF0000u
+#define OP_SURROUND_RGB 0x303030u
+
+/* Vertex dots are drawn from this zoom up; they are 3 x 3. */
+#define OP_DOT_MIN_SCALE 4
+
+typedef struct OpView {
+	int active; /* texture index of the current frame, -1 for none */
+	bool wire;
+	uint32_t wire_rgb, dot_rgb, surround_rgb;
+	/* pencel rectangle changed since it was last read */
+	Rcel* pending_src;
+	int pend_x0, pend_y0, pend_x1, pend_y1; /* x1 <= x0: nothing */
+} OpView;
+
+void op_view_init(OpView* v);
+
+/* Err_bad_input for an unknown option or a colour outside 0 .. 0xFFFFFF;
+ * nothing changes then. */
+Errcode op_view_set_option(OpView* v, int option, double value);
+
+/* -1 for an unknown option. */
+double op_view_get_option(const OpView* v, int option);
+
+/* texture_changed: remember that src changed inside rect (pencel
+ * coordinates). */
+void op_view_texture_changed(OpView* v, Rcel* src, const Rectangle* rect);
+
+/* frame_changed: frame_ix's texture becomes the active one, its palette and
+ * rgb[] are rebuilt from cmap, and what changed is read into its shadow
+ * copy. */
+void op_view_frame_changed(OpView* v, OpModel* m, int frame_ix, const Cmap* cmap);
+
+/* Read what changed into the active texture's shadow copy (allocating it if
+ * the texture has none yet).  Nothing for no active texture, or a source
+ * that is not the texture size. */
+void op_view_flush(OpView* v, OpModel* m);
+
+/* render: the picture of a view of kind SMODE_VIEW_TEXTURE or
+ * SMODE_VIEW_PROXY into out.  flags SMODE_RENDER_CLEAN: no wires or dots.
+ * The proxy view, for now, is the surround. */
+void op_view_render(OpView* v, OpModel* m, int kind, const AniModeDirect* out,
+					const AniModeTexXform* tx, unsigned flags);
+
+#endif /* OP_VIEW_H */

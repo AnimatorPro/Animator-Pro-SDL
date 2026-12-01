@@ -14,7 +14,7 @@
 #include <poco/poco.h>
 
 /* What ObjModuleVersion() returns; raised when the builtins change. */
-#define OBJPAINT_MODULE_VERSION 2
+#define OBJPAINT_MODULE_VERSION 3
 
 /* The library's identity, which scripts and diagnostics see. */
 #define OBJPAINT_LIBRARY_NAME "OBJ Painter"

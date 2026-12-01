@@ -1,0 +1,512 @@
+/* op_view.c - objpaint.poe: the views' pictures (design 6.5, 6.6).
+ *
+ * The texture view: the active texture's shadow copy through its rgb[] at
+ * the view's zoom and pan, the surround outside it, then the UV wires of the
+ * triangles that use the texture and, from zoom 4, their vertex dots.  The
+ * picture is rendered whole on every call (the service passes no dirty
+ * rectangle): one table lookup per texel and a fill per fat pixel, rows of
+ * one texel row copied, then the wires. */
+#include "op_view.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "rastcall.h"
+
+void op_view_init(OpView* v)
+{
+	memset(v, 0, sizeof(*v));
+	v->active = -1;
+	v->wire = true;
+	v->wire_rgb = OP_WIRE_RGB;
+	v->dot_rgb = OP_DOT_RGB;
+	v->surround_rgb = OP_SURROUND_RGB;
+}
+
+static bool rgb_value(double value, uint32_t* out)
+{
+	if (!(value >= 0.0 && value <= (double)0xFFFFFF)) {
+		return false;
+	}
+	*out = (uint32_t)value;
+	return true;
+}
+
+Errcode op_view_set_option(OpView* v, int option, double value)
+{
+	switch (option) {
+		case OBJ_OPT_WIRE:
+			v->wire = value != 0.0;
+			return Success;
+		case OBJ_OPT_WIRE_RGB:
+			return rgb_value(value, &v->wire_rgb) ? Success : Err_bad_input;
+		case OBJ_OPT_DOT_RGB:
+			return rgb_value(value, &v->dot_rgb) ? Success : Err_bad_input;
+		case OBJ_OPT_SURROUND_RGB:
+			return rgb_value(value, &v->surround_rgb) ? Success : Err_bad_input;
+		default:
+			return Err_bad_input;
+	}
+}
+
+double op_view_get_option(const OpView* v, int option)
+{
+	switch (option) {
+		case OBJ_OPT_WIRE:
+			return v->wire ? 1.0 : 0.0;
+		case OBJ_OPT_WIRE_RGB:
+			return (double)v->wire_rgb;
+		case OBJ_OPT_DOT_RGB:
+			return (double)v->dot_rgb;
+		case OBJ_OPT_SURROUND_RGB:
+			return (double)v->surround_rgb;
+		default:
+			return -1.0;
+	}
+}
+
+/*----------------------------------------------------------------------------
+ * The active texture's shadow copy
+ *--------------------------------------------------------------------------*/
+
+void op_view_texture_changed(OpView* v, Rcel* src, const Rectangle* rect)
+{
+	long x0, y0, x1, y1;
+
+	if (src == NULL || rect == NULL || rect->width == 0 || rect->height == 0) {
+		return;
+	}
+	x0 = rect->x;
+	y0 = rect->y;
+	x1 = x0 + rect->width;
+	y1 = y0 + rect->height;
+	if (x0 < 0) {
+		x0 = 0;
+	}
+	if (y0 < 0) {
+		y0 = 0;
+	}
+	if (x1 > src->width) {
+		x1 = src->width;
+	}
+	if (y1 > src->height) {
+		y1 = src->height;
+	}
+	if (x1 <= x0 || y1 <= y0) {
+		return;
+	}
+	if (v->pending_src == src && v->pend_x1 > v->pend_x0) {
+		if (v->pend_x0 < x0) {
+			x0 = v->pend_x0;
+		}
+		if (v->pend_y0 < y0) {
+			y0 = v->pend_y0;
+		}
+		if (v->pend_x1 > x1) {
+			x1 = v->pend_x1;
+		}
+		if (v->pend_y1 > y1) {
+			y1 = v->pend_y1;
+		}
+	}
+	v->pending_src = src;
+	v->pend_x0 = (int)x0;
+	v->pend_y0 = (int)y0;
+	v->pend_x1 = (int)x1;
+	v->pend_y1 = (int)y1;
+}
+
+static bool active_ok(const OpView* v, const OpModel* m)
+{
+	return v->active >= 0 && v->active < m->texture_count && m->tex_w > 0 && m->tex_h > 0;
+}
+
+void op_view_flush(OpView* v, OpModel* m)
+{
+	OpTexture* tex;
+	Rcel* src = v->pending_src;
+	int y;
+
+	if (src == NULL || v->pend_x1 <= v->pend_x0) {
+		return;
+	}
+	v->pending_src = NULL;
+	if (!active_ok(v, m) || src->width != m->tex_w || src->height != m->tex_h) {
+		return;
+	}
+	tex = &m->textures[v->active];
+	if (tex->pixels == NULL) {
+		/* a texture the script never imported nor synced: read all of it */
+		tex->pixels = (uint8_t*)calloc((size_t)m->tex_w * (size_t)m->tex_h, 1);
+		if (tex->pixels == NULL) {
+			return;
+		}
+		v->pend_x0 = v->pend_y0 = 0;
+		v->pend_x1 = m->tex_w;
+		v->pend_y1 = m->tex_h;
+	}
+	for (y = v->pend_y0; y < v->pend_y1; y++) {
+		pj_get_hseg((Raster*)src, tex->pixels + (size_t)y * (size_t)m->tex_w + v->pend_x0,
+					(Coor)v->pend_x0, (Coor)y, (Ucoor)(v->pend_x1 - v->pend_x0));
+	}
+}
+
+void op_view_frame_changed(OpView* v, OpModel* m, int frame_ix, const Cmap* cmap)
+{
+	OpTexture* tex;
+	int i;
+
+	v->active = frame_ix >= 0 && frame_ix < m->texture_count ? frame_ix : -1;
+	if (m->texture_count > 0) {
+		op_model_settle_texture_size(m);
+	}
+	if (!active_ok(v, m)) {
+		v->active = -1;
+		return;
+	}
+	tex = &m->textures[v->active];
+	if (cmap != NULL) {
+		for (i = 0; i < 256; i++) {
+			if (i < cmap->num_colors) {
+				tex->pal[i][0] = cmap->ctab[i].r;
+				tex->pal[i][1] = cmap->ctab[i].g;
+				tex->pal[i][2] = cmap->ctab[i].b;
+			} else {
+				tex->pal[i][0] = tex->pal[i][1] = tex->pal[i][2] = 0;
+			}
+			tex->rgb[i] = ((uint32_t)tex->pal[i][0] << 16) | ((uint32_t)tex->pal[i][1] << 8) |
+						  (uint32_t)tex->pal[i][2];
+		}
+	}
+	op_view_flush(v, m);
+}
+
+/*----------------------------------------------------------------------------
+ * Rendering
+ *--------------------------------------------------------------------------*/
+
+static void fill_row(uint32_t* row, int n, uint32_t rgb)
+{
+	int x;
+
+	for (x = 0; x < n; x++) {
+		row[x] = rgb;
+	}
+}
+
+static void fill_all(const AniModeDirect* out, uint32_t rgb)
+{
+	int y;
+
+	for (y = 0; y < out->height; y++) {
+		fill_row(out->pixels + (size_t)y * (size_t)out->pitch, out->width, rgb);
+	}
+}
+
+/* Where the texture is drawn in the view, clipped to the view and to the
+ * texture's own extent from src. */
+typedef struct {
+	int s;              /* scale */
+	int src_x, src_y;   /* texel at (ox, oy) */
+	int ox, oy;         /* view point of texel src */
+	int x0, y0, x1, y1; /* the drawn rectangle, x1 and y1 exclusive */
+} Place;
+
+static bool place_texture(const OpModel* m, const AniModeDirect* out, const AniModeTexXform* tx,
+						  Place* p)
+{
+	long ex, ey;
+
+	if (tx->scale < 1 || tx->src_x < 0 || tx->src_y < 0 || tx->src_x >= m->tex_w ||
+		tx->src_y >= m->tex_h) {
+		return false;
+	}
+	p->s = tx->scale;
+	p->src_x = tx->src_x;
+	p->src_y = tx->src_y;
+	p->ox = tx->box_x;
+	p->oy = tx->box_y;
+	p->x0 = tx->box_x > 0 ? tx->box_x : 0;
+	p->y0 = tx->box_y > 0 ? tx->box_y : 0;
+	p->x1 = tx->box_x + tx->box_w < out->width ? tx->box_x + tx->box_w : out->width;
+	p->y1 = tx->box_y + tx->box_h < out->height ? tx->box_y + tx->box_h : out->height;
+	/* the texture's right and bottom edges, from src */
+	ex = (long)tx->box_x + (long)(m->tex_w - tx->src_x) * tx->scale;
+	ey = (long)tx->box_y + (long)(m->tex_h - tx->src_y) * tx->scale;
+	if (ex < p->x1) {
+		p->x1 = (int)ex;
+	}
+	if (ey < p->y1) {
+		p->y1 = (int)ey;
+	}
+	return p->x1 > p->x0 && p->y1 > p->y0;
+}
+
+static void render_texels(const OpView* v, const OpModel* m, const AniModeDirect* out,
+						  const Place* p)
+{
+	const OpTexture* tex = &m->textures[v->active];
+	int y, prev_ty = -1;
+
+	for (y = 0; y < out->height; y++) {
+		uint32_t* row = out->pixels + (size_t)y * (size_t)out->pitch;
+		const uint8_t* trow;
+		int ty, x, tcol;
+
+		if (y < p->y0 || y >= p->y1) {
+			fill_row(row, out->width, v->surround_rgb);
+			continue;
+		}
+		ty = p->src_y + (y - p->oy) / p->s;
+		if (ty == prev_ty) {
+			memcpy(row, row - out->pitch, (size_t)out->width * sizeof(uint32_t));
+			continue;
+		}
+		prev_ty = ty;
+		fill_row(row, p->x0, v->surround_rgb);
+		fill_row(row + p->x1, out->width - p->x1, v->surround_rgb);
+		trow = tex->pixels + (size_t)ty * (size_t)m->tex_w;
+		x = p->x0;
+		tcol = p->src_x + (x - p->ox) / p->s;
+		while (x < p->x1) {
+			/* the rest of texel tcol's fat pixel */
+			int end = p->ox + (tcol - p->src_x + 1) * p->s;
+			uint32_t c = tex->rgb[trow[tcol]];
+
+			if (end > p->x1) {
+				end = p->x1;
+			}
+			for (; x < end; x++) {
+				row[x] = c;
+			}
+			tcol++;
+		}
+	}
+}
+
+static void plot(const AniModeDirect* out, const Place* p, int x, int y, uint32_t rgb)
+{
+	if (x >= p->x0 && x < p->x1 && y >= p->y0 && y < p->y1) {
+		out->pixels[(size_t)y * (size_t)out->pitch + x] = rgb;
+	}
+}
+
+/* Clip the segment to the drawn rectangle (Liang-Barsky); false if none of
+ * it is inside. */
+static bool clip_segment(const Place* p, double* ax, double* ay, double* bx, double* by)
+{
+	double dx = *bx - *ax, dy = *by - *ay;
+	double t0 = 0.0, t1 = 1.0;
+	double pp[4], qq[4];
+	int i;
+
+	pp[0] = -dx;
+	qq[0] = *ax - p->x0;
+	pp[1] = dx;
+	qq[1] = (p->x1 - 1) - *ax;
+	pp[2] = -dy;
+	qq[2] = *ay - p->y0;
+	pp[3] = dy;
+	qq[3] = (p->y1 - 1) - *ay;
+	for (i = 0; i < 4; i++) {
+		if (pp[i] == 0.0) {
+			if (qq[i] < 0.0) {
+				return false;
+			}
+		} else {
+			double r = qq[i] / pp[i];
+
+			if (pp[i] < 0.0) {
+				if (r > t1) {
+					return false;
+				}
+				if (r > t0) {
+					t0 = r;
+				}
+			} else {
+				if (r < t0) {
+					return false;
+				}
+				if (r < t1) {
+					t1 = r;
+				}
+			}
+		}
+	}
+	*bx = *ax + t1 * dx;
+	*by = *ay + t1 * dy;
+	*ax = *ax + t0 * dx;
+	*ay = *ay + t0 * dy;
+	return true;
+}
+
+/* A line between pixel points a and b, clipped to the texture. */
+static void line(const AniModeDirect* out, const Place* p, int ax, int ay, int bx, int by,
+				 uint32_t rgb)
+{
+	double fax = ax, fay = ay, fbx = bx, fby = by;
+	int x0, y0, x1, y1, dx, dy, sx, sy, err;
+
+	if (!clip_segment(p, &fax, &fay, &fbx, &fby)) {
+		return;
+	}
+	x0 = (int)floor(fax + 0.5);
+	y0 = (int)floor(fay + 0.5);
+	x1 = (int)floor(fbx + 0.5);
+	y1 = (int)floor(fby + 0.5);
+	dx = abs(x1 - x0);
+	dy = -abs(y1 - y0);
+	sx = x0 < x1 ? 1 : -1;
+	sy = y0 < y1 ? 1 : -1;
+	err = dx + dy;
+	for (;;) {
+		int e2;
+
+		plot(out, p, x0, y0, rgb);
+		if (x0 == x1 && y0 == y1) {
+			break;
+		}
+		e2 = 2 * err;
+		if (e2 >= dy) {
+			err += dy;
+			x0 += sx;
+		}
+		if (e2 <= dx) {
+			err += dx;
+			y0 += sy;
+		}
+	}
+}
+
+/* Does triangle t's material use texture ix in any slot? */
+static bool tri_uses(const OpModel* m, const OpTri* t, int ix)
+{
+	int s;
+
+	if (t->t[0] == OP_NO_UV || t->material >= m->material_count) {
+		return false;
+	}
+	for (s = 0; s < OP_SLOT_COUNT; s++) {
+		if (m->materials[t->material].texture[s] == ix) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* The view pixel of texel-space point (x, y): a corner on the texture's
+ * right or bottom edge lands on its last texel. */
+static int view_x(const OpModel* m, const Place* p, double x)
+{
+	double v = p->ox + (x - p->src_x) * p->s;
+	double lim = p->ox + (double)(m->tex_w - p->src_x) * p->s - 1.0;
+	double low = p->ox - (double)p->src_x * p->s;
+
+	if (v > lim) {
+		v = lim;
+	}
+	if (v < low) {
+		v = low;
+	}
+	return (int)floor(v);
+}
+
+static int view_y(const OpModel* m, const Place* p, double y)
+{
+	double v = p->oy + (y - p->src_y) * p->s;
+	double lim = p->oy + (double)(m->tex_h - p->src_y) * p->s - 1.0;
+	double low = p->oy - (double)p->src_y * p->s;
+
+	if (v > lim) {
+		v = lim;
+	}
+	if (v < low) {
+		v = low;
+	}
+	return (int)floor(v);
+}
+
+/* The triangle's corners as view pixels.  A triangle outside UV 0..1 is
+ * moved by whole textures so its centre is on the texture, as the island
+ * map wraps it. */
+static bool tri_corners(const OpModel* m, const Place* p, const OpTri* t, int* cx, int* cy)
+{
+	double x[3], y[3], ox, oy;
+	int i;
+
+	for (i = 0; i < 3; i++) {
+		const OpUv* uv;
+
+		if (t->t[i] >= m->uv_count) {
+			return false;
+		}
+		uv = &m->uv[t->t[i]];
+		x[i] = op_uv_x(uv->u, m->tex_w);
+		y[i] = op_uv_y(uv->v, m->tex_h);
+	}
+	ox = floor((x[0] + x[1] + x[2]) / 3.0 / m->tex_w) * m->tex_w;
+	oy = floor((y[0] + y[1] + y[2]) / 3.0 / m->tex_h) * m->tex_h;
+	if (!(fabs(ox) < 1e12 && fabs(oy) < 1e12)) {
+		return false;
+	}
+	for (i = 0; i < 3; i++) {
+		cx[i] = view_x(m, p, x[i] - ox);
+		cy[i] = view_y(m, p, y[i] - oy);
+	}
+	return true;
+}
+
+static void render_wires(const OpView* v, const OpModel* m, const AniModeDirect* out,
+						 const Place* p)
+{
+	bool dots = p->s >= OP_DOT_MIN_SCALE;
+	uint32_t i;
+	int pass;
+
+	/* the wires, then the dots over them */
+	for (pass = 0; pass < (dots ? 2 : 1); pass++) {
+		for (i = 0; i < m->tri_count; i++) {
+			const OpTri* t = &m->tris[i];
+			int cx[3], cy[3], k;
+
+			if (!tri_uses(m, t, v->active) || !tri_corners(m, p, t, cx, cy)) {
+				continue;
+			}
+			for (k = 0; k < 3; k++) {
+				if (pass == 0) {
+					line(out, p, cx[k], cy[k], cx[(k + 1) % 3], cy[(k + 1) % 3], v->wire_rgb);
+				} else {
+					int dx, dy;
+
+					for (dy = -1; dy <= 1; dy++) {
+						for (dx = -1; dx <= 1; dx++) {
+							plot(out, p, cx[k] + dx, cy[k] + dy, v->dot_rgb);
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+void op_view_render(OpView* v, OpModel* m, int kind, const AniModeDirect* out,
+					const AniModeTexXform* tx, unsigned flags)
+{
+	Place p;
+
+	if (out == NULL || out->pixels == NULL || out->width <= 0 || out->height <= 0 ||
+		out->pitch < out->width) {
+		return;
+	}
+	op_view_flush(v, m);
+	if (kind != SMODE_VIEW_TEXTURE || tx == NULL || !active_ok(v, m) ||
+		m->textures[v->active].pixels == NULL || !place_texture(m, out, tx, &p)) {
+		fill_all(out, v->surround_rgb);
+		return;
+	}
+	render_texels(v, m, out, &p);
+	if (v->wire && (flags & SMODE_RENDER_CLEAN) == 0) {
+		render_wires(v, m, out, &p);
+	}
+}
