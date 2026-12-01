@@ -438,8 +438,8 @@ MU_TEST(export_round_trips_an_indexed_pcx_index_exact)
 		}
 	}
 	for (i = 0; i < 16; i++) {
-		unsigned long c = ((unsigned long)pal[i][0] << 16) | ((unsigned long)pal[i][1] << 8) |
-						  pal[i][2];
+		unsigned long c =
+			((unsigned long)pal[i][0] << 16) | ((unsigned long)pal[i][1] << 8) | pal[i][2];
 
 		bad_pal += c != op_fixture_bmp_pal(i);
 	}
@@ -473,9 +473,10 @@ MU_TEST(export_of_three_sizes_crops_two_to_the_smallest_and_leaves_no_backup)
 							 "usemtl S\nf 1/1 2/2 3/3\n"
 							 "usemtl W\nf 1/1 3/3 4/4\n"
 							 "usemtl T\nf 2/2 3/3 4/4\n") == 0);
-	mu_check(op_fixture_text(at("three.mtl"), "newmtl S\nmap_Kd s.tga\n"
-											  "newmtl W\nmap_Kd w.tga\n"
-											  "newmtl T\nmap_Kd t.tga\n") == 0);
+	mu_check(op_fixture_text(at("three.mtl"),
+							 "newmtl S\nmap_Kd s.tga\n"
+							 "newmtl W\nmap_Kd w.tga\n"
+							 "newmtl T\nmap_Kd t.tga\n") == 0);
 	snprintf(dest, sizeof(dest), "%s", at("out"));
 	mu_check(pj_make_dir(dest) >= Success);
 	spec.dest = dest;
