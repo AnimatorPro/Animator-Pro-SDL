@@ -459,8 +459,8 @@ static bool po_drag_box(int* x, int* y, int* w, int* h)
 }
 
 /*****************************************************************************
- * The requester hook: tests answer Qtext, Qchoice, Qquestion and Qfile
- * without input (qpoco.h).
+ * The requester hook: tests answer Qtext, Qchoice, Qquestion, Qfile, Qmenu,
+ * Qlist and Qcolor without input (qpoco.h).
  ****************************************************************************/
 
 static struct {
@@ -828,6 +828,19 @@ static int po_some_choice(char** pchoices, int ccount, USHORT* flags, char* head
 			return (builtin_err = Err_string);
 		}
 	}
+	if (requester_hook.hook != NULL) {
+		Po_request req;
+
+		memset(&req, 0, sizeof(req));
+		req.kind = PO_REQ_MENU;
+		req.text = header;
+		req.buttons = pbuf;
+		req.count = ccount;
+		i = requester_hook.hook(&req, requester_hook.data);
+		if (i >= 0) {
+			return i <= ccount ? i : 0;
+		}
+	}
 	mouse_was_on = show_mouse();
 	i = qchoice(flags, header, pbuf, ccount);
 	if (!mouse_was_on) {
@@ -839,6 +852,25 @@ static int po_some_choice(char** pchoices, int ccount, USHORT* flags, char* head
 	return (i + 1);
 #undef CHMAX
 #undef CMAX
+}
+
+/*****************************************************************************
+ * int Qcolor(void)
+ ****************************************************************************/
+static int po_qcolor(void)
+{
+	if (requester_hook.hook != NULL) {
+		Po_request req;
+		int answer;
+
+		memset(&req, 0, sizeof(req));
+		req.kind = PO_REQ_COLOR;
+		answer = requester_hook.hook(&req, requester_hook.data);
+		if (answer >= 0) {
+			return answer >= 1 && answer <= COLORS ? answer - 1 : Err_abort;
+		}
+	}
+	return qcolor();
 }
 
 /*****************************************************************************
@@ -936,6 +968,38 @@ static bool po_Qlist(char* choice_str, int* choice_ix, char** items, int icount,
 		goto OUT;
 	}
 	maxchars = longest_name(nlist) + 1;
+
+	if (requester_hook.hook != NULL) {
+		Po_request req;
+		int answer, i;
+
+		memset(&req, 0, sizeof(req));
+		req.kind = PO_REQ_LIST;
+		req.text = header;
+		req.count = icount;
+		if (icount > 0) {
+			req.buttons = pj_malloc(sizeof(char*) * (size_t)icount);
+			if (req.buttons == NULL) {
+				builtin_err = Err_no_memory;
+				goto OUT;
+			}
+			for (i = 0; i < icount; i++) {
+				req.buttons[i] = po_array_str(items, i);
+			}
+		}
+		answer = requester_hook.hook(&req, requester_hook.data);
+		pj_gentle_free(req.buttons);
+		if (answer >= 0) {
+			ret = answer >= 1 && answer <= icount;
+			if (ret) {
+				*choice_ix = answer - 1;
+				if (choice_str != NULL) {
+					strcpy(choice_str, po_array_str(items, answer - 1));
+				}
+			}
+			goto OUT;
+		}
+	}
 
 	if (choice_str == NULL) {
 		if ((retbuf = pj_zalloc(maxchars)) == NULL) {
@@ -1178,7 +1242,7 @@ PolibUser po_libuser = {
 	po_Qlist,
 	"Boolean Qlist(char *choicestr, int *choice, "
 	"char **items, int icount, int *ipos, char *header);",
-	qcolor,
+	po_qcolor,
 	"int     Qcolor(void);",
 	po_ErrBox,
 	"ErrCode Qerror(ErrCode err, char *format, ...);",

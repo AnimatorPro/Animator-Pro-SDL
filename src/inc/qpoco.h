@@ -21,13 +21,23 @@ void go_pgmn(void);
 Errcode quse_poco();
 
 /* from pocouser.c: a hook the requesters ask first, for tests.  kind is
- * PO_REQ_*; text is the formatted header (the prompt for a file); buttons
- * and count are Qchoice's buttons (Qfile's: its button); path (path_size
- * bytes) is Qfile's starting path, and the answer goes there.  The hook
- * returns -1 to show the requester as usual, else the answer: Qchoice's
- * button (1 up, 0 cancelled), Qquestion's 1 yes / 0 no, Qfile's 1 chosen /
- * 0 cancelled; for Qtext any answer closes it. */
-enum { PO_REQ_TEXT, PO_REQ_CHOICE, PO_REQ_QUESTION, PO_REQ_FILE };
+ * PO_REQ_*; text is the formatted header (the prompt for a file, NULL for
+ * Qcolor); buttons and count are Qchoice's buttons, Qmenu's choices or
+ * Qlist's items (Qfile's: its button); path (path_size bytes) is Qfile's
+ * starting path, and the answer goes there.  The hook returns -1 to show
+ * the requester as usual, else the answer: Qchoice's button (1 up, 0
+ * cancelled), Qquestion's 1 yes / 0 no, Qfile's 1 chosen / 0 cancelled,
+ * Qmenu's choice (1 up, 0 cancelled), Qlist's item plus 1 and Qcolor's
+ * colour plus 1 (0 cancelled); for Qtext any answer closes it. */
+enum {
+	PO_REQ_TEXT,
+	PO_REQ_CHOICE,
+	PO_REQ_QUESTION,
+	PO_REQ_FILE,
+	PO_REQ_MENU,
+	PO_REQ_LIST,
+	PO_REQ_COLOR
+};
 typedef struct po_request {
 	int kind;
 	const char* text;

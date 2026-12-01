@@ -876,6 +876,8 @@ MU_TEST(split_drain_cost_is_reported)
 #define ITEM_2D 203
 #define ITEM_MIXED 204
 #define ITEM_UP_Y 208
+#define ITEM_COLOURS 209
+#define ITEM_PART_SELECT 401
 #define ITEM_PART_NEXT 402
 #define ITEM_FRAME_PART 404
 #define BUTTON_WIRE 3
@@ -944,11 +946,33 @@ static const char* sp_gvar(const char* name)
 }
 
 /* The requesters: Qfile gets parts.obj, Qquestion yes, a message closes;
- * anything else is unexpected. */
+ * Qlist the item that is sp_list_want (none: cancelled), Qmenu the choice
+ * sp_menu_answer and Qcolor sp_color_answer, kept with what they showed.
+ * Anything else, or a Qmenu or Qcolor with no answer set, is unexpected. */
 static int sp_questions, sp_files, sp_unexpected;
+static int sp_lists, sp_menus, sp_colors;
+static const char* sp_list_want;
+static int sp_menu_answer = -1, sp_color_answer = -1;
+static int sp_list_count, sp_menu_count;
+static char sp_list_items[8][64];
+static char sp_menu_items[8][64];
+static char sp_list_head[64], sp_menu_head[64];
+
+static void sp_keep_items(const Po_request* req, char items[8][64], char* head, int* count)
+{
+	int i;
+
+	*count = req->count;
+	snprintf(head, 64, "%s", req->text != NULL ? req->text : "");
+	for (i = 0; i < 8; i++) {
+		snprintf(items[i], 64, "%s", i < req->count ? req->buttons[i] : "");
+	}
+}
 
 static int sp_hook(const Po_request* req, void* data)
 {
+	int i;
+
 	(void)data;
 	switch (req->kind) {
 		case PO_REQ_TEXT:
@@ -960,6 +984,30 @@ static int sp_hook(const Po_request* req, void* data)
 			++sp_files;
 			snprintf(req->path, (size_t)req->path_size, "%s", sp_at("parts.obj"));
 			return 1;
+		case PO_REQ_LIST:
+			++sp_lists;
+			sp_keep_items(req, sp_list_items, sp_list_head, &sp_list_count);
+			for (i = 0; sp_list_want != NULL && i < req->count; i++) {
+				if (strcmp(req->buttons[i], sp_list_want) == 0) {
+					return i + 1;
+				}
+			}
+			return 0;
+		case PO_REQ_MENU:
+			++sp_menus;
+			sp_keep_items(req, sp_menu_items, sp_menu_head, &sp_menu_count);
+			if (sp_menu_answer < 0) {
+				++sp_unexpected;
+				return 0;
+			}
+			return sp_menu_answer;
+		case PO_REQ_COLOR:
+			++sp_colors;
+			if (sp_color_answer < 0) {
+				++sp_unexpected;
+				return 0;
+			}
+			return sp_color_answer;
 		default:
 			++sp_unexpected;
 			return 0;
@@ -1154,6 +1202,10 @@ static int sp_begin(void)
 	undo_fixture_draw_pattern(5);
 	sp_clear_state();
 	sp_questions = sp_files = sp_unexpected = 0;
+	sp_lists = sp_menus = sp_colors = 0;
+	sp_list_want = NULL;
+	sp_menu_answer = sp_color_answer = -1;
+	sp_list_count = sp_menu_count = 0;
 	sp_set_quiet(true);
 	sp_staged = true;
 	return sp_stage() == 0;
@@ -1261,6 +1313,7 @@ static struct {
 	Sp_camera cam[8];
 	char status[4][256];
 	char state[2][512];
+	uint32_t px_top[8];
 } sp;
 
 static bool sp_open(PocoActivation* activation, int session)
@@ -1670,6 +1723,123 @@ MU_TEST(objpaint_bracket_keys_step_parts_and_status_line_names_the_part)
 	mu_assert_string_eq("0 0", sp_gvar("$objpaint.part"));
 }
 
+/* Part > Select...: All, the groups, then the materials; the chosen line
+ * becomes the active part, of its kind; cancelled, nothing changes. */
+static void body_select(PocoActivation* activation, int session)
+{
+	if (!sp_open(activation, session)) {
+		return;
+	}
+	sp_list_want = "right";
+	smode_dispatch_menu(ITEM_PART_SELECT);
+	sp.n[0] = sp_lists;
+	sp.n[1] = sp_list_count;
+	snprintf(sp.status[0], sizeof(sp.status[0]), "%s", smode_panel_status());
+	sp_write_state();
+	snprintf(sp.state[0], sizeof(sp.state[0]), "%s", sp_gvar("$objpaint.part"));
+	sp_list_want = "B (material)";
+	smode_dispatch_menu(ITEM_PART_SELECT);
+	sp_write_state();
+	snprintf(sp.state[1], sizeof(sp.state[0]), "%s", sp_gvar("$objpaint.part"));
+	/* cancelled: still material B */
+	sp_list_want = NULL;
+	smode_dispatch_menu(ITEM_PART_SELECT);
+	sp_write_state();
+	sp.ok[0] = strcmp(sp_gvar("$objpaint.part"), sp.state[1]) == 0;
+	/* the list opens on the active part; All: none */
+	sp_list_want = "All";
+	smode_dispatch_menu(ITEM_PART_SELECT);
+	snprintf(sp.status[1], sizeof(sp.status[0]), "%s", smode_panel_status());
+	sp.n[2] = sp_lists;
+	sp_quit();
+}
+
+MU_TEST(objpaint_part_select_lists_all_groups_and_materials_and_picks_one)
+{
+	mu_check(sp_begin());
+	memset(&sp, 0, sizeof(sp));
+	sp_run(body_select);
+	mu_check(sp_fresh_ok());
+	mu_assert_int_eq(Success, sp.begin[0]);
+	mu_assert_int_eq(1, sp.n[0]);
+	mu_assert_int_eq(5, sp.n[1]);
+	mu_assert_string_eq("All", sp_list_items[0]);
+	mu_assert_string_eq("left", sp_list_items[1]);
+	mu_assert_string_eq("right", sp_list_items[2]);
+	mu_assert_string_eq("A (material)", sp_list_items[3]);
+	mu_assert_string_eq("B (material)", sp_list_items[4]);
+	mu_check(strstr(sp.status[0], "part right") != NULL);
+	mu_assert_string_eq("0 1", sp.state[0]);
+	mu_assert_string_eq("1 1", sp.state[1]);
+	mu_check(sp.ok[0]);
+	mu_assert_int_eq(4, sp.n[2]);
+	mu_check(strstr(sp.status[1], "  part ") == NULL);
+}
+
+/* View > View Colours...: Qmenu names the six elements, Qcolor's palette
+ * entry becomes the chosen one's colour, in RGB; cancelling either step
+ * changes nothing. */
+static void body_colours(PocoActivation* activation, int session)
+{
+	Wndo* p;
+	Pixel c;
+
+	if (!sp_open(activation, session)) {
+		return;
+	}
+	smode_dispatch_menu(ITEM_3D);
+	smode_drain();
+	if ((p = smode_view_wndo(SMODE_VIEW_PROXY)) == NULL) {
+		return;
+	}
+	sp.px_top[0] = proxy_px(0, 0);
+	/* a palette colour the gradient's top is not */
+	for (c = 1; c < 255 && pencel_rgb(c) == sp.px_top[0]; c++) {
+	}
+	sp.px_top[1] = pencel_rgb(c);
+	/* cancelled at the menu: no Qcolor */
+	sp_menu_answer = 0;
+	smode_dispatch_menu(ITEM_COLOURS);
+	smode_drain();
+	sp.n[0] = sp_colors;
+	/* cancelled at the colour */
+	sp_menu_answer = 1;
+	sp_color_answer = 0;
+	smode_dispatch_menu(ITEM_COLOURS);
+	smode_drain();
+	sp.n[1] = sp_colors;
+	sp.px_top[2] = proxy_px(0, 0);
+	/* Background Top, colour c */
+	sp_color_answer = (int)c + 1;
+	smode_dispatch_menu(ITEM_COLOURS);
+	smode_drain();
+	sp.px_top[3] = proxy_px(0, 0);
+	sp.px_top[4] = proxy_px(0, p->height - 1);
+	sp.n[2] = sp_menus;
+	sp_quit();
+}
+
+MU_TEST(objpaint_view_colours_sets_the_chosen_element_to_the_palette_colour)
+{
+	mu_check(sp_begin());
+	memset(&sp, 0, sizeof(sp));
+	sp_run(body_colours);
+	mu_check(sp_fresh_ok());
+	mu_assert_int_eq(Success, sp.begin[0]);
+	mu_assert_int_eq(GRAD_TOP_RGB, sp.px_top[0]);
+	mu_assert_int_eq(6, sp_menu_count);
+	mu_assert_string_eq("Background Top", sp_menu_items[0]);
+	mu_assert_int_eq(0, sp.n[0]);
+	mu_assert_int_eq(1, sp.n[1]);
+	mu_assert_int_eq(GRAD_TOP_RGB, sp.px_top[2]);
+	mu_assert_int_eq(sp.px_top[1], sp.px_top[3]);
+	mu_assert_int_eq(GRAD_BOTTOM_RGB, sp.px_top[4]);
+	mu_assert_int_eq(3, sp.n[2]);
+	/* saved with the state at exit */
+	snprintf(sp.state[0], sizeof(sp.state[0]), "grad_top=%06lx ", (unsigned long)sp.px_top[1]);
+	mu_check(strstr(sp_gvar("$objpaint.state"), sp.state[0]) != NULL);
+}
+
 /*---------------------------------------------------------- Up Axis Y */
 
 static void body_up_y(PocoActivation* activation, int session)
@@ -1777,6 +1947,8 @@ MU_TEST_SUITE(objpaint_3d_suite)
 	MU_RUN_TEST(objpaint_f_over_the_2d_view_returns_to_100_percent);
 	MU_RUN_TEST(objpaint_ctrl_click_selects_the_part_under_the_cursor);
 	MU_RUN_TEST(objpaint_bracket_keys_step_parts_and_status_line_names_the_part);
+	MU_RUN_TEST(objpaint_part_select_lists_all_groups_and_materials_and_picks_one);
+	MU_RUN_TEST(objpaint_view_colours_sets_the_chosen_element_to_the_palette_colour);
 	MU_RUN_TEST(objpaint_up_axis_y_item_toggles_option_and_checkmark);
 	MU_RUN_TEST(objpaint_camera_and_layout_survive_quit_and_resume);
 }
