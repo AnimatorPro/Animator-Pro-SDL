@@ -16,6 +16,7 @@
 #include "postring.h"
 #include "potokface.h"
 #include "povar.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -23,6 +24,7 @@
 
 static void get_prec1(Poco_cb* pcb, Exp_frame* e);
 static void assign_after_value(Poco_cb* pcb, Exp_frame* e, Symbol* var);
+static bool get_conditional_expression(Poco_cb* pcb, Exp_frame* e);
 
 /* table to convert from expression type to variable type */
 static const SHORT inv_ido[] = {
@@ -861,6 +863,317 @@ TRASH:
 }
 
 /*****************************************************************************
+ * true for '=' and the compound assignment tokens.
+ ****************************************************************************/
+static bool is_assignment_token(SHORT toktype)
+{
+	switch (toktype) {
+		case '=':
+		case TOK_PLUS_EQUALS:
+		case TOK_MINUS_EQUALS:
+		case TOK_DIV_EQUALS:
+		case TOK_MUL_EQUALS:
+		case TOK_MOD_EQUALS:
+		case TOK_LSHIFT_EQUALS:
+		case TOK_RSHIFT_EQUALS:
+		case TOK_AND_EQUALS:
+		case TOK_OR_EQUALS:
+		case TOK_XOR_EQUALS:
+			return true;
+	}
+	return false;
+}
+
+/*****************************************************************************
+ * spell a type the way C would for a diagnostic: "int", "char *",
+ * "int () *".  truncated to fit size.
+ ****************************************************************************/
+static void describe_type(const Type_info* ti, char* buf, size_t size)
+{
+	size_t used = 0;
+	int i;
+
+	buf[0] = 0;
+	for (i = 0; i < ti->comp_count; i++) {
+		const char* part;
+		int n;
+
+		switch (ti->comp[i]) {
+			case TYPE_CHAR:
+				part = "char";
+				break;
+			case TYPE_UCHAR:
+				part = "unsigned char";
+				break;
+			case TYPE_SHORT:
+				part = "short";
+				break;
+			case TYPE_USHORT:
+				part = "unsigned short";
+				break;
+			case TYPE_INT:
+				part = "int";
+				break;
+			case TYPE_UINT:
+				part = "unsigned int";
+				break;
+			case TYPE_LONG:
+				part = "long";
+				break;
+			case TYPE_ULONG:
+				part = "unsigned long";
+				break;
+			case TYPE_FLOAT:
+				part = "float";
+				break;
+			case TYPE_DOUBLE:
+				part = "double";
+				break;
+			case TYPE_VOID:
+				part = "void";
+				break;
+			case TYPE_STRUCT:
+				part = "struct";
+				break;
+#ifdef STRING_EXPERIMENT
+			case TYPE_STRING:
+				part = "String";
+				break;
+#endif /* STRING_EXPERIMENT */
+			case TYPE_POINTER:
+			case TYPE_CPT:
+				part = "*";
+				break;
+			case TYPE_ARRAY:
+				part = "[]";
+				break;
+			case TYPE_FUNCTION:
+				part = "()";
+				break;
+			default:
+				part = "?";
+				break;
+		}
+		n = snprintf(buf + used, size - used, "%s%s", i == 0 ? "" : " ", part);
+		if (n < 0 || (size_t)n >= size - used) {
+			return;
+		}
+		used += (size_t)n;
+	}
+}
+
+/*****************************************************************************
+ * set dest to the type an operand of ?: has after the array-to-pointer and
+ * function-to-pointer conversions.  dest must have its own comp/sdims space.
+ ****************************************************************************/
+static void decayed_type(Poco_cb* pcb, Type_info* src, Type_info* dest)
+{
+	TypeComp last;
+
+	po_copy_type(pcb, src, dest);
+	if (dest->comp_count < 2) {
+		return;
+	}
+	last = dest->comp[dest->comp_count - 1];
+	if (last == TYPE_ARRAY) {
+		dest->comp[dest->comp_count - 1] = TYPE_POINTER;
+		dest->sdims[dest->comp_count - 1].l = 0;
+		po_set_ido_type(dest);
+	} else if (last == TYPE_FUNCTION) {
+		po_append_type(pcb, dest, TYPE_POINTER, 0, NULL);
+	}
+}
+
+/*****************************************************************************
+ * true when e is the null pointer constant NULL: a void pointer constant
+ * coded as a single OP_PCON of a null pointer.
+ ****************************************************************************/
+static bool is_null_pointer_constant(Exp_frame* e)
+{
+	int op;
+	Popot ppt;
+
+	if (!e->pure_const || !po_is_void_ptr(&e->ctc) ||
+		po_cbuf_code_size(&e->ecd) != (long)(OPY_SIZE + sizeof(Popot))) {
+		return false;
+	}
+	memcpy(&op, e->ecd.code_buf, sizeof(op));
+	memcpy(&ppt, OPTR(e->ecd.code_buf, OPY_SIZE), sizeof(ppt));
+	return op == OP_PCON && ppt.pt == NULL;
+}
+
+/*****************************************************************************
+ * bring the two arms of ?: to their common type (C11 6.5.15) and put that
+ * type in result.  arithmetic arms take the usual arithmetic conversions;
+ * pointer arms must be compatible, except that NULL takes the other arm's
+ * type and a void pointer makes the result a void pointer; two void arms
+ * give void.  anything else is a compile error naming both types.
+ ****************************************************************************/
+static void unify_conditional_arms(Poco_cb* pcb, Exp_frame* a, Exp_frame* b, Type_info* result)
+{
+	TypeComp da_comp[MAX_TYPE_COMPS], db_comp[MAX_TYPE_COMPS];
+	Pt_long da_dims[MAX_TYPE_COMPS], db_dims[MAX_TYPE_COMPS];
+	Type_info da = {0}, db = {0};
+	Type_info* target;
+	SHORT ida, idb;
+	char aname[64], bname[64];
+
+	da.comp = da_comp;
+	da.sdims = da_dims;
+	da.comp_alloc = MAX_TYPE_COMPS;
+	db.comp = db_comp;
+	db.sdims = db_dims;
+	db.comp_alloc = MAX_TYPE_COMPS;
+	decayed_type(pcb, &a->ctc, &da);
+	decayed_type(pcb, &b->ctc, &db);
+	PO_CHECK_ABORT_VOID(pcb);
+	ida = da.ido_type;
+	idb = db.ido_type;
+
+	if (ida >= 0 && idb >= 0 && po_ido_table[ida].is_num && po_ido_table[idb].is_num) {
+		SHORT common = ida > idb ? ida : idb;
+
+		po_coerce_numeric_exp(pcb, a, common);
+		po_coerce_numeric_exp(pcb, b, common);
+		PO_CHECK_ABORT_VOID(pcb);
+		po_set_base_type(pcb, result, inv_ido[common], 0, NULL);
+		return;
+	}
+	if (ida == IDO_VOID && idb == IDO_VOID) {
+		po_set_base_type(pcb, result, TYPE_VOID, 0, NULL);
+		return;
+	}
+#ifdef STRING_EXPERIMENT
+	if (ida == IDO_STRING && idb == IDO_STRING) {
+		po_copy_type(pcb, &da, result);
+		return;
+	}
+#endif /* STRING_EXPERIMENT */
+	if (ida == IDO_STRUCT && idb == IDO_STRUCT) {
+		po_say_fatal(pcb, "?: cannot select between structure values; select between pointers to them");
+		PO_CHECK_ABORT_VOID(pcb);
+	}
+	if (ida == IDO_POINTER && idb == IDO_POINTER) {
+		target = NULL;
+		if (is_null_pointer_constant(a)) {
+			target = &db;
+		} else if (is_null_pointer_constant(b)) {
+			target = &da;
+		} else if (po_is_void_ptr(&da)) {
+			target = &da;
+		} else if (po_is_void_ptr(&db)) {
+			target = &db;
+		} else if (po_types_same(&da, &db, 0)) {
+			target = &da;
+		}
+		if (target != NULL) {
+			po_coerce_expression(pcb, a, target, false);
+			PO_CHECK_ABORT_VOID(pcb);
+			po_coerce_expression(pcb, b, target, false);
+			PO_CHECK_ABORT_VOID(pcb);
+			po_copy_type(pcb, target, result);
+			return;
+		}
+	}
+	describe_type(&da, aname, sizeof(aname));
+	describe_type(&db, bname, sizeof(bname));
+	po_say_fatal(pcb, "incompatible operand types for ?: '%s' and '%s'", aname, bname);
+	PO_CHECK_ABORT_VOID(pcb);
+}
+
+/*****************************************************************************
+ * code e ? a : b into e, where e holds the parsed condition.
+ *
+ *	e; BEQ else; a; BRA end; else: b; end:
+ *
+ * a constant condition selects its arm here: the other arm has been parsed
+ * and type-checked but none of its code is kept, so the result is constant
+ * whenever the selected arm is.  the result is never an lvalue.
+ ****************************************************************************/
+static void code_conditional(Poco_cb* pcb, Exp_frame* e, Exp_frame* a, Exp_frame* b)
+{
+	Exp_frame* chosen = NULL;
+	long skip, to_end;
+
+	/* the condition is read before e takes the result type */
+	if (e->pure_const) {
+		chosen = po_eval_const_expression(pcb, e) ? a : b;
+		PO_CHECK_ABORT_VOID(pcb);
+	}
+	unify_conditional_arms(pcb, a, b, &e->ctc);
+	PO_CHECK_ABORT_VOID(pcb);
+	clear_code_buf(pcb, &e->left);
+	e->var = NULL;
+	e->doff = 0;
+	e->left_complex = false;
+
+	if (chosen != NULL) {
+		clear_code_buf(pcb, &e->ecd);
+		po_concatenate_code(pcb, &e->ecd, &chosen->ecd);
+		e->pure_const = chosen->pure_const;
+		e->includes_function = chosen->includes_function;
+		e->includes_assignment = chosen->includes_assignment;
+		return;
+	}
+
+	skip = po_code_int(pcb, &e->ecd, OP_BEQ, 0);
+	po_concatenate_code(pcb, &e->ecd, &a->ecd);
+	to_end = po_code_int(pcb, &e->ecd, OP_BRA, 0);
+	po_int_fixup(&e->ecd, skip, po_cbuf_code_size(&e->ecd) - skip);
+	po_concatenate_code(pcb, &e->ecd, &b->ecd);
+	po_int_fixup(&e->ecd, to_end, po_cbuf_code_size(&e->ecd) - to_end);
+	e->pure_const = false;
+	e->includes_function += a->includes_function + b->includes_function;
+	e->includes_assignment += a->includes_assignment + b->includes_assignment;
+}
+
+/*****************************************************************************
+ * parse a conditional-expression into e:
+ *
+ *	logical-OR-expression [ ? expression : conditional-expression ]
+ *
+ * returns true when a ?: was parsed, so the result is not an lvalue.  the
+ * third operand recurses here, which makes ?: right-associative; the middle
+ * operand is a full comma expression.  every token read on the way passes
+ * the compiler's nesting check.
+ ****************************************************************************/
+static bool get_conditional_expression(Poco_cb* pcb, Exp_frame* e)
+{
+	Exp_frame* a;
+	Exp_frame* b;
+
+	po_get_binop_expression(pcb, e);
+	PO_CHECK_ABORT(pcb, false);
+	lookup_token(pcb);
+	if (pcb->t.toktype != '?') {
+		pushback_token(&pcb->t);
+		return false;
+	}
+
+	po_coerce_to_boolean(pcb, e);
+	PO_CHECK_ABORT(pcb, false);
+
+	a = po_new_expframe(pcb);
+	b = po_new_expframe(pcb);
+	po_get_comma_expression(pcb, a);
+	if (!pcb->compile_aborted) {
+		lookup_token(pcb);
+		if (pcb->t.toktype != ':') {
+			po_expecting_got(pcb, "':' in conditional expression");
+		}
+	}
+	if (!pcb->compile_aborted) {
+		get_conditional_expression(pcb, b);
+	}
+	if (!pcb->compile_aborted) {
+		code_conditional(pcb, e, a, b);
+	}
+	po_dispose_expframe(pcb, a);
+	po_dispose_expframe(pcb, b);
+	return true;
+}
+
+/*****************************************************************************
  * drive the process of expression parsing and code generation.
  ****************************************************************************/
 void po_get_expression(Poco_cb* pcb, Exp_frame* e)
@@ -868,7 +1181,17 @@ void po_get_expression(Poco_cb* pcb, Exp_frame* e)
 	PO_CHECK_ABORT_VOID(pcb);
 	Symbol* var;
 
-	po_get_binop_expression(pcb, e);
+	if (get_conditional_expression(pcb, e)) {
+		/* as in C, a ? b : c = d is not (a ? b : c) = d, and the third
+		 * operand cannot take the assignment either. */
+		lookup_token(pcb);
+		if (is_assignment_token(pcb->t.toktype)) {
+			po_say_fatal(pcb, "the result of ?: is not an lvalue");
+			PO_CHECK_ABORT_VOID(pcb);
+		}
+		pushback_token(&pcb->t);
+		return;
+	}
 	if (any_code(pcb, &e->left)) {
 		var = e->var;
 		lookup_token(pcb);

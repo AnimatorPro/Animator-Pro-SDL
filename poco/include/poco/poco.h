@@ -21,7 +21,7 @@
 #define POCO_MAKE_API_VERSION(major, minor, patch) \
 	((((major) & 0x3ffu) << 22) | (((minor) & 0x3ffu) << 12) | ((patch) & 0xfffu))
 #define POCO_API_VERSION_MAJOR 2u
-#define POCO_API_VERSION_MINOR 0u
+#define POCO_API_VERSION_MINOR 1u
 #define POCO_API_VERSION_PATCH 0u
 #define POCO_API_VERSION \
 	POCO_MAKE_API_VERSION(POCO_API_VERSION_MAJOR, POCO_API_VERSION_MINOR, POCO_API_VERSION_PATCH)

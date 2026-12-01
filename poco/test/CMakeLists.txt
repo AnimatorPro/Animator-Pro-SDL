@@ -1164,6 +1164,61 @@ foreach(POCO_SC_CASE
     )
 endforeach()
 
+# The ?: conditional operator.  Each script ends with an out-of-bounds store
+# when a case fails, so a wrong result is a non-zero exit as well as a FAIL
+# line.  The misuse cases are driven by expect_compile_errors.cmake, which
+# requires each one to be rejected with its own diagnostic.
+foreach(POCO_COND_CASE
+        "conditional_selects_the_arm_by_c_truth|selects_the_arm_by_c_truth.poc"
+        "conditional_evaluates_exactly_one_arm|evaluates_exactly_one_arm.poc"
+        "conditional_is_right_associative_and_binds_below_or_above_assignment|right_associative_and_precedence.poc"
+        "conditional_middle_operand_may_contain_a_comma|middle_operand_may_contain_a_comma.poc"
+        "conditional_arithmetic_arms_use_the_usual_conversions|arithmetic_arms.poc"
+        "conditional_pointer_arms_null_constant_and_void_pointer|pointer_arms.poc"
+        "conditional_void_arms|void_arms.poc"
+        "conditional_constant_condition_folds_and_works_in_static_initializers|constant_condition.poc"
+        "preprocessor_if_accepts_the_conditional_operator|preprocessor_if.poc"
+        "conditional_in_if_while_for_and_return|in_if_while_for_and_return.poc"
+        "constant_int_expressions_keep_every_bit|constant_int_wider_than_a_byte.poc")
+    string(REPLACE "|" ";" POCO_COND_PARTS "${POCO_COND_CASE}")
+    list(GET POCO_COND_PARTS 0 POCO_COND_NAME)
+    list(GET POCO_COND_PARTS 1 POCO_COND_FILE)
+    add_test(
+        NAME "poco_${POCO_COND_NAME}"
+        COMMAND $<TARGET_FILE:poco_cli>
+            "${CMAKE_CURRENT_SOURCE_DIR}/conditional/${POCO_COND_FILE}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/conditional"
+    )
+    set_tests_properties("poco_${POCO_COND_NAME}" PROPERTIES
+        PASS_REGULAR_EXPRESSION "${POCO_COND_NAME} OK"
+        FAIL_REGULAR_EXPRESSION "FAIL:|Error"
+        TIMEOUT 10
+    )
+endforeach()
+foreach(POCO_COND_GROUP
+        "conditional_incompatible_arms_are_a_compile_error|incompatible"
+        "conditional_result_is_not_an_lvalue|lvalue")
+    string(REPLACE "|" ";" POCO_COND_PARTS "${POCO_COND_GROUP}")
+    list(GET POCO_COND_PARTS 0 POCO_COND_NAME)
+    list(GET POCO_COND_PARTS 1 POCO_COND_KIND)
+    add_test(
+        NAME "poco_${POCO_COND_NAME}"
+        COMMAND ${CMAKE_COMMAND}
+            "-DPOCO_EXECUTABLE=$<TARGET_FILE:poco_cli>"
+            "-DCASE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/conditional/errors"
+            "-DGROUP=${POCO_COND_KIND}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/conditional/expect_compile_errors.cmake"
+    )
+    set_tests_properties("poco_${POCO_COND_NAME}" PROPERTIES TIMEOUT 120)
+endforeach()
+
+# The public API version is 2.1.0: ?: is an additive language change.
+add_test(NAME poco_api_version_is_2_1_0 COMMAND $<TARGET_FILE:poco_cli> --version)
+set_tests_properties(poco_api_version_is_2_1_0 PROPERTIES
+    PASS_REGULAR_EXPRESSION "^poco version 2\\.1\\.0\n"
+    TIMEOUT 10
+)
+
 # A by-name call can be cancelled through the activation's cancel callback.
 # The fixture's spin_forever() only ends when the callback says so, so the
 # timeout below is this test's assertion against a call that cannot be stopped.

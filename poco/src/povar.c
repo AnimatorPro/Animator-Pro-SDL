@@ -486,16 +486,16 @@ void po_get_array(Poco_cb* pcb, Exp_frame* e)
 	int op;
 	int end_type = e->ctc.comp[e->ctc.comp_count - 1];
 
-	if (!any_code(pcb, &e->left)) {
-		po_say_fatal(pcb, "bizarre circumstances for array.");
-		PO_CHECK_ABORT_VOID(pcb);
-		return;
-	}
 	if (end_type == TYPE_POINTER) {
-		/* if it's a pointer move the rval to the lval at this point... */
+		/* if it's a pointer move the rval to the lval at this point.  the
+		 * pointer need not be an lvalue itself, eg (c ? p : q)[i]. */
 		po_copy_code(pcb, &e->ecd, &e->left);
 	} else if (end_type == TYPE_ARRAY) {
-		/* do nothing */
+		if (!any_code(pcb, &e->left)) {
+			po_say_fatal(pcb, "bizarre circumstances for array.");
+			PO_CHECK_ABORT_VOID(pcb);
+			return;
+		}
 	} else {
 		po_say_fatal(pcb, "indexing non-pointer");
 		PO_CHECK_ABORT_VOID(pcb);

@@ -1,0 +1,60 @@
+/* Exactly one arm of ?: is evaluated, after the condition, and the condition
+ * itself is evaluated once. */
+/* check() ends the run with an out-of-bounds store when a case fails, so the
+ * CLI exits non-zero and the failing case is printed first. */
+void check(int ok, char* what)
+{
+	int trap[1];
+	int i = 1;
+
+	if (!ok) {
+		printf("FAIL: %s\n", what);
+		trap[i] = 0;
+	}
+}
+
+int calls_a = 0;
+int calls_b = 0;
+int calls_c = 0;
+int fa(void) { calls_a++; return 10; }
+int fb(void) { calls_b++; return 20; }
+int fc(int v) { calls_c++; return v; }
+
+main()
+{
+	int buf[3];
+	int n = 3;
+	int i;
+	int x = 0;
+	int y = 0;
+	int r;
+	char* p = NULL;
+
+	r = fc(1) ? fa() : fb();
+	check(r == 10 && calls_a == 1 && calls_b == 0 && calls_c == 1, "true runs only the middle arm");
+	r = fc(0) ? fa() : fb();
+	check(r == 20 && calls_a == 1 && calls_b == 1 && calls_c == 2, "false runs only the last arm");
+
+	r = x ? x++ : y++;
+	check(r == 0 && x == 0 && y == 1, "post-increment in the skipped arm");
+	r = y ? (x = 5) : (y = 9);
+	check(r == 5 && x == 5 && y == 1, "assignment in the skipped arm");
+
+	buf[0] = 4;
+	buf[1] = 5;
+	buf[2] = 6;
+	i = 3;
+	r = i < n ? buf[i] : -1;
+	check(r == -1, "guarded index at bound does not fault");
+	i = 2;
+	r = i < n ? buf[i] : -1;
+	check(r == 6, "guarded index in range");
+
+	r = p != NULL ? *p : 'z';
+	check(r == 'z', "null guard does not dereference");
+
+	x = 0;
+	r = x++ ? x + 100 : x + 200;
+	check(r == 201 && x == 1, "condition side effect is complete before the arm");
+	printf("conditional_evaluates_exactly_one_arm OK\n");
+}

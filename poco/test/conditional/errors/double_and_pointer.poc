@@ -1,0 +1,8 @@
+/* A double arm and a pointer arm are incompatible. */
+main()
+{
+	int c = 1;
+	int* ip = NULL;
+
+	c ? 2.5 : ip;
+}

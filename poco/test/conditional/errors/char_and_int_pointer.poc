@@ -1,0 +1,10 @@
+/* Pointers to different types are incompatible. */
+main()
+{
+	int c = 1;
+	char* cp = "x";
+	int i = 0;
+	int* ip = &i;
+
+	c ? cp : ip;
+}

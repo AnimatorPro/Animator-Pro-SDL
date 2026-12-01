@@ -1,0 +1,9 @@
+/* An int arm and a pointer arm are incompatible (0 is not NULL in Poco). */
+main()
+{
+	int c = 1;
+	char* p = "x";
+	char* r;
+
+	r = c ? 1 : p;
+}
