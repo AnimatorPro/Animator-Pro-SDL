@@ -86,6 +86,7 @@ enum muids {
 	SAVESEG_MUID = 24,  /* segment save menu */
 	BRUSH_MUID = 25,    /* brush selection menu */
 	COMPOS_MUID = 26,   /* composite menu */
+	SMODE_MUID = 27,    /* script mode panel menu */
 };
 
 /* pic file IO settings */

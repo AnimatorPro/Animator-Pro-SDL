@@ -339,8 +339,7 @@ static bool main_takes_argv(PocoActivation* activation)
 {
 	PocoFunctionSignature signature;
 
-	return poco_activation_function_signature(activation, "main", &signature) ==
-			   POCO_STATUS_OK &&
+	return poco_activation_function_signature(activation, "main", &signature) == POCO_STATUS_OK &&
 		   signature.parameter_count == 2;
 }
 
@@ -360,6 +359,23 @@ static PocoStatus run_main_with_args(PocoActivation* activation, int argc, char*
 	}
 	poco_activation_set_cancel_callback(activation, NULL, NULL);
 	return status;
+}
+
+/* A script mode's callback failed: report it as a failed run is reported. */
+static Errcode report_session_failure(int poco_status, void* data)
+{
+	AniPocoDiagnosticState* diagnostic = data;
+	Errcode err = animator_status((PocoStatus)poco_status, diagnostic);
+
+	if (err == Err_in_err_file) {
+		report_err_in_file(resolved_poco_err_name());
+	} else {
+		poco_report_err("poco_run", err);
+	}
+	if (diagnostic != NULL) {
+		diagnostic->message[0] = '\0';
+	}
+	return Err_reported;
 }
 
 /*****************************************************************************
@@ -415,7 +431,11 @@ static Errcode execute_poco(PocoVm* vm, PocoProgram* program, AniPocoDiagnosticS
 		leave_run_bracket(ocurs);
 
 		*session_ran = true;
+		/* Only a callback's own error is reported from here on. */
+		diagnostic->message[0] = '\0';
+		smode_set_reporter(report_session_failure, diagnostic);
 		err = smode_run_session(activation, &restart, restart_arg, sizeof(restart_arg));
+		smode_set_reporter(NULL, NULL);
 		if (err < Success || !restart) {
 			/* Library cleanup can touch the flic; keep it inside the run. */
 			undo_run_enter();

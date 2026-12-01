@@ -43,11 +43,22 @@ static void po_mode_restart(char* arg)
 	smode_request_restart(arg);
 }
 
+/*****************************************************************************
+ * void ModeInvalidate(int dirty)
+ *	Queue SMODE_DIRTY_* bits; mode_refresh gets them once the current event
+ *	is over.
+ ****************************************************************************/
+static void po_mode_invalidate(int dirty)
+{
+	smode_invalidate((unsigned)dirty);
+}
+
 static const Lib_proto po_smode_protos[] = {
 	{po_enter_mode, "ErrCode EnterMode(char *name, int flags);"},
 	{po_in_mode, "Boolean InMode(void);"},
 	{po_exit_mode, "void    ExitMode(int code);"},
 	{po_mode_restart, "void    ModeRestart(char *arg);"},
+	{po_mode_invalidate, "void    ModeInvalidate(int dirty);"},
 };
 
 Poco_lib po_smode_lib = {

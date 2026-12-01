@@ -1618,6 +1618,17 @@ Text smode_chain_ignored {
 	"PocoChainTo is ignored after a script mode.\n"
 	"Not run: ![1]"
 }
+Text smode_missing_callback {
+	"This script mode has no ![1].\n"
+	"It must define:\n"
+	"![2]"
+}
+Text smode_bad_callback {
+	"This script mode's ![1] is declared wrongly.\n"
+	"It must be:\n"
+	"![2]"
+}
+Text smode_editor_open { "A script mode can't start while an editor is open." }
 Text cant_find {
 	"Sorry Animator Pro can't find:\n"
 	"![1]\n",

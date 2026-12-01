@@ -229,7 +229,7 @@ set(PJMAIN_SRC_FILES
 
 # Script modes need a live Poco activation.
 if (WITH_POCO)
-	list(APPEND PJMAIN_SRC_FILES smode.c)
+	list(APPEND PJMAIN_SRC_FILES smode.c smodedat.c)
 endif()
 
 if (WITH_ANI)
@@ -250,6 +250,8 @@ if (WITH_ANI)
 	endif()
 	if (WITH_POCO)
 		target_link_libraries(vpcore PUBLIC Poco::poco)
+		# smode.c runs script callbacks: it needs the builtin_err slot.
+		target_include_directories(vpcore PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ani_poco)
 	endif()
 
 	add_executable(
