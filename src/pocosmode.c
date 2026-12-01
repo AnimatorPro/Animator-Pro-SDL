@@ -112,6 +112,17 @@ static void po_mode_status(char* text)
 	}
 }
 
+/*****************************************************************************
+ * ErrCode ModeUndoStep(void)
+ *	Make what the current callback draws from here on one undo step.  An
+ *	error outside a mode's callback, or if the snapshot failed (then leave
+ *	the frame alone).
+ ****************************************************************************/
+static Errcode po_mode_undo_step(void)
+{
+	return smode_undo_step();
+}
+
 static const Lib_proto po_smode_protos[] = {
 	{po_enter_mode, "ErrCode EnterMode(char *name, int flags);"},
 	{po_in_mode, "Boolean InMode(void);"},
@@ -124,6 +135,7 @@ static const Lib_proto po_smode_protos[] = {
 	{po_mode_set_button_disabled, "void    ModeSetButtonDisabled(int id, Boolean off);"},
 	{po_mode_string, "ErrCode ModeString(char *key, char *buf, int size);"},
 	{po_mode_status, "void    ModeStatus(char *text);"},
+	{po_mode_undo_step, "ErrCode ModeUndoStep(void);"},
 };
 
 Poco_lib po_smode_lib = {

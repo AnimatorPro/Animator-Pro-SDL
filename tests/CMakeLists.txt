@@ -737,3 +737,24 @@ if (TARGET vpcore AND WITH_POCO)
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(test_smode_guards PROPERTIES TIMEOUT 120)
 endif()
+
+###############################################################################
+# Script mode: the session and live undo policies, ModeUndoStep(), and the
+# undo and redo keys inside a live session.
+###############################################################################
+if (TARGET vpcore AND WITH_POCO)
+	add_executable(test_smode_undo
+		test_smode_undo.c
+		undo_fixture.c
+	)
+	target_include_directories(test_smode_undo PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_smode_undo PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_smode_undo PRIVATE vpcore ani_poco_adapter)
+	add_test(NAME test_smode_undo COMMAND test_smode_undo
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_smode_undo PROPERTIES TIMEOUT 120)
+endif()

@@ -117,6 +117,21 @@ void smode_invalidate(unsigned bits);
  * callback. */
 void smode_drain(void);
 
+/* ModeUndoStep(): from inside a callback, start a new undo step holding the
+ * frame as it is now, so that what the callback goes on to draw is undone
+ * by one Undo.  A callback runs inside the run's undo suppression; this
+ * steps out of it for the one push.  Under MODE_UNDO_SESSION the visit is
+ * already the step, and nothing is pushed.  Err_uninit outside a session's
+ * callback; a snapshot that fails is reported and its error returned, and
+ * the callback should then leave the frame alone. */
+Errcode smode_undo_step(void);
+
+/* Called by the run path when, during main, a history barrier dropped the
+ * run's undo entry and the run took a fresh one.  Under MODE_UNDO_LIVE the
+ * session drops that entry as it opens, so Undo cannot go back past the
+ * state main left. */
+void smode_note_barrier_entry(void);
+
 /* Is a callback running? */
 bool smode_in_callback(void);
 
@@ -151,8 +166,9 @@ void smode_apply_pull_state(void);
 int smode_string(const char* key, char* buf, int size);
 
 /* The session's key handler: the abort key, then mode_key, then the frame
- * keys (Play excepted).  Reads icb as menu-loop key handlers do; true if
- * the key was used. */
+ * keys (Play excepted), then under MODE_UNDO_LIVE Home's Undo and Redo
+ * keys, which set SMODE_DIRTY_PIXELS | SMODE_DIRTY_CMAP.  Reads icb as
+ * menu-loop key handlers do; true if the key was used. */
 bool smode_keys(void);
 
 /* The panel (smodedat.c): Tween's row of standard controls, then up to

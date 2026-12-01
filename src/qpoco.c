@@ -514,7 +514,9 @@ void poco_undo_after_barrier(void)
 	/* The barrier cleared the history, the run's entry with it.  What the
 	 * script does from here on is a new step, as it would be by hand. */
 	undo_run_leave();
-	begin_poco_undo();
+	if (begin_poco_undo() >= Success) {
+		smode_note_barrier_entry();
+	}
 	undo_run_enter();
 }
 

@@ -25,6 +25,7 @@
 #include "pjbasics.h"
 #include "rastcurs.h"
 #include "render.h"
+#include "redo.h"
 #include "reqlib.h"
 #include "smode.h"
 #include "softmenu.h"
@@ -114,6 +115,11 @@ typedef struct smode_session {
 	Minitime_data oflxdata;
 	struct pentool* optool;
 	BYTE omulti;
+	/* undo (4.9) */
+	bool barrier_entry;    /* main crossed a history barrier; its fresh entry is on top */
+	bool undo_session;     /* MODE_UNDO_SESSION: undo_session_begin is in force */
+	VFUNC oundo;           /* MODE_UNDO_SESSION: vl.undoit / vl.redoit, cleared meanwhile */
+	VFUNC oredo;
 } Smode_session;
 
 static Smode_session session;
@@ -767,6 +773,89 @@ int smode_string(const char* key, char* buf, int size)
 	return len;
 }
 
+/*----------------------------------------------------------------------------
+ * Undo policies
+ *--------------------------------------------------------------------------*/
+
+static bool live_undo(void)
+{
+	return (session.flags & SMODE_UNDO_LIVE) != 0;
+}
+
+/* MODE_UNDO_SESSION: as Tween does, the visit is one step and the undo keys
+ * are off.  MODE_UNDO_LIVE: Home's undo stays; the entry main took after a
+ * history barrier (blank frames, before main loaded anything) goes, so the
+ * bottom of the stack is the state main left. */
+static void begin_undo_policy(void)
+{
+	if (live_undo()) {
+		if (session.barrier_entry && undo_available()) {
+			undo_pop();
+		}
+		session.barrier_entry = false;
+		return;
+	}
+	session.oundo = vl.undoit;
+	session.oredo = vl.redoit;
+	vl.undoit = NULL;
+	vl.redoit = NULL;
+	undo_session_begin();
+	session.undo_session = true;
+}
+
+static void end_undo_policy(void)
+{
+	if (!session.undo_session) {
+		return;
+	}
+	session.undo_session = false;
+	vl.undoit = session.oundo;
+	vl.redoit = session.oredo;
+	undo_session_end();
+}
+
+void smode_note_barrier_entry(void)
+{
+	if (!session.open) {
+		session.barrier_entry = true;
+	}
+}
+
+Errcode smode_undo_step(void)
+{
+	Errcode err;
+
+	if (!session.open || !session.in_callback) {
+		return Err_uninit;
+	}
+	if (!live_undo()) {
+		return Success; /* the visit is the step */
+	}
+	/* Step out of the callback's run suppression for the one push, as
+	 * poco_undo_after_barrier does. */
+	undo_run_leave();
+	err = undo_refuse_failed_push(undo_begin(UNDO_FRAME));
+	undo_run_enter();
+	return err < Success ? err : Success;
+}
+
+/* MODE_UNDO_LIVE: Home's Undo and Redo keys. */
+static bool live_undo_keys(void)
+{
+	if (!live_undo() || !JSTHIT(KEYHIT)) {
+		return false;
+	}
+	if (hit_undo_key()) {
+		menu_doundo();
+	} else if (home_key_pressed(icb.inkey, ISDOWN(KBSHIFT) != 0) == menu_doredo_undo) {
+		menu_doredo_undo();
+	} else {
+		return false;
+	}
+	host_event(SMODE_DIRTY_PIXELS | SMODE_DIRTY_CMAP);
+	return true;
+}
+
 /* Put back what smode_begin changed. */
 static void restore_host(void)
 {
@@ -779,6 +868,7 @@ static void restore_host(void)
 	show_mp();
 	poco_activation_set_cancel_callback(session.activation, NULL, NULL);
 	close_companion();
+	end_undo_policy();
 	session.dirty = 0;
 	session.open = false;
 	session.in_loop = false;
@@ -822,6 +912,7 @@ Errcode smode_begin(struct PocoActivation* activation)
 	session.restart_arg[0] = '\0';
 	poco_activation_set_cancel_callback(activation, session_cancel, NULL);
 
+	begin_undo_policy();
 	hide_mp();
 	session.optool = vl.ptool;
 	session.omulti = vs.multi;
@@ -918,7 +1009,7 @@ Errcode smode_dispatch_click(int view, int x, int y, int buttons, int mods, bool
  *--------------------------------------------------------------------------*/
 
 /* Keys the panel did not take: abort, then the script, then the frame
- * keys. */
+ * keys, then (MODE_UNDO_LIVE) Undo and Redo. */
 bool smode_keys(void)
 {
 	bool used;
@@ -938,7 +1029,10 @@ bool smode_keys(void)
 			return true;
 		}
 	}
-	return common_header_keys();
+	if (common_header_keys()) {
+		return true;
+	}
+	return live_undo_keys();
 }
 
 static Errcode default_session(struct PocoActivation* activation)
@@ -1066,3 +1160,4 @@ const char* smode_forbidden_last(void)
 {
 	return forbidden_last;
 }
+
