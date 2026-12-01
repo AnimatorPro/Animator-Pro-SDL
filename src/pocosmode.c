@@ -329,6 +329,19 @@ static void po_mode_get_cursor(int* x, int* y)
 	*y = icb.sy;
 }
 
+/*****************************************************************************
+ * int ModePaintRefused(void)
+ *	From mode_click: why this pen-down did not paint.  MODE_REFUSED_NONE
+ *	when it was not refused (a modifier held, paint off for the view);
+ *	MODE_REFUSED_INK when the current ink cannot paint in the view (Scrape
+ *	in the 3D view); MODE_REFUSED_SURFACE when nothing under the pen may be
+ *	painted.  MODE_REFUSED_NONE outside mode_click.
+ ****************************************************************************/
+static int po_mode_paint_refused(void)
+{
+	return smode_paint_refused();
+}
+
 static const Lib_proto po_smode_protos[] = {
 	{po_enter_mode, "ErrCode EnterMode(char *name, int flags);"},
 	{po_in_mode, "Boolean InMode(void);"},
@@ -353,6 +366,7 @@ static const Lib_proto po_smode_protos[] = {
 	{po_mode_redraw, "void    ModeRedraw(int view);"},
 	{po_get_modifiers, "int     GetModifiers(void);"},
 	{po_mode_get_cursor, "void    ModeGetCursor(int *x, int *y);"},
+	{po_mode_paint_refused, "int     ModePaintRefused(void);"},
 };
 
 Poco_lib po_smode_lib = {

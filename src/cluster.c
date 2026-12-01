@@ -13,6 +13,7 @@
 #include "palmenu.h"
 #include "pentools.h"
 #include "tagrast.h"
+#include "smode.h"
 
 static SHORT c1, c2;
 static Rgb3* ictab;
@@ -308,6 +309,16 @@ static int get_pp_color(void)
 	Menuwndo* mw;
 
 	c = pj_get_dot(vb.screen->viscel, icb.sx, icb.sy);
+	{
+		/* over a script mode's 3D view the screen holds no texel: the
+		 * module says which (on its background the colour stays) */
+		Pixel pick = vs.ccolor;
+
+		if (smode_view_pick(icb.sx, icb.sy, &pick)) {
+			c = pick;
+			goto got_color;
+		}
+	}
 
 	if (palette_menu.mw != NULL) {
 		if (!(cursin_menu(&palette_menu))) {

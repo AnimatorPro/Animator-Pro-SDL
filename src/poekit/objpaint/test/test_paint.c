@@ -379,6 +379,44 @@ MU_TEST(index_image_equals_shadow_texel_on_active_texture_pixels)
 	}
 }
 
+/* The colour pick answers what the index image holds on every model
+ * pixel, and none on the background. */
+MU_TEST(pick_index_is_the_index_image_on_the_model_and_none_off_it)
+{
+	int x, y, n = 0;
+
+	three_quads();
+	op_paint_render_index(&view, &model, &target, FILL);
+	for (y = 0; y < VH; y++) {
+		for (x = 0; x < VW; x++) {
+			int want = item_at(x, y) != 0 ? index_at(x, y) : -1;
+
+			mu_assert_int_eq(want, op_paint_pick_index(&view, &model, x, y));
+			n += want >= 0;
+		}
+	}
+	mu_assert_int_eq(3 * 12 * 26, n);
+	mu_assert_int_eq(-1, op_paint_pick_index(&view, &model, -1, 5));
+	mu_assert_int_eq(-1, op_paint_pick_index(&view, &model, VW, 5));
+}
+
+/* Texel-size brush: pixels per texel from the footprint, only with the
+ * option on and only on the active texture. */
+MU_TEST(pixels_per_texel_is_the_footprint_scale_on_the_active_texture)
+{
+	/* a 12 x 26 quad, 8 x 8 texels; the planes are set up in float */
+	double want = sqrt((12.0 / 8.0) * (26.0 / 8.0));
+
+	three_quads();
+	mu_check(op_paint_pixels_per_texel(&view, &model, 8, 10) == 0.0); /* off */
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_TEXEL_BRUSH, 1.0));
+	mu_check(fabs(op_paint_pixels_per_texel(&view, &model, 8, 10) - want) < 1e-6);
+	mu_check(fabs(op_paint_pixels_per_texel(&view, &model, 3, 28) - want) < 1e-6);
+	mu_check(op_paint_pixels_per_texel(&view, &model, 24, 10) == 0.0); /* texture 1 */
+	mu_check(op_paint_pixels_per_texel(&view, &model, 40, 10) == 0.0); /* flat */
+	mu_check(op_paint_pixels_per_texel(&view, &model, 0, 0) == 0.0);   /* background */
+}
+
 MU_TEST(index_image_agrees_with_direct_through_the_active_palette)
 {
 	int x, y;
@@ -2007,7 +2045,7 @@ MU_TEST(limit_options_round_trip_through_the_state_string)
 	mu_check(words != NULL);
 	mu_assert_string_eq(
 		" paint_backfaces=0 glancing=80 seam_padding=1 limit=0 limit_angle=45 "
-		"limit_dist=2 limit_connected=-1",
+		"limit_dist=2 limit_connected=-1 texel_brush=0",
 		words);
 
 	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_PAINT_BACKFACES, 1.0));
@@ -2017,6 +2055,7 @@ MU_TEST(limit_options_round_trip_through_the_state_string)
 	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_ANGLE, 1.0 / 3.0));
 	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_DISTANCE, 0.1));
 	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_CONNECTED, 0.0));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_TEXEL_BRUSH, 1.0));
 	mu_assert_int_eq(Success, op_view_get_state(&view, buf, sizeof(buf)));
 	op_view_init(&w);
 	mu_assert_int_eq(Success, op_view_set_state(&w, buf));
@@ -2027,6 +2066,7 @@ MU_TEST(limit_options_round_trip_through_the_state_string)
 	mu_check(op_view_get_option(&w, OBJ_OPT_LIMIT_ANGLE) == 1.0 / 3.0);
 	mu_check(op_view_get_option(&w, OBJ_OPT_LIMIT_DISTANCE) == 0.1);
 	mu_check(op_view_get_option(&w, OBJ_OPT_LIMIT_CONNECTED) == 0.0);
+	mu_check(op_view_get_option(&w, OBJ_OPT_TEXEL_BRUSH) == 1.0);
 	op_view_free(&w);
 
 	/* an older state, without the words, keeps the defaults */
@@ -2068,6 +2108,8 @@ MU_TEST_SUITE(paint_suite)
 {
 	MU_SUITE_CONFIGURE(&paint_setup, &paint_teardown);
 	MU_RUN_TEST(index_image_equals_shadow_texel_on_active_texture_pixels);
+	MU_RUN_TEST(pick_index_is_the_index_image_on_the_model_and_none_off_it);
+	MU_RUN_TEST(pixels_per_texel_is_the_footprint_scale_on_the_active_texture);
 	MU_RUN_TEST(index_image_agrees_with_direct_through_the_active_palette);
 	MU_RUN_TEST(index_image_uses_closest_index_on_other_palette_pixels);
 	MU_RUN_TEST(index_image_extends_edge_indices_four_pixels_then_fill);

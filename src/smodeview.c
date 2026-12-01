@@ -10,9 +10,11 @@
  * and ref hold one fill index, so all of it shows the picture.  A pen-down
  * in it runs the pen tool on the module's index image, with the window
  * swapped in as the pencel until the tool returns, and bakes each stroke
- * into the real pencel (smode_proxy_doit); or, with Alt, paint off or no
- * module to paint through, it goes to mode_click.  In the split layout its first two columns are
- * the divider, which the host draws; the module renders right of them.
+ * into the real pencel (smode_proxy_doit); or, with Alt or Ctrl, paint
+ * off, no module to paint through or an ink it refuses, it goes to
+ * mode_click.  A colour pick over it asks the module for the texel's index
+ * (smode_view_pick).  In the split layout its first two columns are the
+ * divider, which the host draws; the module renders right of them.
  * While it is open a wait task re-renders it during a stroke in the texture
  * view, so the paint shows on the model as it goes on.  Idle over it, the
  * brush ring shows where the current brush would paint (smode.h).
@@ -23,12 +25,14 @@
  * shows; where paint has changed them since, the palette does (present.h). */
 
 #define INPUT_INTERNALS /* icb.mcurs_up: is the cursor drawn */
+#include <math.h>
 #include <string.h>
 
 #include "ani_poco_services.h"
 #include "brush.h"
 #include "errcodes.h"
 #include "fli.h"
+#include "grid.h"
 #include "inks.h"
 #include "input.h"
 #include "jimk.h"
@@ -588,8 +592,32 @@ static void ring_cursor_hide(Cursorhdr* ch)
 }
 
 /* The proxy view's procmouse: the cursor moved over it. */
+static bool proxy_swapped(void);
+
+/* During a 3D stroke the grid snaps in the view (design 7.6): the swap
+ * rescaled vl.grid to the window.  As penwin_procmouse does for the
+ * pencel's window. */
+static void proxy_grid(void)
+{
+	Wndo* w = views.w[SMODE_VIEW_PROXY];
+
+	if (!proxy_swapped() || !vs.use_grid || vl.grid.width <= 0 || vl.grid.height <= 0 ||
+		w == NULL) {
+		return;
+	}
+	grid_flixy(&icb.mx, &icb.my);
+	if (mouseon_wndo(w)) {
+		icb.cx = icb.mx + icb.mset.oset.x; /* the cursor follows the grid */
+		icb.cy = icb.my + icb.mset.oset.y;
+		if (icb.cx == icb.lastcx && icb.cy == icb.lastcy) {
+			icb.state &= ~(MMOVE);
+		}
+	}
+}
+
 static void proxy_procmouse(void)
 {
+	proxy_grid();
 	smode_views_track_ring();
 }
 
@@ -1091,19 +1119,35 @@ static struct {
 	bool swapped; /* the window is the pencel now */
 	bool refused; /* stroke_begin refused a pen-down */
 	Wndo* w;
-	int off;       /* the divider: the module's x is the window's less off */
-	int mw, mh;    /* the module's picture's size */
-	Rcel* vundof;  /* view-sized undof; its pixels are the view's ref */
-	Bitmap* vmask; /* view-sized paint mask (bit set = protected) */
-	Rcel* before;  /* module-sized: the index image the stroke started on */
-	Rcel* after;   /* module-sized: the view at the flush */
-	Bitmap* mmask; /* module-sized: what stroke_begin fills */
+	int off;           /* the divider: the module's x is the window's less off */
+	int mw, mh;        /* the module's picture's size */
+	Rcel* vundof;      /* view-sized undof; its pixels are the view's ref */
+	Bitmap* vmask;     /* view-sized paint mask (bit set = protected) */
+	Rcel* before;      /* module-sized: the index image the stroke started on */
+	Rcel* after;       /* module-sized: the view at the flush */
+	Bitmap* mmask;     /* module-sized: what stroke_begin fills */
+	bool brush_scaled; /* the texel-size brush set the brush for a stroke */
+	int brush_size;    /* the user's size, put back at the flush */
 	Pencel_swap saved;
 } paint;
+
+/* Why the pen-down mode_click is handling did not paint
+ * (smode_paint_refused). */
+static int refused_why;
+
+int smode_paint_refused(void)
+{
+	return refused_why;
+}
 
 bool smode_proxy_stroke_armed(void)
 {
 	return paint.armed;
+}
+
+static bool proxy_swapped(void)
+{
+	return paint.swapped;
 }
 
 static bool paint_ops(void)
@@ -1362,6 +1406,10 @@ static void stroke_flush(void)
 	Rectangle r;
 	Rendata inner;
 
+	if (paint.brush_scaled) {
+		paint.brush_scaled = false;
+		set_brush_size(paint.brush_size);
+	}
 	if (!paint.swapped || !stroke_changes(&r)) {
 		return;
 	}
@@ -1372,6 +1420,31 @@ static void stroke_flush(void)
 	load_index_image();
 	swap_in();
 	rdta = inner;
+}
+
+/* "Texel-Size Brush" (design 7.2): the brush for a stroke begun at module
+ * point x, y, its width scaled from texels to the screen pixels per texel
+ * the module reports there.  The flush puts the user's size back. */
+static void scale_brush(int x, int y)
+{
+	double ppt, across;
+	int size;
+
+	if (svc.ops->pixels_per_texel == NULL || !vs.use_brush) {
+		return;
+	}
+	ppt = svc.ops->pixels_per_texel(svc.ud, SMODE_VIEW_PROXY, x, y);
+	if (!(ppt > 0.0) || ppt > 1e6) {
+		return;
+	}
+	paint.brush_size = get_brush_size();
+	across = floor((paint.brush_size + 1) * ppt + 0.5);
+	size = across > SMODE_BRUSH_SIZE_MAX + 1 ? SMODE_BRUSH_SIZE_MAX : (int)across - 1;
+	if (size < 0) {
+		size = 0;
+	}
+	paint.brush_scaled = true;
+	set_brush_size(size);
 }
 
 /* pentool_stroke_begin: the module's paint mask for a pen-down at window
@@ -1390,6 +1463,7 @@ static bool stroke_begin(SHORT x, SHORT y)
 		paint.refused = true;
 		return false;
 	}
+	scale_brush(mx, y);
 	/* the divider is never painted */
 	pj_clear_rast(paint.vmask);
 	for (vy = 0; vy < paint.mh; vy++) {
@@ -1410,9 +1484,15 @@ static bool proxy_paints(const Wndo* w)
 {
 	return views.paint[SMODE_VIEW_PROXY] && paint_ops() && vl.ptool != NULL &&
 		   vl.ptool->doptool != NULL && views.pic[SMODE_VIEW_PROXY].direct != NULL &&
-		   w->width > views.divider &&
-		   /* the swap screen is the pencel's size, not the view's */
-		   !(vl.ink != NULL && (vl.ink->needs & INK_NEEDS_ALT)) && !paint.armed;
+		   w->width > views.divider && !paint.armed;
+}
+
+/* Is the current ink one the proxy view refuses?  Scrape reads the swap
+ * screen, which is the pencel's size, not the view's.  (Tile is safe:
+ * its cel reads wrap, n-02-05.) */
+static bool ink_refused(void)
+{
+	return vl.ink != NULL && (vl.ink->needs & INK_NEEDS_ALT) != 0;
 }
 
 /* Run the current pen tool on the proxy view's index image. */
@@ -1433,6 +1513,7 @@ static void proxy_stroke(Wndo* w)
 	 * brings the picture back */
 	p->pv.ref = rcel_pixels(paint.vundof);
 	swap_in();
+	proxy_grid(); /* the pen-down, read before the swap */
 	paint.armed = true;
 	pentool_stroke_flush = stroke_flush;
 	pentool_stroke_begin = stroke_begin;
@@ -1464,7 +1545,9 @@ static void proxy_stroke(Wndo* w)
 	if (refused) {
 		/* the refused pen-down is mode_click's, not the menu loop's */
 		icb.reuse = 0;
+		refused_why = SMODE_REFUSED_SURFACE;
 		click_to_script(SMODE_VIEW_PROXY, w, smode_modifiers());
+		refused_why = SMODE_REFUSED_NONE;
 	} else {
 		smode_drain();
 	}
@@ -1481,12 +1564,40 @@ int smode_proxy_doit(void* wndo)
 	/* no ring while the pen is down: a stroke or a navigation drag */
 	ring_clear();
 	mods = smode_modifiers();
-	if ((mods & SMODE_ALT) || !proxy_paints(w)) {
+	/* Alt navigates, Ctrl picks: both are the script's */
+	if ((mods & (SMODE_ALT | SMODE_CTRL)) || !proxy_paints(w)) {
 		click_to_script(SMODE_VIEW_PROXY, w, mods);
+		return 1;
+	}
+	if (ink_refused()) {
+		refused_why = SMODE_REFUSED_INK;
+		click_to_script(SMODE_VIEW_PROXY, w, mods);
+		refused_why = SMODE_REFUSED_NONE;
 		return 1;
 	}
 	proxy_stroke(w);
 	return 1;
+}
+
+bool smode_view_pick(int sx, int sy, Pixel* out)
+{
+	Wndo* w = views.w[SMODE_VIEW_PROXY];
+	int x, y, ix;
+
+	if (w == NULL || out == NULL || !smode_active() || paint.armed) {
+		return false;
+	}
+	x = sx - w->behind.x;
+	y = sy - w->behind.y;
+	if (x < views.divider || x >= w->width || y < 0 || y >= w->height ||
+		!wndo_dot_visible(w, x, y) || !module_renders() || svc.ops->pick_index == NULL) {
+		return false;
+	}
+	ix = svc.ops->pick_index(svc.ud, SMODE_VIEW_PROXY, x - views.divider, y);
+	if (ix >= 0 && ix < COLORS) {
+		*out = (Pixel)ix;
+	}
+	return true;
 }
 
 int smode_texview_doit(void* wndo)

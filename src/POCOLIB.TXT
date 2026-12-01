@@ -534,6 +534,7 @@ void    ModeSetPaint(int view, Boolean enabled);
 void    ModeRedraw(int view);
 int     GetModifiers(void);
 void    ModeGetCursor(int *x, int *y);
+int     ModePaintRefused(void);
 /*  Views, inside a script mode.  A view is a window covering the screen,
  *  below the menu bar and the panel; the picture stays underneath it.
  *  ModeSetLayout: MODE_LAYOUT_NONE (0), no view, the picture shows as
@@ -542,8 +543,8 @@ void    ModeGetCursor(int *x, int *y);
  *      MODE_VIEW_PROXY (1), covers it; MODE_LAYOUT_SPLIT (3), the texture
  *      view on the left half and the proxy view on the right, its first two
  *      columns a dark divider.  The proxy view shows the native module's
- *      picture of the model (with no module, dark grey); every pen-down in
- *      it calls mode_click.  An unknown layout is an error.  Ignored
+ *      picture of the model (with no module, dark grey).  An unknown
+ *      layout is an error.  Ignored
  *      outside a mode.  The menus, the texture view's zoom and the module's
  *      camera stay as they are.
  *  ModeGetLayout: the current layout.
@@ -564,11 +565,23 @@ void    ModeGetCursor(int *x, int *y);
  *          Boolean mode_click(int view, int x, int y, int buttons, int mods)
  *      instead: x, y relative to the view's window, buttons MODE_BUTTON_PEN
  *      (1) and MODE_BUTTON_RIGHT (2).  It may loop on PhysicalPollInput
- *      until the button is released.
+ *      until the button is released.  Off for the proxy view when the mode
+ *      starts; on, with a native module that paints the model, a pen-down
+ *      in it runs the tool on the model and each stroke changes the
+ *      current frame's texels, one undo step a stroke.  There Ctrl, as
+ *      Alt, calls mode_click, and so does a pen-down the module or the ink
+ *      refuses (ModePaintRefused says which).
  *  ModeRedraw: redraw the view now: its pixels, then the true-colour
  *      picture shown over them (with no module, the pixels through the
  *      palette, and dark grey around the texture).
  *  GetModifiers: MODE_SHIFT (1), MODE_CTRL (2) and MODE_ALT (4) of the
  *      current input; the same bits are mode_key's and mode_click's mods.
  *  ModeGetCursor: the cursor's position on the screen, as ModeViewAt
- *      takes it, whatever window it is over (mode_key has no position). */
+ *      takes it, whatever window it is over (mode_key has no position).
+ *  ModePaintRefused: from mode_click, why its pen-down did not paint:
+ *      MODE_REFUSED_NONE (0), it was not refused (a modifier held, paint
+ *      off); MODE_REFUSED_INK (1), the current ink cannot paint in the view
+ *      (Scrape, which reads the swap screen, in the proxy view);
+ *      MODE_REFUSED_SURFACE (2), nothing under the pen may be painted (the
+ *      module refused it, as for a surface of another texture).  0 outside
+ *      mode_click. */

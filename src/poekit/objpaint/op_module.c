@@ -14,8 +14,9 @@
  *
  * The view ops draw the texture view and the 3D view (op_view.c,
  * op_raster.c), give the brush ring's footprint, and the 3D view's index
- * image, a stroke's paint mask and its bake (op_paint.c); the index pick
- * is a stub for now.  They are plain C and never call into Poco. */
+ * image, a stroke's paint mask and its bake, the index under a pixel for
+ * a colour pick and the pixels per texel for the texel-size brush
+ * (op_paint.c).  They are plain C and never call into Poco. */
 #include "op_module.h"
 
 #include <stddef.h>
@@ -55,8 +56,9 @@ struct OpView* op_module_view(void)
  *
  * render, texture_changed, frame_changed and brush_footprint keep, draw
  * and read the views (op_view.c); render_index, stroke_begin and
- * stroke_bake make the index image and the paint mask and bake a stroke
- * (op_paint.c); pick_index is a stub still.
+ * stroke_bake make the index image and the paint mask and bake a stroke,
+ * pick_index and pixels_per_texel read the 3D view's last render
+ * (op_paint.c).
  *--------------------------------------------------------------------------*/
 
 static void op_render(void* ud, int view, int kind, const AniModeDirect* out,
@@ -98,10 +100,20 @@ static int op_stroke_bake(void* ud, Rcel* before, Rcel* after, const Rectangle* 
 static int op_pick_index(void* ud, int view, int x, int y)
 {
 	(void)ud;
-	(void)view;
-	(void)x;
-	(void)y;
-	return -1;
+	if (view != SMODE_VIEW_PROXY) {
+		return -1;
+	}
+	op_view_flush(&op_mod.view, &op_mod.model);
+	return op_paint_pick_index(&op_mod.view, &op_mod.model, x, y);
+}
+
+static double op_pixels_per_texel(void* ud, int view, int x, int y)
+{
+	(void)ud;
+	if (view != SMODE_VIEW_PROXY) {
+		return 0.0;
+	}
+	return op_paint_pixels_per_texel(&op_mod.view, &op_mod.model, x, y);
 }
 
 static int op_brush_footprint(void* ud, int view, int x, int y, const UBYTE* brush, int bw, int bh,
@@ -128,8 +140,8 @@ static void op_frame_changed(void* ud, int frame_ix, const Cmap* cmap)
 }
 
 static const AniModeViewOps op_view_ops = {
-	op_render,         op_render_index,    op_stroke_begin,    op_stroke_bake,
-	op_pick_index,     op_brush_footprint, op_texture_changed, op_frame_changed,
+	op_render,          op_render_index,    op_stroke_begin,  op_stroke_bake,      op_pick_index,
+	op_brush_footprint, op_texture_changed, op_frame_changed, op_pixels_per_texel,
 };
 
 /* The view service, NULL when no session is open (or there is no host). */

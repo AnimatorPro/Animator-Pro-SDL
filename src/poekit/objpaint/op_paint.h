@@ -123,4 +123,19 @@ bool op_paint_stroke_begin(OpView* v, OpModel* m, int x, int y, Bitmap* mask);
 int op_paint_stroke_bake(OpView* v, OpModel* m, Rcel* before, Rcel* after, const Rectangle* rect,
 						 Rcel* texture, Bitmap* user_mask, unsigned flags);
 
+/* pick_index (smode.h): the index the 3D view's index image holds at
+ * pixel x, y of the last render, for a pixel of the model: the texel's
+ * index for the active texture, to_active[] of it for another texture, the
+ * active palette's closest to a flat face's colour.  -1 on the background,
+ * outside the render, or with no render or active texture. */
+int op_paint_pick_index(const OpView* v, const OpModel* m, int x, int y);
+
+/* pixels_per_texel (smode.h), for "Texel-Size Brush" (design 7.2): with
+ * v->texel_brush on, the screen pixels per texel at pixel x, y of the last
+ * render, 1 / sqrt of the area in texels of the pixel's footprint (the
+ * quad the bake uses).  0 with the option off, on the background, on a
+ * face that did not sample the active texture, or when the footprint
+ * cannot be placed. */
+double op_paint_pixels_per_texel(const OpView* v, const OpModel* m, int x, int y);
+
 #endif /* OP_PAINT_H */

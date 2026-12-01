@@ -1009,3 +1009,33 @@ if (TARGET vpcore AND WITH_POCO AND TARGET objpaint)
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(poco_objpaint_3d PROPERTIES TIMEOUT 120)
 endif()
+
+###############################################################################
+# 3D painting end to end with the real objpaint.poe: pen tools through the
+# session's menu loop on a cube under a fixed camera, the bake, undo, the
+# texel-size brush, colour pick, ink refusals; objpaint.poc's 3D view.
+###############################################################################
+if (TARGET vpcore AND WITH_POCO AND TARGET objpaint)
+	add_executable(test_objpaint_paint
+		test_objpaint_paint.c
+		golden_frame.c
+		undo_fixture.c
+	)
+	target_include_directories(test_objpaint_paint PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/thirdparty/stb
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_objpaint_paint PRIVATE CLIB_MEMORY
+		OBJPAINT_POE="$<TARGET_FILE:objpaint>"
+		OBJPAINT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint.poc"
+		OBJPAINT_MU="${CMAKE_SOURCE_DIR}/src/resource/objpaint.mu"
+		OBJPAINT_EXPORT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint_export.poc"
+		OBJPAINT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/objpaint")
+	target_link_libraries(test_objpaint_paint PRIVATE vpcore ani_poco_adapter miniz)
+	add_dependencies(test_objpaint_paint objpaint)
+	add_test(NAME poco_objpaint_paint COMMAND test_objpaint_paint
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(poco_objpaint_paint PROPERTIES TIMEOUT 120)
+endif()

@@ -960,3 +960,96 @@ int op_paint_stroke_bake(OpView* v, OpModel* m, Rcel* before, Rcel* after, const
 	free(rb);
 	return b.count;
 }
+
+/*----------------------------------------------------------------------------
+ * Colour pick and the texel-size brush
+ *--------------------------------------------------------------------------*/
+
+int op_paint_pick_index(const OpView* v, const OpModel* m, int x, int y)
+{
+	const OpRaster* r;
+	const OpRasterPlane* p;
+	const OpTri* t;
+	size_t i;
+	uint32_t it, rgb = OP_NO_UV_RGB;
+	int tx, ty;
+
+	if (v == NULL || m == NULL || !render_ok(v, m) || !active_ok(v, m)) {
+		return -1;
+	}
+	r = v->raster;
+	if (x < 0 || y < 0 || x >= r->w || y >= r->h) {
+		return -1;
+	}
+	i = (size_t)y * (size_t)r->w + (size_t)x;
+	it = r->item[i];
+	if (it == 0 || it > m->tri_count) {
+		return -1;
+	}
+	/* what the index image holds there (model_index) */
+	p = &r->planes[it - 1];
+	t = &m->tris[it - 1];
+	tx = r->texel[i * 2];
+	ty = r->texel[i * 2 + 1];
+	if (p->texture >= 0 && p->texture < m->texture_count && tx != OP_RASTER_NO_TEXEL &&
+		tx < m->tex_w && ty < m->tex_h && m->textures[p->texture].pixels != NULL) {
+		const OpTexture* tex = &m->textures[p->texture];
+		uint8_t ix = tex->pixels[(size_t)ty * (size_t)m->tex_w + (size_t)tx];
+
+		return p->texture == v->active ? ix : tex->to_active[ix];
+	}
+	/* a flat face: the active palette's closest to its colour */
+	if (t->material < m->material_count && t->t[0] < m->uv_count && t->t[1] < m->uv_count &&
+		t->t[2] < m->uv_count) {
+		OpTri mt;
+
+		memset(&mt, 0, sizeof(mt));
+		mt.material = t->material;
+		rgb = op_raster_flat_rgb(m, &mt);
+	}
+	return closest_in(m->textures[v->active].pal, (int)((rgb >> 16) & 255), (int)((rgb >> 8) & 255),
+					  (int)(rgb & 255));
+}
+
+double op_paint_pixels_per_texel(const OpView* v, const OpModel* m, int x, int y)
+{
+	const OpRaster* r;
+	const OpRasterPlane* p;
+	uint32_t it;
+	double qx[4], qy[4], area;
+	int k;
+
+	if (v == NULL || m == NULL || !v->texel_brush || !render_ok(v, m) || !active_ok(v, m)) {
+		return 0.0;
+	}
+	r = v->raster;
+	if (x < 0 || y < 0 || x >= r->w || y >= r->h) {
+		return 0.0;
+	}
+	it = r->item[(size_t)y * (size_t)r->w + (size_t)x];
+	if (it == 0 || it > m->tri_count) {
+		return 0.0;
+	}
+	p = &r->planes[it - 1];
+	if (!p->valid || p->texture != v->active) {
+		return 0.0;
+	}
+	/* the pixel's footprint in texel space: its area is texels per pixel */
+	if (!corner(p, (double)x, (double)y, &qx[0], &qy[0]) ||
+		!corner(p, (double)x + 1.0, (double)y, &qx[1], &qy[1]) ||
+		!corner(p, (double)x + 1.0, (double)y + 1.0, &qx[2], &qy[2]) ||
+		!corner(p, (double)x, (double)y + 1.0, &qx[3], &qy[3])) {
+		return 0.0;
+	}
+	area = 0.0;
+	for (k = 0; k < 4; k++) {
+		int n = (k + 1) & 3;
+
+		area += qx[k] * qy[n] - qx[n] * qy[k];
+	}
+	area = fabs(area) * 0.5;
+	if (!(area > 0.0) || !isfinite(area)) {
+		return 0.0;
+	}
+	return 1.0 / sqrt(area);
+}

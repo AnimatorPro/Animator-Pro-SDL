@@ -773,7 +773,8 @@ MU_TEST(objpaint_state_is_written_at_exit_and_resume_skips_the_import)
 		"wire=1 wire_rgb=dcdcdc dot_rgb=ff0000 surround_rgb=303030 "
 		"backfaces=0 affine=0 grad_top=87ceeb grad_bottom=0047ab up_y=0 "
 		"isolate=0 active_wire_rgb=ffffff paint_backfaces=0 glancing=80 "
-		"seam_padding=1 limit=0 limit_angle=45 limit_dist=2 limit_connected=-1",
+		"seam_padding=1 limit=0 limit_angle=45 limit_dist=2 limit_connected=-1 "
+		"texel_brush=0",
 		gvar("$objpaint.state"));
 
 	/* the next run: no model asked for, no import */
@@ -963,7 +964,8 @@ MU_TEST(objpaint_wireframe_item_toggles_the_overlay_and_its_checkmark)
 		"wire=0 wire_rgb=dcdcdc dot_rgb=ff0000 surround_rgb=303030 "
 		"backfaces=0 affine=0 grad_top=87ceeb grad_bottom=0047ab up_y=0 "
 		"isolate=0 active_wire_rgb=ffffff paint_backfaces=0 glancing=80 "
-		"seam_padding=1 limit=0 limit_angle=45 limit_dist=2 limit_connected=-1",
+		"seam_padding=1 limit=0 limit_angle=45 limit_dist=2 limit_connected=-1 "
+		"texel_brush=0",
 		gvar("$objpaint.state"));
 }
 

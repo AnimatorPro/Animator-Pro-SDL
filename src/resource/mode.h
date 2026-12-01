@@ -38,4 +38,9 @@
 #define MODE_BUTTON_PEN 0x0001
 #define MODE_BUTTON_RIGHT 0x0002
 
+/* ModePaintRefused(): why mode_click's pen-down did not paint. */
+#define MODE_REFUSED_NONE 0    /* it was not refused */
+#define MODE_REFUSED_INK 1     /* the ink cannot paint in the view */
+#define MODE_REFUSED_SURFACE 2 /* nothing under the pen may be painted */
+
 #endif /* MODE_H */

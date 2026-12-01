@@ -16,7 +16,8 @@
  **
  **  The 3D view shows the model.  Alt drag orbits, Alt+Shift drag pans,
  **  Alt+Ctrl drag left or right dollies; Ctrl+click picks the part under
- **  the cursor.  F frames the active part (the whole model if none), Shift+F
+ **  the cursor.  Every tool paints on the model, except with Scrape.
+ **  F frames the active part (the whole model if none), Shift+F
  **  the whole model; [ and ] step through the parts.  View > 3D, 2D and
  **  Mixed (2D left, 3D right) choose the views.
  **
@@ -1159,6 +1160,15 @@ void select_part(void)
 	set_part(kinds[choice], ixs[choice]);
 }
 
+/* A pen-down in the 3D view with an ink that cannot paint there. */
+void ink_refused(void)
+{
+	char msg[TEXT_SIZE];
+
+	text("ink_3d", msg);
+	Qtext("%s", msg);
+}
+
 /* Ctrl+click at (x, y) of the 3D view (mode_click's): the part under it,
  * of the active kind, becomes the active one; on the background, none. */
 void pick_part(int x, int y)
@@ -1304,6 +1314,8 @@ void mode_enter(void)
 	int layout = get_int_var("$objpaint.layout", MODE_LAYOUT_TEXTURE);
 
 	ObjViewAttach();
+	/* the tools paint in the 3D view too */
+	ModeSetPaint(MODE_VIEW_PROXY, TRUE);
 	if (GlobalVarGet("$objpaint.state", state) >= 0)
 		ObjSetState(state);
 	if (layout < MODE_LAYOUT_NONE || layout > MODE_LAYOUT_SPLIT)
@@ -1468,6 +1480,8 @@ Boolean mode_click(int view, int x, int y, int buttons_down, int mods)
 			nav_drag(OBJ_NAV_ORBIT, vx + x, vy + y);
 		else if (ctrl)
 			pick_part(x, y);
+		else if (ModePaintRefused() == MODE_REFUSED_INK)
+			ink_refused();
 		else
 			return 0;
 		return 1;

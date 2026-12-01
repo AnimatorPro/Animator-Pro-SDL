@@ -58,6 +58,10 @@
 #define OBJ_OPT_LIMIT_ANGLE 16
 #define OBJ_OPT_LIMIT_DISTANCE 17
 #define OBJ_OPT_LIMIT_CONNECTED 18
+/* 3D painting, "Texel-Size Brush" (design 7.2): at a stroke's start the
+ * brush is scaled by the screen pixels per texel at the pen-down (1 on,
+ * 0 off). */
+#define OBJ_OPT_TEXEL_BRUSH 19
 
 /* Limit modes.  T0 is the triangle under the pen-down pixel, n0 its
  * normal and p0 the hit point; a pixel on triangle T at point p is
@@ -126,6 +130,7 @@ typedef struct OpView {
 	double limit_angle;     /* degrees, 0 .. 180 */
 	double limit_distance;  /* percent of the box diagonal, 0 .. 100 */
 	int limit_connected;    /* 1, 0, or -1 for the mode's default */
+	bool texel_brush;       /* scale the brush to texels at a stroke's start */
 	OpStrokeHit hit;        /* the current 3D stroke's first touch */
 	/* the current 3D stroke's paint mask, as op_paint_stroke_begin set it:
 	 * one byte per pixel, 1 = protected; the bake re-tests it */
@@ -184,7 +189,7 @@ int op_view_brush_footprint(const OpView* v, const OpModel* m, int x, int y, con
  * surround_rgb=303030 backfaces=0 affine=0 grad_top=87ceeb
  * grad_bottom=0047ab up_y=0 isolate=0 active_wire_rgb=ffffff
  * paint_backfaces=0 glancing=80 seam_padding=1 limit=0 limit_angle=45
- * limit_dist=2 limit_connected=-1" (colours in hex, glancing and the
+ * limit_dist=2 limit_connected=-1 texel_brush=0" (colours in hex, glancing and the
  * limit's angle and distance as %.17g) and, once the camera is
  * placed, its words (op_camera_state), for the script to keep between runs.
  * Setting takes the words it knows and skips the others, so a state written

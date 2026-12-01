@@ -110,4 +110,5 @@ reload "Reload the textures from their files? Everything painted since they were
 save_flic "Save the flic"
 save "Save"
 save_failed "Could not save %s (error %d)."
+ink_3d "Scrape reads the swap screen, which is the size of the texture, not of the 3D view, so it cannot paint here. Use it in the 2D view."
 }

@@ -321,11 +321,12 @@ void smode_views_refresh(void);
  *
  * Ops are plain C calls, made at any time (inside a callback too) and never
  * into Poco.  No op is handed display colours to interpret, and none reads
- * direct back.  brush_footprint gives the brush ring (below); stroke_begin,
- * stroke_bake, render_index and pick_index are declared here and called by
- * the 3D painting work. */
+ * direct back.  brush_footprint gives the brush ring (below); render_index,
+ * stroke_begin, stroke_bake and pixels_per_texel serve 3D painting
+ * (smode_proxy_doit), pick_index a colour pick over the proxy view
+ * (smode_view_pick). */
 #define SMODE_VIEW_SERVICE_NAME "ani.mode.view"
-#define SMODE_VIEW_SERVICE_ABI 1u
+#define SMODE_VIEW_SERVICE_ABI 2u
 
 /* render's flags: no wireframe or vertex dots (the picture during a 3D
  * stroke). */
@@ -389,6 +390,10 @@ typedef struct AniModeViewOps {
 	void (*texture_changed)(void* ud, Rcel* texture, const Rectangle* rect);
 	/* The current frame or its colour map changed. */
 	void (*frame_changed)(void* ud, int frame_ix, const Cmap* cmap);
+	/* "Texel-Size Brush" (design 7.2): right after stroke_begin accepted
+	 * a pen-down at view point x, y, the screen pixels per texel there;
+	 * 0 (or NULL) leaves the brush alone.  May be NULL. */
+	double (*pixels_per_texel)(void* ud, int view, int x, int y);
 } AniModeViewOps;
 
 /* Implemented by the host. */
@@ -458,22 +463,48 @@ int smode_modifiers(void);
  * texture's rectangle does not paint. */
 int smode_texview_doit(void* wndo);
 
-/* The proxy view's doit.  A pen-down goes to mode_click, x, y relative
- * to the view's window, with Alt held, paint off for the view, no module
- * ops for 3D painting (render_index, stroke_begin, stroke_bake), or an ink
- * that reads the swap screen (Scrape).  Otherwise it runs the current pen
- * tool on the module's index image (design 4.12.3): the picture is
- * rendered clean, the index image goes into the view's window, and for
+/* The proxy view's doit.  A pen-down goes to mode_click, x, y relative to
+ * the view's window, with Alt or Ctrl held (navigation and picking), paint
+ * off for the view, no module ops for 3D painting (render_index,
+ * stroke_begin, stroke_bake), or an ink that reads the swap screen (Scrape:
+ * smode_paint_refused() says so to mode_click).  Otherwise it runs the
+ * current pen tool on the module's index image (design 4.12.3): the picture
+ * is rendered clean, the index image goes into the view's window, and for
  * the tool's run the window is the pencel, with a view-sized undof (whose
  * pixels are the view's ref meanwhile) and the stroke's paint mask as the
  * mask; the tool's own undo pushes are dropped.  Each stroke is baked into
- * the real pencel as one UNDO_FRAME step, at the next tti_input or when
- * the tool returns; a stroke that changes no index, or whose bake writes
- * no texel, leaves no step.  A pen-down stroke_begin refuses ends the tool
- * and goes to mode_click.  The swap is held only while the tool runs:
- * bakes, callbacks, frame changes and requesters after it see the real
- * pencel. */
+ * the real pencel as one UNDO_FRAME step, at the next tti_input or when the
+ * tool returns; a stroke that changes no index, or whose bake writes no
+ * texel, leaves no step.  A pen-down stroke_begin refuses ends the tool and
+ * goes to mode_click.  With the module's pixels_per_texel answering p > 0
+ * for a pen-down and the brush on, the stroke's brush size is
+ * round((size + 1) * p) - 1 (the brush's width scaled from texels to
+ * pixels), clamped to 0 .. SMODE_BRUSH_SIZE_MAX, and the user's size is
+ * put back when the stroke is flushed.  The swap is held only while the tool runs: bakes,
+ * callbacks, frame changes and requesters after it see the real pencel. */
 int smode_proxy_doit(void* wndo);
+
+/* The largest brush size (the brush menu's slider). */
+#define SMODE_BRUSH_SIZE_MAX 31
+
+/* Why the pen-down mode_click is handling now did not paint
+ * (ModePaintRefused()): SMODE_REFUSED_NONE when it was not refused (a
+ * modifier was held, paint is off for the view, no module paints the view,
+ * or no pen-down is being handled), SMODE_REFUSED_INK when the current ink
+ * cannot paint in the view (Scrape in the proxy view), SMODE_REFUSED_SURFACE
+ * when nothing under the pen may be painted (the module's stroke_begin
+ * refused it). */
+#define SMODE_REFUSED_NONE 0
+#define SMODE_REFUSED_INK 1
+#define SMODE_REFUSED_SURFACE 2
+int smode_paint_refused(void);
+
+/* A colour pick at screen point sx, sy (design 4.12.3): over the proxy
+ * view's picture (right of the divider), with the module's pick_index,
+ * true, and *out the index it answers, or, where it answers none (the
+ * background), *out left as it was.  false anywhere else: the caller reads
+ * the screen.  Never reads a view's direct buffer. */
+bool smode_view_pick(int sx, int sy, Pixel* out);
 
 /* Is a proxy view stroke armed (its tool running)? */
 bool smode_proxy_stroke_armed(void);

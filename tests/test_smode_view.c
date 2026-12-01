@@ -1359,8 +1359,9 @@ static void body_service_availability(PocoActivation* activation)
 	}
 	svc = view_service();
 	svc_seen.ok[1] = svc != NULL && svc == smode_view_service();
-	svc_seen.ok[2] = svc != NULL && svc->abi_version == 1;
-	svc_seen.ok[3] = ani_poco_find_service(SMODE_VIEW_SERVICE_NAME, 2) == NULL;
+	svc_seen.ok[2] = svc != NULL && svc->abi_version == 2;
+	svc_seen.ok[3] = ani_poco_find_service(SMODE_VIEW_SERVICE_NAME, 1) == NULL &&
+					 ani_poco_find_service(SMODE_VIEW_SERVICE_NAME, 3) == NULL;
 	if (svc != NULL) {
 		svc->get_view_rect(SMODE_VIEW_TEXTURE, &r);
 		svc_seen.ok[4] = r.x == 0 && r.y == 0 && r.width == texview()->width &&
@@ -2707,7 +2708,7 @@ MU_TEST(objpaint_registers_view_ops_when_the_service_exists)
 	memset(&op_seen, 0, sizeof(op_seen));
 	run_objpaint_script(body_objpaint);
 	mu_assert_int_eq(Success, body_begin);
-	mu_assert_int_eq(10, op_seen.version);
+	mu_assert_int_eq(11, op_seen.version);
 	mu_assert_int_eq(37, op_seen.pencel_dot);
 	mu_assert_int_eq(37, op_seen.probe);
 	mu_assert_int_eq(-1, op_seen.probe_null);

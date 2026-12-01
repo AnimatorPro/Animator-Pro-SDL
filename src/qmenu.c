@@ -12,6 +12,7 @@
 #include "softmenu.h"
 #include "tagrast.h"
 #include <string.h>
+#include "smode.h"
 
 static Pixel cgr_result;
 
@@ -83,7 +84,14 @@ static int ab_get_color(Wndo* w)
 		return (check_pen_abort());
 	}
 	if (JSTHIT(MBPEN)) {
-		cgr_result = pj_get_dot(vb.screen->viscel, icb.sx, icb.sy);
+		Pixel pick = vs.ccolor;
+
+		/* a script mode's 3D view: the module's texel, not the screen */
+		if (smode_view_pick(icb.sx, icb.sy, &pick)) {
+			cgr_result = pick;
+		} else {
+			cgr_result = pj_get_dot(vb.screen->viscel, icb.sx, icb.sy);
+		}
 	}
 	close_menu(&cgr_menu);
 	return (true);

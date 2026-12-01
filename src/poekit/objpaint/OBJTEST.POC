@@ -16,7 +16,7 @@ void check_int(int expected, int actual)
 
 void test_ObjModuleVersion()
 {
-	check_int(10, ObjModuleVersion());
+	check_int(11, ObjModuleVersion());
 }
 
 void test_ObjProbePixel()
@@ -31,7 +31,7 @@ void test_ObjViewAttach_without_a_session()
 	/* no session: no service, nothing registered, and the module goes on */
 	check_int(0, ObjViewAttach());
 	check_int(0, ObjViewAttach());
-	check_int(10, ObjModuleVersion());
+	check_int(11, ObjModuleVersion());
 }
 
 void test_camera_builtins_without_a_session()
@@ -97,6 +97,12 @@ void test_paint_options()
 	ObjSetOption(18, 1.0);
 	check_int(1, (int)ObjGetOption(18));
 	ObjSetOption(18, -1.0);
+	/* texel-size brush: off by default */
+	check_int(0, (int)ObjGetOption(19));	/* OBJ_OPT_TEXEL_BRUSH */
+	ObjSetOption(19, 1.0);
+	check_int(1, (int)ObjGetOption(19));
+	ObjSetOption(19, 0.0);
+	check_int(0, (int)ObjGetOption(19));
 }
 
 int main()

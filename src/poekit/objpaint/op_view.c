@@ -266,6 +266,9 @@ Errcode op_view_set_option(OpView* v, int option, double value)
 			}
 			v->limit_connected = (int)value;
 			return Success;
+		case OBJ_OPT_TEXEL_BRUSH:
+			v->texel_brush = value != 0.0;
+			return Success;
 		default: /* OBJ_OPT_CAMERA_PLACED is read only */
 			return Err_bad_input;
 	}
@@ -312,6 +315,8 @@ double op_view_get_option(const OpView* v, int option)
 			return v->limit_distance;
 		case OBJ_OPT_LIMIT_CONNECTED:
 			return (double)v->limit_connected;
+		case OBJ_OPT_TEXEL_BRUSH:
+			return v->texel_brush ? 1.0 : 0.0;
 		default:
 			return -1.0;
 	}
@@ -334,13 +339,14 @@ Errcode op_view_get_state(const OpView* v, char* buf, int size)
 				 "wire=%d wire_rgb=%06lx dot_rgb=%06lx surround_rgb=%06lx backfaces=%d "
 				 "affine=%d grad_top=%06lx grad_bottom=%06lx up_y=%d isolate=%d "
 				 "active_wire_rgb=%06lx paint_backfaces=%d glancing=%.17g seam_padding=%d "
-				 "limit=%d limit_angle=%.17g limit_dist=%.17g limit_connected=%d",
+				 "limit=%d limit_angle=%.17g limit_dist=%.17g limit_connected=%d "
+				 "texel_brush=%d",
 				 v->wire ? 1 : 0, (unsigned long)v->wire_rgb, (unsigned long)v->dot_rgb,
 				 (unsigned long)v->surround_rgb, v->backfaces ? 1 : 0, v->affine ? 1 : 0,
 				 (unsigned long)v->grad_top_rgb, (unsigned long)v->grad_bottom_rgb, v->up_y ? 1 : 0,
 				 v->isolate ? 1 : 0, (unsigned long)v->active_wire_rgb, v->paint_backfaces ? 1 : 0,
 				 v->glancing_cutoff, v->seam_padding, v->limit_mode, v->limit_angle,
-				 v->limit_distance, v->limit_connected);
+				 v->limit_distance, v->limit_connected, v->texel_brush ? 1 : 0);
 	if (n >= 0 && n < (int)sizeof(s) - 1 && v->camera.placed) {
 		int k;
 
@@ -414,6 +420,7 @@ Errcode op_view_set_state(OpView* v, const char* state)
 		{"limit_angle", OBJ_OPT_LIMIT_ANGLE, WORD_REAL},
 		{"limit_dist", OBJ_OPT_LIMIT_DISTANCE, WORD_REAL},
 		{"limit_connected", OBJ_OPT_LIMIT_CONNECTED, WORD_REAL},
+		{"texel_brush", OBJ_OPT_TEXEL_BRUSH, WORD_BOOL},
 	};
 	OpView next;
 	const char* p = state;

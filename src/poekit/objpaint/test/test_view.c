@@ -973,7 +973,7 @@ MU_TEST(view_state_string_round_trips_and_skips_unknown_words)
 		"wire=0 wire_rgb=123456 dot_rgb=ff0000 surround_rgb=303030 backfaces=0 "
 		"affine=0 grad_top=87ceeb grad_bottom=0047ab up_y=0 isolate=0 "
 		"active_wire_rgb=ffffff paint_backfaces=0 glancing=80 seam_padding=1 limit=0 "
-		"limit_angle=45 limit_dist=2 limit_connected=-1",
+		"limit_angle=45 limit_dist=2 limit_connected=-1 texel_brush=0",
 		buf);
 	op_view_init(&other);
 	mu_assert_int_eq(Success, op_view_set_state(&other, buf));
