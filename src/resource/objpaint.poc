@@ -8,16 +8,22 @@
  **  frames, one frame per texture, and opens the OBJ painter: a mode of its
  **  own whose menus are in the companion file OBJPAINT.MU.
  **
- **  The texture view shows the current frame's texture with the model's UV
+ **  The 2D view shows the current frame's texture with the model's UV
  **  layout over it.  Every tool paints in it.  Alt+Shift drag pans,
  **  Alt+Ctrl drag left or right zooms, F goes back to scale 1, W turns the
  **  wireframe on and off.  Texture > Next and Previous step through the
  **  textures; Model > Export Textures writes them back to their files.
  **
+ **  The 3D view shows the model.  Alt drag orbits, Alt+Shift drag pans,
+ **  Alt+Ctrl drag left or right dollies; Ctrl+click picks the part under
+ **  the cursor.  F frames the active part (the whole model if none), Shift+F
+ **  the whole model; [ and ] step through the parts.  View > 3D, 2D and
+ **  Mixed (2D left, 3D right) choose the views.
+ **
  **  Between runs the painter keeps its state in the permanent global
  **  variables $objpaint.*: the model, its textures (one variable each), the
- **  texture size, the current frame, the layout and the view options.  The
- **  pixels stay in the flic.
+ **  texture size, the current frame, the layout, the active part, and the
+ **  camera and view options.  The pixels stay in the flic.
  **
  **  The objpaint.poe module does the work on the model; this script only
  **  asks, and moves textures in and out of frames.
@@ -43,22 +49,68 @@
 #define ITEM_SAVE_FLIC 105
 #define ITEM_QUIT 106
 #define ITEM_WIREFRAME 201
+#define ITEM_3D 202
+#define ITEM_2D 203
+#define ITEM_MIXED 204
+#define ITEM_ISOLATE 205
+#define ITEM_BACKFACES 206
+#define ITEM_AFFINE 207
+#define ITEM_UP_Y 208
+#define ITEM_COLOURS 209
 #define ITEM_NEXT 301
 #define ITEM_PREVIOUS 302
 #define ITEM_ALPHA 303
 #define ITEM_PALETTE 304
+#define ITEM_PART_SELECT 401
+#define ITEM_PART_NEXT 402
+#define ITEM_PART_PREVIOUS 403
+#define ITEM_FRAME_PART 404
+#define ITEM_FRAME_ALL 405
 
 /* Panel buttons. */
 #define BUTTON_PREVIOUS 1
 #define BUTTON_NEXT 2
 #define BUTTON_WIRE 3
+#define BUTTON_3D 4
+#define BUTTON_2D 5
+#define BUTTON_MIXED 6
+#define BUTTON_PART 7
+#define BUTTON_ISOLATE 8
 
 /* The keys the mode handles. */
 #define FIT_KEY 'f'
 #define WIRE_KEY 'w'
+#define NEXT_PART_KEY ']'
+#define PREVIOUS_PART_KEY '['
 
-/* ObjSetOption's wireframe option (op_view.h). */
+/* ObjSetOption's options (op_view.h); colours are 0xRRGGBB. */
 #define OBJ_OPT_WIRE 0
+#define OBJ_OPT_WIRE_RGB 1
+#define OBJ_OPT_DOT_RGB 2
+#define OBJ_OPT_SURROUND_RGB 3
+#define OBJ_OPT_BACKFACES 4
+#define OBJ_OPT_AFFINE 5
+#define OBJ_OPT_GRAD_TOP_RGB 6
+#define OBJ_OPT_GRAD_BOTTOM_RGB 7
+#define OBJ_OPT_UP_Y 8
+#define OBJ_OPT_CAMERA_PLACED 9
+#define OBJ_OPT_ISOLATE 10
+#define OBJ_OPT_ACTIVE_WIRE_RGB 11
+
+/* Part kinds, and the 3D view's navigations (op_model.h, op_camera.h). */
+#define OBJ_PART_GROUP 0
+#define OBJ_PART_MATERIAL 1
+#define OBJ_NAV_ORBIT 0
+#define OBJ_NAV_PAN 1
+#define OBJ_NAV_DOLLY 2
+
+/* The columns of the divider at the left of the 3D view in the split
+ * layout: ObjPick's x starts right of them. */
+#define DIVIDER_WIDTH 2
+
+/* Part > Select's list: All, the groups, then the materials. */
+#define PART_LIST_MAX 128
+#define PART_NAME_SIZE 64
 
 /* What main was asked to do by ModeRestart() from inside the mode, rather
  * than a model's path.  '|' is in no path a user picks. */
@@ -84,6 +136,14 @@ int scales[SCALE_COUNT] = {1, 2, 3, 4, 6, 8, 12, 16};
 char script_path[PATH_SIZE]; /* argv[0] */
 char obj_path[PATH_SIZE];    /* the model being painted */
 char status[TEXT_SIZE];
+
+/* main loaded the model afresh: the camera frames it on entering the mode,
+ * whatever camera was saved. */
+Boolean fresh_load = FALSE;
+
+/* The active part: its kind and index, index -1 for none (All). */
+int part_kind = OBJ_PART_GROUP;
+int part_ix = -1;
 
 /* Buttons of the requesters, filled from OBJPAINT.MU. */
 char *buttons[3];
@@ -273,6 +333,30 @@ Boolean get_texture_var(int ix, int *alpha, char *path)
 	return TRUE;
 }
 
+/* The saved active part, "kind ix", into part_kind and part_ix: none if
+ * it is not there or the model has no such part. */
+void read_part_var(void)
+{
+	char value[64];
+	int at, kind, ix;
+
+	part_kind = OBJ_PART_GROUP;
+	part_ix = -1;
+	if (GlobalVarGet("$objpaint.part", value) < 0)
+		return;
+	at = after_space(value, 1);
+	if (at < 0)
+		return;
+	kind = atoi(value);
+	ix = atoi(value + at);
+	if (kind != OBJ_PART_GROUP && kind != OBJ_PART_MATERIAL)
+		return;
+	if (ix < 0 || ix >= ObjPartCount(kind))
+		return;
+	part_kind = kind;
+	part_ix = ix;
+}
+
 /* Write everything the next run needs to continue. */
 void write_state(void)
 {
@@ -313,6 +397,8 @@ void write_state(void)
 	set_int_var("$objpaint.frame", GetFrame());
 	if (InMode())
 		set_int_var("$objpaint.layout", ModeGetLayout());
+	sprintf(value, "%d %d", part_kind, part_ix);
+	GlobalVarSet("$objpaint.part", value);
 	if (ObjGetState(state, sizeof(state)) >= 0)
 		GlobalVarSet("$objpaint.state", state);
 }
@@ -530,6 +616,9 @@ int load_model(char *path, Boolean confirm)
 		PicDirtied();
 	}
 	SetFrame(0);
+	part_kind = OBJ_PART_GROUP;
+	part_ix = -1;
+	fresh_load = TRUE;
 	write_state();
 	return 0;
 }
@@ -545,6 +634,7 @@ int resume(Boolean ask)
 	char msg[TEXT_SIZE + PATH_SIZE];
 	char size[64];
 	char path[PATH_SIZE];
+	char state[STATE_SIZE];
 	int count, w, h, fw, fh, i, alpha, err, at;
 
 	obj_path[0] = 0;
@@ -594,6 +684,10 @@ int resume(Boolean ask)
 	if (i < 0 || i >= count)
 		i = 0;
 	SetFrame(i);
+	read_part_var();
+	/* the camera and view options as they were: main writes them back */
+	if (GlobalVarGet("$objpaint.state", state) >= 0)
+		ObjSetState(state);
 	return RESUMED;
 }
 
@@ -760,13 +854,25 @@ void zoom_drag(int view, int start_x)
  * The mode
  *--------------------------------------------------------------------------*/
 
+/* The active part's name in buf (TEXT_SIZE bytes); FALSE for none. */
+Boolean part_name(char *buf)
+{
+	char name[TEXT_SIZE];
+
+	if (part_ix < 0 || ObjPartName(part_kind, part_ix, name, PART_NAME_SIZE) < 0)
+		return FALSE;
+	strcpy(buf, name);
+	return TRUE;
+}
+
 /* The Texture menu's alpha check mark and the status line, for the
- * current frame's texture. */
+ * current frame's texture and the active part. */
 void show_texture(void)
 {
 	char fmt[TEXT_SIZE];
 	char path[PATH_SIZE];
 	char name[TEXT_SIZE];
+	char part[TEXT_SIZE];
 	int frame = GetFrame();
 	int slot, w, h;
 
@@ -775,28 +881,283 @@ void show_texture(void)
 		text("blank_name", name);
 	else
 		strcpy(name, base_name(path));
-	text("status", fmt);
-	sprintf(status, fmt, base_name(obj_path), frame + 1, ObjTextureCount(), name);
+	if (part_name(part)) {
+		text("status_part", fmt);
+		sprintf(status, fmt, base_name(obj_path), frame + 1, ObjTextureCount(), name, part);
+	} else {
+		text("status", fmt);
+		sprintf(status, fmt, base_name(obj_path), frame + 1, ObjTextureCount(), name);
+	}
 	ModeStatus(status);
 }
 
-void show_wireframe(void)
-{
-	Boolean on = ObjGetOption(OBJ_OPT_WIRE) != 0.0;
+/*----------------------------------------------------------------------------
+ * View options
+ *--------------------------------------------------------------------------*/
 
-	ModeSetChecked(ITEM_WIREFRAME, on);
-	ModeSetButton(BUTTON_WIRE, on);
+Boolean option_on(int option)
+{
+	return ObjGetOption(option) != 0.0;
 }
 
-void set_wireframe(Boolean on)
+/* The View menu's and the panel's check marks for the options. */
+void show_options(void)
 {
-	if (on)
-		ObjSetOption(OBJ_OPT_WIRE, 1.0);
+	ModeSetChecked(ITEM_WIREFRAME, option_on(OBJ_OPT_WIRE));
+	ModeSetButton(BUTTON_WIRE, option_on(OBJ_OPT_WIRE));
+	ModeSetChecked(ITEM_ISOLATE, option_on(OBJ_OPT_ISOLATE));
+	ModeSetButton(BUTTON_ISOLATE, option_on(OBJ_OPT_ISOLATE));
+	ModeSetChecked(ITEM_BACKFACES, option_on(OBJ_OPT_BACKFACES));
+	ModeSetChecked(ITEM_AFFINE, option_on(OBJ_OPT_AFFINE));
+	ModeSetChecked(ITEM_UP_Y, option_on(OBJ_OPT_UP_Y));
+}
+
+/* Turn an on/off option over, and redraw the views. */
+void toggle_option(int option)
+{
+	if (option_on(option))
+		ObjSetOption(option, 0.0);
 	else
-		ObjSetOption(OBJ_OPT_WIRE, 0.0);
-	show_wireframe();
+		ObjSetOption(option, 1.0);
+	show_options();
 	ModeInvalidate(MODE_DIRTY_OVERLAY);
 }
+
+void frame_part(int ix);
+
+/* Up Axis Y turns the model: frame the whole of it again. */
+void toggle_up_y(void)
+{
+	toggle_option(OBJ_OPT_UP_Y);
+	frame_part(-1);
+}
+
+/* View > View Colours...: pick an element, then a colour of the palette
+ * for it. */
+void view_colours(void)
+{
+	char head[TEXT_SIZE];
+	char names[6 * 64];
+	char *choices[6];
+	int options[6];
+	char *keys[6];
+	int i, choice, c, r, g, b;
+
+	keys[0] = "colour_grad_top";
+	options[0] = OBJ_OPT_GRAD_TOP_RGB;
+	keys[1] = "colour_grad_bottom";
+	options[1] = OBJ_OPT_GRAD_BOTTOM_RGB;
+	keys[2] = "colour_wire";
+	options[2] = OBJ_OPT_WIRE_RGB;
+	keys[3] = "colour_active_wire";
+	options[3] = OBJ_OPT_ACTIVE_WIRE_RGB;
+	keys[4] = "colour_dot";
+	options[4] = OBJ_OPT_DOT_RGB;
+	keys[5] = "colour_surround";
+	options[5] = OBJ_OPT_SURROUND_RGB;
+	for (i = 0; i < 6; i++) {
+		text(keys[i], head);
+		strncpy(names + 64 * i, head, 63);
+		names[64 * i + 63] = 0;
+		choices[i] = names + 64 * i;
+	}
+	text("view_colours", head);
+	choice = Qmenu(choices, 6, head);
+	if (choice < 1 || choice > 6)
+		return;
+	c = Qcolor();
+	if (c < 0)
+		return;
+	GetColorMap(c, &r, &g, &b);
+	ObjSetOption(options[choice - 1], (double)(r * 65536 + g * 256 + b));
+	ModeInvalidate(MODE_DIRTY_OVERLAY | MODE_DIRTY_INK | MODE_DIRTY_CMAP);
+}
+
+/*----------------------------------------------------------------------------
+ * Layouts and the 3D view's camera
+ *--------------------------------------------------------------------------*/
+
+Boolean proxy_open(void)
+{
+	int layout = ModeGetLayout();
+
+	return layout == MODE_LAYOUT_PROXY || layout == MODE_LAYOUT_SPLIT;
+}
+
+/* The View menu's radio check marks and the panel's layout buttons. */
+void show_layout(void)
+{
+	int layout = ModeGetLayout();
+
+	ModeSetChecked(ITEM_3D, layout == MODE_LAYOUT_PROXY);
+	ModeSetChecked(ITEM_2D, layout == MODE_LAYOUT_TEXTURE);
+	ModeSetChecked(ITEM_MIXED, layout == MODE_LAYOUT_SPLIT);
+	ModeSetButton(BUTTON_3D, layout == MODE_LAYOUT_PROXY);
+	ModeSetButton(BUTTON_2D, layout == MODE_LAYOUT_TEXTURE);
+	ModeSetButton(BUTTON_MIXED, layout == MODE_LAYOUT_SPLIT);
+}
+
+/* Frame the whole model once the 3D view is open, if the camera was never
+ * placed (no saved camera, a new model). */
+void frame_if_unplaced(void)
+{
+	if (proxy_open() && !option_on(OBJ_OPT_CAMERA_PLACED)) {
+		ObjFrame(MODE_VIEW_PROXY, OBJ_PART_GROUP, -1);
+		ModeRedraw(MODE_VIEW_PROXY);
+	}
+}
+
+void set_layout(int layout)
+{
+	ModeSetLayout(layout);
+	if (ModeGetLayout() == MODE_LAYOUT_TEXTURE || ModeGetLayout() == MODE_LAYOUT_SPLIT)
+		fit_view();
+	frame_if_unplaced();
+	show_layout();
+}
+
+/* Frame part ix of the active kind in the 3D view; -1: the whole model. */
+void frame_part(int ix)
+{
+	if (!proxy_open())
+		return;
+	ObjFrame(MODE_VIEW_PROXY, part_kind, ix);
+	ModeRedraw(MODE_VIEW_PROXY);
+}
+
+/* A navigation drag in the 3D view from screen point (x, y): the camera
+ * follows the cursor until the pen is up. */
+void nav_drag(int nav, int start_x, int start_y)
+{
+	int x, y, left, right, key;
+	int last_x = start_x;
+	int last_y = start_y;
+
+	ObjNavBegin(MODE_VIEW_PROXY, nav, start_x, start_y);
+	for (;;) {
+		PhysicalPollInput(&x, &y, &left, &right, &key);
+		if (!left)
+			break;
+		if (x != last_x || y != last_y) {
+			ObjNavDrag(x, y);
+			ModeRedraw(MODE_VIEW_PROXY);
+			last_x = x;
+			last_y = y;
+		}
+	}
+	ObjNavEnd();
+}
+
+/* Wait for the pen to come up: a drag that does nothing. */
+void ignore_drag(void)
+{
+	int x, y, left, right, key;
+
+	for (;;) {
+		PhysicalPollInput(&x, &y, &left, &right, &key);
+		if (!left)
+			break;
+	}
+}
+
+/*----------------------------------------------------------------------------
+ * Parts
+ *--------------------------------------------------------------------------*/
+
+/* Part ix of kind becomes the active one (-1: none). */
+void set_part(int kind, int ix)
+{
+	if (ix < -1 || ix >= ObjPartCount(kind))
+		ix = -1;
+	part_kind = kind;
+	part_ix = ix;
+	ObjSetActivePart(kind, ix);
+	show_texture();
+	ModeInvalidate(MODE_DIRTY_OVERLAY);
+}
+
+/* The next part (by 1) or the previous one (by -1) of the active kind,
+ * through All (none) between the last and the first. */
+void step_part(int by)
+{
+	int n = ObjPartCount(part_kind);
+	int ix;
+
+	if (n <= 0)
+		return;
+	/* All is position n of the n + 1 */
+	ix = part_ix;
+	if (ix < 0)
+		ix = n;
+	ix = (ix + by + n + 1) % (n + 1);
+	if (ix == n)
+		ix = -1;
+	set_part(part_kind, ix);
+}
+
+/* Part > Select...: a list of All, the groups, then the materials. */
+void select_part(void)
+{
+	char head[TEXT_SIZE];
+	char fmt[TEXT_SIZE];
+	char name[TEXT_SIZE];
+	char line[TEXT_SIZE + PART_NAME_SIZE];
+	char item_text[PART_LIST_MAX * PART_NAME_SIZE];
+	char *items[PART_LIST_MAX];
+	int kinds[PART_LIST_MAX];
+	int ixs[PART_LIST_MAX];
+	int n = 0;
+	int pos = 0;
+	int kind, i, count, choice;
+
+	text("all_parts", name);
+	strncpy(item_text, name, PART_NAME_SIZE - 1);
+	item_text[PART_NAME_SIZE - 1] = 0;
+	items[0] = item_text;
+	kinds[0] = OBJ_PART_GROUP;
+	ixs[0] = -1;
+	n = 1;
+	for (kind = OBJ_PART_GROUP; kind <= OBJ_PART_MATERIAL; kind++) {
+		if (kind == OBJ_PART_GROUP)
+			text("list_group", fmt);
+		else
+			text("list_material", fmt);
+		count = ObjPartCount(kind);
+		for (i = 0; i < count && n < PART_LIST_MAX; i++) {
+			if (ObjPartName(kind, i, name, PART_NAME_SIZE) < 0)
+				continue;
+			sprintf(line, fmt, name);
+			strncpy(item_text + PART_NAME_SIZE * n, line, PART_NAME_SIZE - 1);
+			item_text[PART_NAME_SIZE * n + PART_NAME_SIZE - 1] = 0;
+			items[n] = item_text + PART_NAME_SIZE * n;
+			kinds[n] = kind;
+			ixs[n] = i;
+			if (kind == part_kind && i == part_ix)
+				pos = n;
+			n = n + 1;
+		}
+	}
+	text("pick_part", head);
+	choice = pos;
+	if (!Qlist(NULL, &choice, items, n, &pos, head))
+		return;
+	if (choice < 0 || choice >= n)
+		return;
+	set_part(kinds[choice], ixs[choice]);
+}
+
+/* Ctrl+click at (x, y) of the 3D view (mode_click's): the part under it,
+ * of the active kind, becomes the active one; on the background, none. */
+void pick_part(int x, int y)
+{
+	if (ModeGetLayout() == MODE_LAYOUT_SPLIT)
+		x = x - DIVIDER_WIDTH;
+	set_part(part_kind, ObjPick(MODE_VIEW_PROXY, x, y, part_kind));
+}
+
+/*----------------------------------------------------------------------------
+ * Texture menu and Model menu
+ *--------------------------------------------------------------------------*/
 
 /* Step to the next texture (by 1) or the previous one (by -1). */
 void step_texture(int by)
@@ -932,11 +1293,20 @@ void mode_enter(void)
 	ObjViewAttach();
 	if (GlobalVarGet("$objpaint.state", state) >= 0)
 		ObjSetState(state);
-	if (layout != MODE_LAYOUT_NONE && layout != MODE_LAYOUT_TEXTURE)
+	if (layout < MODE_LAYOUT_NONE || layout > MODE_LAYOUT_SPLIT)
 		layout = MODE_LAYOUT_TEXTURE;
+	ObjSetActivePart(part_kind, part_ix);
 	ModeSetLayout(layout);
-	fit_view();
-	show_wireframe();
+	if (layout == MODE_LAYOUT_TEXTURE || layout == MODE_LAYOUT_SPLIT)
+		fit_view();
+	if (fresh_load && proxy_open()) {
+		ObjFrame(MODE_VIEW_PROXY, OBJ_PART_GROUP, -1);
+		ModeRedraw(MODE_VIEW_PROXY);
+	}
+	fresh_load = FALSE;
+	frame_if_unplaced();
+	show_layout();
+	show_options();
 	show_texture();
 	ModeInvalidate(MODE_DIRTY_ALL);
 }
@@ -960,8 +1330,34 @@ void mode_menu(int id)
 		ask_save_flic();
 	else if (id == ITEM_QUIT)
 		ExitMode(0);
+	else if (id == ITEM_3D)
+		set_layout(MODE_LAYOUT_PROXY);
+	else if (id == ITEM_2D)
+		set_layout(MODE_LAYOUT_TEXTURE);
+	else if (id == ITEM_MIXED)
+		set_layout(MODE_LAYOUT_SPLIT);
 	else if (id == ITEM_WIREFRAME)
-		set_wireframe(ObjGetOption(OBJ_OPT_WIRE) == 0.0);
+		toggle_option(OBJ_OPT_WIRE);
+	else if (id == ITEM_ISOLATE)
+		toggle_option(OBJ_OPT_ISOLATE);
+	else if (id == ITEM_BACKFACES)
+		toggle_option(OBJ_OPT_BACKFACES);
+	else if (id == ITEM_AFFINE)
+		toggle_option(OBJ_OPT_AFFINE);
+	else if (id == ITEM_UP_Y)
+		toggle_up_y();
+	else if (id == ITEM_COLOURS)
+		view_colours();
+	else if (id == ITEM_PART_SELECT)
+		select_part();
+	else if (id == ITEM_PART_NEXT)
+		step_part(1);
+	else if (id == ITEM_PART_PREVIOUS)
+		step_part(-1);
+	else if (id == ITEM_FRAME_PART)
+		frame_part(part_ix);
+	else if (id == ITEM_FRAME_ALL)
+		frame_part(-1);
 	else if (id == ITEM_NEXT)
 		step_texture(1);
 	else if (id == ITEM_PREVIOUS)
@@ -979,41 +1375,98 @@ void mode_button(int id)
 	else if (id == BUTTON_NEXT)
 		step_texture(1);
 	else if (id == BUTTON_WIRE)
-		set_wireframe(ObjGetOption(OBJ_OPT_WIRE) == 0.0);
+		toggle_option(OBJ_OPT_WIRE);
+	else if (id == BUTTON_3D)
+		set_layout(MODE_LAYOUT_PROXY);
+	else if (id == BUTTON_2D)
+		set_layout(MODE_LAYOUT_TEXTURE);
+	else if (id == BUTTON_MIXED)
+		set_layout(MODE_LAYOUT_SPLIT);
+	else if (id == BUTTON_PART)
+		select_part();
+	else if (id == BUTTON_ISOLATE)
+		toggle_option(OBJ_OPT_ISOLATE);
+}
+
+/* F: the view under the cursor.  In the 2D view, back to scale 1; in the
+ * 3D view (or with no view under the cursor and the 3D view open), frame
+ * the active part, or the whole model if there is none. */
+void fit_key(void)
+{
+	int x, y;
+	int view;
+
+	ModeGetCursor(&x, &y);
+	view = ModeViewAt(x, y);
+	if (view == MODE_VIEW_TEXTURE || (view < 0 && !proxy_open()))
+		fit_view();
+	else
+		frame_part(part_ix);
 }
 
 Boolean mode_key(int key, int mods)
 {
 	int c = key & 0xff;
 
-	if (c == FIT_KEY || c == FIT_KEY - 'a' + 'A') {
-		fit_view();
+	if (c == FIT_KEY - 'a' + 'A' || (c == FIT_KEY && (mods & MODE_SHIFT) != 0)) {
+		frame_part(-1);
+		return 1;
+	}
+	if (c == FIT_KEY) {
+		fit_key();
 		return 1;
 	}
 	if (c == WIRE_KEY || c == WIRE_KEY - 'a' + 'A') {
-		set_wireframe(ObjGetOption(OBJ_OPT_WIRE) == 0.0);
+		toggle_option(OBJ_OPT_WIRE);
+		return 1;
+	}
+	if (c == NEXT_PART_KEY) {
+		step_part(1);
+		return 1;
+	}
+	if (c == PREVIOUS_PART_KEY) {
+		step_part(-1);
 		return 1;
 	}
 	return 0;
 }
 
-/* A pen-down in the view with Alt held: Alt+Shift pans, Alt+Ctrl zooms. */
+/* A pen-down in a view that the tool does not take.  3D view: Alt orbits,
+ * Alt+Shift pans, Alt+Ctrl dollies (Ctrl+Alt first, then Shift+Alt, then
+ * Alt, as Boomer has them); Ctrl picks a part.  2D view: Alt+Shift pans,
+ * Alt+Ctrl zooms, plain Alt does nothing. */
 Boolean mode_click(int view, int x, int y, int buttons_down, int mods)
 {
 	int vx, vy, vw, vh;
+	Boolean alt = (mods & MODE_ALT) != 0;
+	Boolean ctrl = (mods & MODE_CTRL) != 0;
+	Boolean shift = (mods & MODE_SHIFT) != 0;
 
-	if (view != MODE_VIEW_TEXTURE || (buttons_down & MODE_BUTTON_PEN) == 0)
+	if ((buttons_down & MODE_BUTTON_PEN) == 0)
 		return 0;
 	ModeGetViewRect(view, &vx, &vy, &vw, &vh);
-	if ((mods & MODE_ALT) != 0 && (mods & MODE_SHIFT) != 0) {
-		pan_drag(vx + x, vy + y);
+	if (view == MODE_VIEW_PROXY) {
+		if (alt && ctrl)
+			nav_drag(OBJ_NAV_DOLLY, vx + x, vy + y);
+		else if (alt && shift)
+			nav_drag(OBJ_NAV_PAN, vx + x, vy + y);
+		else if (alt)
+			nav_drag(OBJ_NAV_ORBIT, vx + x, vy + y);
+		else if (ctrl)
+			pick_part(x, y);
+		else
+			return 0;
 		return 1;
 	}
-	if ((mods & MODE_ALT) != 0 && (mods & MODE_CTRL) != 0) {
+	if (view != MODE_VIEW_TEXTURE || !alt)
+		return 0;
+	if (ctrl)
 		zoom_drag(view, vx + x);
-		return 1;
-	}
-	return 0;
+	else if (shift)
+		pan_drag(vx + x, vy + y);
+	else
+		ignore_drag();
+	return 1;
 }
 
 void mode_refresh(int dirty)

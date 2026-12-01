@@ -961,7 +961,8 @@ endif()
 
 ###############################################################################
 # objpaint.poe in the proxy view: the rasterized model in the proxy and split
-# layouts, the divider, the live refresh and layout switches.
+# layouts, the divider, the live refresh and layout switches; objpaint.poc's
+# View and Part menus, navigation keys and drags, and resume.
 ###############################################################################
 if (TARGET vpcore AND WITH_POCO AND TARGET objpaint)
 	add_executable(test_objpaint_3d
@@ -976,7 +977,11 @@ if (TARGET vpcore AND WITH_POCO AND TARGET objpaint)
 		${CMAKE_SOURCE_DIR}/src
 	)
 	target_compile_definitions(test_objpaint_3d PRIVATE CLIB_MEMORY
-		OBJPAINT_POE="$<TARGET_FILE:objpaint>")
+		OBJPAINT_POE="$<TARGET_FILE:objpaint>"
+		OBJPAINT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint.poc"
+		OBJPAINT_MU="${CMAKE_SOURCE_DIR}/src/resource/objpaint.mu"
+		OBJPAINT_EXPORT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint_export.poc"
+		OBJPAINT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/objpaint")
 	target_link_libraries(test_objpaint_3d PRIVATE vpcore ani_poco_adapter)
 	add_dependencies(test_objpaint_3d objpaint)
 	add_test(NAME poco_objpaint_3d COMMAND test_objpaint_3d

@@ -164,7 +164,7 @@ static int stage(void)
 static const char* const state_names[] = {
 	"$objpaint.obj",   "$objpaint.count", "$objpaint.size",  "$objpaint.frame",
 	"$objpaint.layout", "$objpaint.state", "$objpaint.tex.0", "$objpaint.tex.1",
-	"$objpaint.tex.2", "objpaint.save_to"};
+	"$objpaint.tex.2", "objpaint.save_to", "$objpaint.part"};
 
 static void clear_state(void)
 {

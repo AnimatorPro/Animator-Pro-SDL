@@ -314,6 +314,21 @@ static int po_get_modifiers(void)
 	return smode_modifiers();
 }
 
+/*****************************************************************************
+ * void ModeGetCursor(int *x, int *y)
+ *	The cursor's position on the screen, whatever window it is over (for
+ *	ModeViewAt from mode_key).
+ ****************************************************************************/
+static void po_mode_get_cursor(int* x, int* y)
+{
+	if (x == NULL || y == NULL) {
+		builtin_err = Err_null_ref;
+		return;
+	}
+	*x = icb.sx;
+	*y = icb.sy;
+}
+
 static const Lib_proto po_smode_protos[] = {
 	{po_enter_mode, "ErrCode EnterMode(char *name, int flags);"},
 	{po_in_mode, "Boolean InMode(void);"},
@@ -337,6 +352,7 @@ static const Lib_proto po_smode_protos[] = {
 	{po_mode_set_paint, "void    ModeSetPaint(int view, Boolean enabled);"},
 	{po_mode_redraw, "void    ModeRedraw(int view);"},
 	{po_get_modifiers, "int     GetModifiers(void);"},
+	{po_mode_get_cursor, "void    ModeGetCursor(int *x, int *y);"},
 };
 
 Poco_lib po_smode_lib = {

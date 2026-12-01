@@ -533,6 +533,7 @@ void    ModeGetTextureZoom(int *scale, int *src_x, int *src_y);
 void    ModeSetPaint(int view, Boolean enabled);
 void    ModeRedraw(int view);
 int     GetModifiers(void);
+void    ModeGetCursor(int *x, int *y);
 /*  Views, inside a script mode.  A view is a window covering the screen,
  *  below the menu bar and the panel; the picture stays underneath it.
  *  ModeSetLayout: MODE_LAYOUT_NONE (0), no view, the picture shows as
@@ -568,4 +569,6 @@ int     GetModifiers(void);
  *      picture shown over them (with no module, the pixels through the
  *      palette, and dark grey around the texture).
  *  GetModifiers: MODE_SHIFT (1), MODE_CTRL (2) and MODE_ALT (4) of the
- *      current input; the same bits are mode_key's and mode_click's mods. */
+ *      current input; the same bits are mode_key's and mode_click's mods.
+ *  ModeGetCursor: the cursor's position on the screen, as ModeViewAt
+ *      takes it, whatever window it is over (mode_key has no position). */

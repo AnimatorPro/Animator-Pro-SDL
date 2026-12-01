@@ -17,7 +17,24 @@ Pull objpaint
 	}
 "View",200
 	{
+	" 3D",202
+	" 2D",203
+	" Mixed",204
+	"----",210
 	" Wireframe",201
+	" Isolate Part",205
+	" Backfaces",206
+	" Affine Mapping",207
+	" Up Axis Y",208
+	"View Colours...",209
+	}
+"Part",400
+	{
+	"Select...",401
+	"Next  ]",402
+	"Previous  [",403
+	"Frame Part  f",404
+	"Frame All  F",405
 	}
 "Texture",300
 	{
@@ -35,6 +52,11 @@ title "OBJ Paint"
 b1 "Prev"
 b2 "Next"
 b3 "*Wire"
+b4 "*3D"
+b5 "*2D"
+b6 "*Mixed"
+b7 "Part..."
+b8 "*Isolate"
 }
 
 // Every message the script shows.  %s, %d are filled in by the script.
@@ -61,6 +83,18 @@ replace "Replace the current flic with the %d textures of %s (%dx%d)? What is in
 import_failed "Could not read texture %s (error %d)."
 resume "Continue painting %s?"
 status "%s  texture %d of %d  %s"
+status_part "%s  texture %d of %d  %s  part %s"
+pick_part "Choose the part to work on"
+all_parts "All"
+list_group "%s"
+list_material "%s (material)"
+view_colours "Which colour?"
+colour_grad_top "Background Top"
+colour_grad_bottom "Background Bottom"
+colour_wire "Wire"
+colour_active_wire "Active Part Wire"
+colour_dot "Vertex Dot"
+colour_surround "2D Surround"
 blank_name "blank"
 export_to "Export the textures where?"
 originals "Over the Originals"
