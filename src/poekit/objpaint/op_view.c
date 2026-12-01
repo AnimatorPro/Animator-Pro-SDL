@@ -25,6 +25,7 @@ void op_view_init(OpView* v)
 	v->surround_rgb = OP_SURROUND_RGB;
 	v->grad_top_rgb = OP_GRAD_TOP_RGB;
 	v->grad_bottom_rgb = OP_GRAD_BOTTOM_RGB;
+	op_camera_init(&v->camera);
 }
 
 void op_view_raster_opts(const OpView* v, const OpModel* m, OpRasterOpts* o)
@@ -69,7 +70,10 @@ Errcode op_view_set_option(OpView* v, int option, double value)
 			return rgb_value(value, &v->grad_top_rgb) ? Success : Err_bad_input;
 		case OBJ_OPT_GRAD_BOTTOM_RGB:
 			return rgb_value(value, &v->grad_bottom_rgb) ? Success : Err_bad_input;
-		default:
+		case OBJ_OPT_UP_Y:
+			v->up_y = value != 0.0;
+			return Success;
+		default: /* OBJ_OPT_CAMERA_PLACED is read only */
 			return Err_bad_input;
 	}
 }
@@ -93,6 +97,10 @@ double op_view_get_option(const OpView* v, int option)
 			return (double)v->grad_top_rgb;
 		case OBJ_OPT_GRAD_BOTTOM_RGB:
 			return (double)v->grad_bottom_rgb;
+		case OBJ_OPT_UP_Y:
+			return v->up_y ? 1.0 : 0.0;
+		case OBJ_OPT_CAMERA_PLACED:
+			return v->camera.placed ? 1.0 : 0.0;
 		default:
 			return -1.0;
 	}
@@ -113,11 +121,19 @@ Errcode op_view_get_state(const OpView* v, char* buf, int size)
 	buf[0] = '\0';
 	n = snprintf(s, sizeof(s),
 				 "wire=%d wire_rgb=%06lx dot_rgb=%06lx surround_rgb=%06lx backfaces=%d "
-				 "affine=%d grad_top=%06lx grad_bottom=%06lx",
+				 "affine=%d grad_top=%06lx grad_bottom=%06lx up_y=%d",
 				 v->wire ? 1 : 0, (unsigned long)v->wire_rgb, (unsigned long)v->dot_rgb,
 				 (unsigned long)v->surround_rgb, v->backfaces ? 1 : 0, v->affine ? 1 : 0,
-				 (unsigned long)v->grad_top_rgb, (unsigned long)v->grad_bottom_rgb);
-	if (n < 0 || n >= size) {
+				 (unsigned long)v->grad_top_rgb, (unsigned long)v->grad_bottom_rgb,
+				 v->up_y ? 1 : 0);
+	if (n >= 0 && n < (int)sizeof(s) - 1 && v->camera.placed) {
+		int k;
+
+		s[n++] = ' ';
+		k = op_camera_state(&v->camera, s + n, (int)sizeof(s) - n);
+		n = k < 0 ? -1 : n + k;
+	}
+	if (n < 0 || n >= (int)sizeof(s) || n >= size) {
 		return Err_too_big;
 	}
 	memcpy(buf, s, (size_t)n + 1);
@@ -156,6 +172,7 @@ Errcode op_view_set_state(OpView* v, const char* state)
 		{"affine", OBJ_OPT_AFFINE},
 		{"grad_top", OBJ_OPT_GRAD_TOP_RGB},
 		{"grad_bottom", OBJ_OPT_GRAD_BOTTOM_RGB},
+		{"up_y", OBJ_OPT_UP_Y},
 	};
 	OpView next;
 	const char* p = state;
@@ -185,6 +202,14 @@ Errcode op_view_set_state(OpView* v, const char* state)
 		}
 		klen = (size_t)(eq - word);
 		vlen = (size_t)(p - eq - 1);
+		switch (op_camera_set_word(&next.camera, word, klen, eq + 1, vlen)) {
+			case 1:
+				continue;
+			case -1:
+				return Err_bad_input;
+			default:
+				break;
+		}
 		for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
 			unsigned long value;
 
@@ -192,7 +217,7 @@ Errcode op_view_set_state(OpView* v, const char* state)
 				continue;
 			}
 			if (keys[i].option == OBJ_OPT_WIRE || keys[i].option == OBJ_OPT_BACKFACES ||
-				keys[i].option == OBJ_OPT_AFFINE) {
+				keys[i].option == OBJ_OPT_AFFINE || keys[i].option == OBJ_OPT_UP_Y) {
 				if (!state_number(eq + 1, vlen, 10, &value) || value > 1) {
 					return Err_bad_input;
 				}

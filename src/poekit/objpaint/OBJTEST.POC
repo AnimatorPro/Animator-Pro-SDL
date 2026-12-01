@@ -16,7 +16,7 @@ void check_int(int expected, int actual)
 
 void test_ObjModuleVersion()
 {
-	check_int(5, ObjModuleVersion());
+	check_int(6, ObjModuleVersion());
 }
 
 void test_ObjProbePixel()
@@ -31,7 +31,20 @@ void test_ObjViewAttach_without_a_session()
 	/* no session: no service, nothing registered, and the module goes on */
 	check_int(0, ObjViewAttach());
 	check_int(0, ObjViewAttach());
-	check_int(5, ObjModuleVersion());
+	check_int(6, ObjModuleVersion());
+}
+
+void test_camera_builtins_without_a_session()
+{
+	/* no model and no view size: the proxy view's camera frames a unit box
+	 * at the origin, square, and an orbit drag turns it */
+	check_int(0, (int)ObjGetOption(9));	/* OBJ_OPT_CAMERA_PLACED */
+	ObjFrame(1, 0, -1);
+	check_int(1, (int)ObjGetOption(9));
+	ObjNavBegin(1, 0, 10, 10);
+	ObjNavDrag(30, 10);
+	ObjNavEnd();
+	ObjNavDrag(90, 10);	/* after the end: nothing */
 }
 
 int main()
@@ -39,5 +52,6 @@ int main()
 	test_ObjModuleVersion();
 	test_ObjProbePixel();
 	test_ObjViewAttach_without_a_session();
+	test_camera_builtins_without_a_session();
 	return errors;
 }

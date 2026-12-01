@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "errcodes.h"
+#include "op_camera.h"
 #include "op_file.h"
 #include "op_model.h"
 #include "op_view.h"
@@ -38,6 +39,11 @@ static struct {
 struct OpModel* op_module_model(void)
 {
 	return &op_mod.model;
+}
+
+struct OpView* op_module_view(void)
+{
+	return &op_mod.view;
 }
 
 /*----------------------------------------------------------------------------
@@ -628,8 +634,8 @@ static double obj_get_option(int option)
 	return op_view_get_option(&op_mod.view, option);
 }
 
-/* ErrCode ObjGetState(char *buf, int size);  The view options as one
- * string (op_view_get_state) for the script to keep between runs. */
+/* ErrCode ObjGetState(char *buf, int size);  The view options and the
+ * camera as one string (op_view_get_state) for the script to keep between runs. */
 static int obj_get_state(char* buf, int size)
 {
 	return op_view_get_state(&op_mod.view, buf, size);
@@ -640,6 +646,100 @@ static int obj_get_state(char* buf, int size)
 static int obj_set_state(char* state)
 {
 	return op_view_set_state(&op_mod.view, state);
+}
+
+/*----------------------------------------------------------------------------
+ * Camera builtins (op_camera.c)
+ *
+ * One camera, the proxy view's: a view that is not SMODE_VIEW_PROXY is
+ * ignored.  The scene is the whole model's box, a unit box at the origin
+ * with no model, turned with the model for Up Axis Y.
+ *--------------------------------------------------------------------------*/
+
+static void scene_sphere(OpSphere* s)
+{
+	const OpModel* m = model();
+	OpVec3 zero = op_v3(0.0f, 0.0f, 0.0f);
+
+	if (m->tri_count == 0 || !op_camera_box_sphere(m->bmin, m->bmax, op_mod.view.up_y, s)) {
+		op_camera_box_sphere(zero, zero, false, s);
+	}
+}
+
+/* The view's size from the service, 0 x 0 without one or a session. */
+static void view_size(int view, int* w, int* h)
+{
+	const AniModeViewService* svc = view_service();
+	Rectangle r;
+
+	*w = 0;
+	*h = 0;
+	if (svc != NULL && svc->get_view_rect != NULL) {
+		memset(&r, 0, sizeof(r));
+		svc->get_view_rect(view, &r);
+		*w = r.width;
+		*h = r.height;
+	}
+}
+
+/* void ObjFrame(int view, int kind, int ix);  Fit part ix of kind
+ * (OBJ_PART_GROUP, OBJ_PART_MATERIAL), or the whole model for ix -1, in
+ * the view, keeping the camera's angles.  A part with no triangles, or one
+ * out of range, changes nothing. */
+static void obj_frame(int view, int kind, int ix)
+{
+	const OpModel* m = model();
+	OpSphere scene, s;
+	int w, h;
+	bool ok;
+
+	if (view != SMODE_VIEW_PROXY) {
+		return;
+	}
+	scene_sphere(&scene);
+	if (ix == -1) {
+		s = scene;
+		ok = true;
+	} else if (kind == OBJ_PART_GROUP && ix >= 0 && ix < m->part_count &&
+			   m->parts[ix].tri_count > 0) {
+		ok = op_camera_box_sphere(m->parts[ix].bmin, m->parts[ix].bmax, op_mod.view.up_y, &s);
+	} else if (kind == OBJ_PART_MATERIAL && ix >= 0 && ix < m->material_count &&
+			   m->materials[ix].tri_count > 0) {
+		ok = op_camera_box_sphere(m->materials[ix].bmin, m->materials[ix].bmax, op_mod.view.up_y,
+								  &s);
+	} else {
+		ok = false;
+	}
+	if (ok) {
+		view_size(view, &w, &h);
+		op_camera_frame(&op_mod.view.camera, &s, scene.r, w, h);
+	}
+}
+
+/* void ObjNavBegin(int view, int nav, int x, int y);  OBJ_NAV_ORBIT, PAN or
+ * DOLLY from point x, y; the script then calls ObjNavDrag for each mouse
+ * sample and ObjNavEnd on release. */
+static void obj_nav_begin(int view, int nav, int x, int y)
+{
+	OpSphere scene;
+
+	if (view != SMODE_VIEW_PROXY) {
+		return;
+	}
+	scene_sphere(&scene);
+	op_camera_nav_begin(&op_mod.view.camera, nav, x, y, scene.r);
+}
+
+/* void ObjNavDrag(int x, int y);  Nothing without ObjNavBegin. */
+static void obj_nav_drag(int x, int y)
+{
+	op_camera_nav_drag(&op_mod.view.camera, x, y);
+}
+
+/* void ObjNavEnd(void); */
+static void obj_nav_end(void)
+{
+	op_camera_nav_end(&op_mod.view.camera);
 }
 
 /*----------------------------------------------------------------------------
@@ -756,6 +856,10 @@ static const PocoBinding op_bindings[] = {
 	/* view */
 	{"void    ObjSetOption(int option, double value);", (PocoNativeFunction)obj_set_option},
 	{"double  ObjGetOption(int option);", (PocoNativeFunction)obj_get_option},
+	{"void    ObjFrame(int view, int kind, int ix);", (PocoNativeFunction)obj_frame},
+	{"void    ObjNavBegin(int view, int nav, int x, int y);", (PocoNativeFunction)obj_nav_begin},
+	{"void    ObjNavDrag(int x, int y);", (PocoNativeFunction)obj_nav_drag},
+	{"void    ObjNavEnd(void);", (PocoNativeFunction)obj_nav_end},
 	/* persistence */
 	{"ErrCode ObjGetState(char *buf, int size);", (PocoNativeFunction)obj_get_state,
 	 &state_buf_contract},

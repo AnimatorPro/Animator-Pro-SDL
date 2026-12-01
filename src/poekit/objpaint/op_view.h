@@ -19,6 +19,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "op_camera.h"
 #include "op_model.h"
 #include "op_raster.h"
 #include "smode.h"
@@ -32,6 +33,10 @@
 #define OBJ_OPT_AFFINE 5       /* 3D view: affine texture mapping (1) */
 #define OBJ_OPT_GRAD_TOP_RGB 6 /* 3D view background, top row */
 #define OBJ_OPT_GRAD_BOTTOM_RGB 7 /* and bottom row */
+#define OBJ_OPT_UP_Y 8 /* 3D view: the model is Y-up (1), turned to Z-up */
+/* Read only: 1 once the camera was framed, moved or restored, 0 while it
+ * is the default. */
+#define OBJ_OPT_CAMERA_PLACED 9
 
 /* Defaults (design 6.5). */
 #define OP_WIRE_RGB 0xDCDCDCu
@@ -47,6 +52,8 @@ typedef struct OpView {
 	uint32_t wire_rgb, dot_rgb, surround_rgb;
 	bool backfaces, affine;
 	uint32_t grad_top_rgb, grad_bottom_rgb;
+	bool up_y;
+	OpCamera camera; /* the 3D view's */
 	/* pencel rectangle changed since it was last read */
 	Rcel* pending_src;
 	int pend_x0, pend_y0, pend_x1, pend_y1; /* x1 <= x0: nothing */
@@ -65,14 +72,16 @@ double op_view_get_option(const OpView* v, int option);
  * gradient's ends, and the slot of the active texture (Kd without one). */
 void op_view_raster_opts(const OpView* v, const OpModel* m, OpRasterOpts* o);
 
-/* ObjGetState / ObjSetState: the view options as one line of
- * "key=value" words, "wire=1 wire_rgb=dcdcdc dot_rgb=ff0000
+/* ObjGetState / ObjSetState: the view options and the camera as one line
+ * of "key=value" words, "wire=1 wire_rgb=dcdcdc dot_rgb=ff0000
  * surround_rgb=303030 backfaces=0 affine=0 grad_top=87ceeb
- * grad_bottom=0047ab" (colours in hex), for the script to keep between
- * runs.  Setting takes the words it knows and skips the others, so a state
- * written by a later version still loads; a known word with a bad value is
- * Err_bad_input and then nothing changes. */
-#define OP_STATE_SIZE 256
+ * grad_bottom=0047ab up_y=0" (colours in hex) and, once the camera is
+ * placed, its words (op_camera_state), for the script to keep between runs.
+ * Setting takes the words it knows and skips the others, so a state written
+ * by a later version still loads; a known word with a bad value is
+ * Err_bad_input and then nothing changes.  Any camera word places the
+ * camera. */
+#define OP_STATE_SIZE 512
 Errcode op_view_get_state(const OpView* v, char* buf, int size);
 Errcode op_view_set_state(OpView* v, const char* state);
 

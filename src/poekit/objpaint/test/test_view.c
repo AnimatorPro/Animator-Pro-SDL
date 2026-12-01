@@ -737,7 +737,7 @@ MU_TEST(view_state_string_round_trips_and_skips_unknown_words)
 	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_WIRE_RGB, (double)0x123456));
 	mu_assert_int_eq(Success, op_view_get_state(&view, buf, sizeof(buf)));
 	mu_assert_string_eq("wire=0 wire_rgb=123456 dot_rgb=ff0000 surround_rgb=303030 backfaces=0 "
-						"affine=0 grad_top=87ceeb grad_bottom=0047ab",
+						"affine=0 grad_top=87ceeb grad_bottom=0047ab up_y=0",
 						buf);
 	op_view_init(&other);
 	mu_assert_int_eq(Success, op_view_set_state(&other, buf));

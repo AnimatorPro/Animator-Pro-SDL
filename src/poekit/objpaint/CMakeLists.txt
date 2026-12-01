@@ -7,7 +7,7 @@ include("${CMAKE_SOURCE_DIR}/src/ani_poco/AniPocoPoeLibrary.cmake")
 
 ani_add_poe_library(objpaint
     SOURCES op_module.c op_file.c op_text.c op_obj.c op_mtl.c op_island.c
-        op_image.c op_stb.c op_texture.c op_view.c op_export.c op_raster.c
+        op_image.c op_stb.c op_texture.c op_view.c op_export.c op_raster.c op_camera.c
 )
 # The rasterizer's output must be the same on every target (its goldens are
 # compared byte for byte): no fused multiply-add, IEEE semantics.

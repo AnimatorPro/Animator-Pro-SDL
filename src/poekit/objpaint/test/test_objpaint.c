@@ -3,10 +3,14 @@
  * against a fake host.  Later work adds its cases here. */
 #include "minunit.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
+#include "op_camera.h"
+#include "op_model.h"
 #include "op_module.h"
+#include "op_view.h"
 #include "smode.h"
 
 /*----------------------------------------------------------------------------
@@ -19,6 +23,7 @@ static struct {
 	int set_ops_calls;
 	const AniModeViewOps* ops;
 	void* ud;
+	Rectangle proxy_rect; /* what get_view_rect answers for the proxy view */
 } host_seen;
 
 static Errcode fake_set_ops(const AniModeViewOps* ops, void* ud)
@@ -31,8 +36,10 @@ static Errcode fake_set_ops(const AniModeViewOps* ops, void* ud)
 
 static void fake_get_view_rect(int view, Rectangle* out)
 {
-	(void)view;
 	memset(out, 0, sizeof(*out));
+	if (view == SMODE_VIEW_PROXY) {
+		*out = host_seen.proxy_rect;
+	}
 }
 
 static const AniModeViewService fake_service = {
@@ -195,6 +202,87 @@ MU_TEST(cleanup_withdraws_ops_it_registered)
 	desc->initialize(&fake_host, &module_data);
 }
 
+typedef void (*FrameFn)(int view, int kind, int ix);
+typedef void (*NavBeginFn)(int view, int nav, int x, int y);
+typedef void (*NavDragFn)(int x, int y);
+typedef void (*NavEndFn)(void);
+typedef int (*GetStateFn)(char* buf, int size);
+typedef int (*SetStateFn)(char* state);
+
+/* ObjFrame, ObjNavBegin, ObjNavDrag and ObjNavEnd move the proxy view's
+ * camera, framing in the size the service gives the view; other views are
+ * ignored, and the camera rides in the state string. */
+MU_TEST(camera_builtins_frame_and_navigate_the_proxy_view_camera)
+{
+	FrameFn frame = (FrameFn)binding("ObjFrame");
+	NavBeginFn nav_begin = (NavBeginFn)binding("ObjNavBegin");
+	NavDragFn nav_drag = (NavDragFn)binding("ObjNavDrag");
+	NavEndFn nav_end = (NavEndFn)binding("ObjNavEnd");
+	GetStateFn get_state = (GetStateFn)binding("ObjGetState");
+	SetStateFn set_state = (SetStateFn)binding("ObjSetState");
+	OpModel* m = op_module_model();
+	OpView* v = op_module_view();
+	OpSphere s;
+	char buf[OP_STATE_SIZE];
+	double placed_dist;
+
+	mu_check(frame != NULL && nav_begin != NULL && nav_drag != NULL && nav_end != NULL);
+	mu_check(!v->camera.placed);
+
+	/* no model: a unit box at the origin, without a crash */
+	host_seen.serve = true;
+	frame(SMODE_VIEW_PROXY, 0, -1);
+	mu_check(v->camera.placed);
+	mu_check(isfinite(v->camera.distance) && v->camera.distance > 0);
+
+	/* a model's box, in a wide view: the vertical angle decides */
+	m->tri_count = 1;
+	m->bmin = op_v3(-1, -1, 0);
+	m->bmax = op_v3(3, 1, 2);
+	host_seen.proxy_rect.width = 200;
+	host_seen.proxy_rect.height = 100;
+	frame(SMODE_VIEW_TEXTURE, 0, -1); /* not the proxy view: ignored */
+	mu_check(v->camera.target[0] == 0.0);
+	frame(SMODE_VIEW_PROXY, 0, -1);
+	mu_check(op_camera_box_sphere(m->bmin, m->bmax, false, &s));
+	mu_check(fabs(v->camera.target[0] - 1.0) < 1e-12 && fabs(v->camera.target[2] - 1.0) < 1e-12);
+	mu_check(fabs(v->camera.distance - s.r / sin(22.5 * 3.14159265358979323846 / 180.0)) < 1e-9);
+	placed_dist = v->camera.distance;
+	/* a part out of range: nothing */
+	frame(SMODE_VIEW_PROXY, 0, 5);
+	frame(SMODE_VIEW_PROXY, 1, 0);
+	mu_check(v->camera.distance == placed_dist);
+
+	/* orbit through the builtins */
+	nav_begin(SMODE_VIEW_PROXY, OBJ_NAV_ORBIT, 10, 10);
+	nav_drag(30, 10);
+	mu_check(fabs(v->camera.azimuth - 35.0) < 1e-12);
+	nav_end();
+	nav_drag(50, 10);
+	mu_check(fabs(v->camera.azimuth - 35.0) < 1e-12);
+	/* the texture view has no camera */
+	nav_begin(SMODE_VIEW_TEXTURE, OBJ_NAV_ORBIT, 10, 10);
+	nav_drag(50, 10);
+	mu_check(fabs(v->camera.azimuth - 35.0) < 1e-12);
+	/* dolly clamps to 0.02 R of the model's sphere */
+	nav_begin(SMODE_VIEW_PROXY, OBJ_NAV_DOLLY, 0, 0);
+	nav_drag(1000, 0);
+	mu_check(fabs(v->camera.distance - 0.02 * s.r) < 1e-12);
+	nav_end();
+
+	/* the camera survives the state string */
+	mu_assert_int_eq(Success, get_state(buf, sizeof(buf)));
+	mu_check(strstr(buf, " dist=") != NULL && strstr(buf, " up_y=0") != NULL);
+	op_view_init(v);
+	mu_check(!v->camera.placed);
+	mu_assert_int_eq(Success, set_state(buf));
+	mu_check(v->camera.placed);
+	mu_check(fabs(v->camera.distance - 0.02 * s.r) < 1e-12);
+	mu_check(fabs(v->camera.azimuth - 35.0) < 1e-12);
+
+	m->tri_count = 0;
+}
+
 MU_TEST_SUITE(objpaint_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -205,6 +293,7 @@ MU_TEST_SUITE(objpaint_suite)
 	MU_RUN_TEST(attach_with_the_service_registers_a_full_ops_table);
 	MU_RUN_TEST(stub_render_fills_the_view_with_the_surround);
 	MU_RUN_TEST(cleanup_withdraws_ops_it_registered);
+	MU_RUN_TEST(camera_builtins_frame_and_navigate_the_proxy_view_camera);
 }
 
 int test_obj_run(void);   /* test_obj.c */
@@ -214,6 +303,7 @@ int test_frames_run(void); /* test_frames.c */
 int test_view_run(void);   /* test_view.c */
 int test_export_run(void); /* test_export.c */
 int test_raster_run(void); /* test_raster.c */
+int test_camera_run(void); /* test_camera.c */
 
 int main(void)
 {
@@ -229,5 +319,6 @@ int main(void)
 	failures += test_view_run();
 	failures += test_export_run();
 	failures += test_raster_run();
+	failures += test_camera_run();
 	return failures != 0;
 }

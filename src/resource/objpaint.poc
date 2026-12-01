@@ -77,7 +77,7 @@
 #define PATH_SIZE 1024
 #define TEXT_SIZE 512
 #define LIST_SIZE 8192
-#define STATE_SIZE 256
+#define STATE_SIZE 512
 
 int scales[SCALE_COUNT] = {1, 2, 3, 4, 6, 8, 12, 16};
 

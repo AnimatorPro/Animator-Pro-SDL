@@ -10,6 +10,7 @@ add_executable(objpaint_unit
     test_view.c
     test_export.c
     test_raster.c
+    test_camera.c
     ../op_module.c
     ../op_file.c
     ../op_text.c
@@ -22,6 +23,7 @@ add_executable(objpaint_unit
     ../op_view.c
     ../op_export.c
     ../op_raster.c
+    ../op_camera.c
 )
 # As the module: the rasterizer goldens hold on every target.
 if(MSVC)
