@@ -209,6 +209,7 @@ MU_TEST_SUITE(objpaint_suite)
 
 int test_obj_run(void);   /* test_obj.c */
 int test_image_run(void); /* test_image.c */
+int test_quant_run(void); /* test_quant.c */
 
 int main(void)
 {
@@ -219,5 +220,6 @@ int main(void)
 	failures = MU_EXIT_CODE;
 	failures += test_obj_run();
 	failures += test_image_run();
+	failures += test_quant_run();
 	return failures != 0;
 }

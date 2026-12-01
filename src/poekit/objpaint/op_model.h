@@ -155,6 +155,11 @@ Errcode op_model_build_island_map(OpModel* m, int w, int h);
 /* Island id + 1 at texel (x, y), 0 for none or outside the map. */
 int op_model_island_at(const OpModel* m, int x, int y);
 
+/* The size every texture is cropped to (op_plan_sizes over the textures'
+ * orig_w and orig_h, which the caller has set from the files); returns how
+ * many textures will be cropped. */
+int op_model_plan_texture_sizes(const OpModel* m, int* w, int* h);
+
 /*----------------------------------------------------------------------------
  * Between the loader's parts (op_obj.c, op_mtl.c, op_island.c)
  *--------------------------------------------------------------------------*/

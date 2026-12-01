@@ -844,3 +844,33 @@ Errcode op_model_load(OpModel* m, const char* path)
 	free(data);
 	return err;
 }
+
+int op_model_plan_texture_sizes(const OpModel* m, int* w, int* h)
+{
+	int i, cropped = 0, mw = 0, mh = 0;
+
+	/* As op_plan_sizes: textures of unknown size (0) are left out. */
+	for (i = 0; i < m->texture_count; i++) {
+		const OpTexture* t = &m->textures[i];
+
+		if (t->orig_w == 0 || t->orig_h == 0) {
+			continue;
+		}
+		if (mw == 0 || t->orig_w < mw) {
+			mw = t->orig_w;
+		}
+		if (mh == 0 || t->orig_h < mh) {
+			mh = t->orig_h;
+		}
+	}
+	for (i = 0; i < m->texture_count; i++) {
+		const OpTexture* t = &m->textures[i];
+
+		if (t->orig_w != 0 && t->orig_h != 0 && (t->orig_w > mw || t->orig_h > mh)) {
+			cropped++;
+		}
+	}
+	*w = mw;
+	*h = mh;
+	return cropped;
+}

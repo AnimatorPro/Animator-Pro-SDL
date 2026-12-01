@@ -5,6 +5,7 @@ add_executable(objpaint_unit
     test_objpaint.c
     test_obj.c
     test_image.c
+    test_quant.c
     ../op_module.c
     ../op_file.c
     ../op_text.c

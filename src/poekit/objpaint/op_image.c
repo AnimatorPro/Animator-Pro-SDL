@@ -1356,3 +1356,557 @@ Errcode op_image_info(const char* path, OpImageInfo* info, char* msg, size_t msg
 	}
 	return err;
 }
+
+/*----------------------------------------------------------------------------
+ * From a decoded image to a frame: size, crop, palette
+ *--------------------------------------------------------------------------*/
+
+static Errcode say(char* msg, size_t msg_size, Errcode err, const char* fmt, ...)
+{
+	va_list ap;
+
+	if (msg != NULL && msg_size > 0) {
+		va_start(ap, fmt);
+		vsnprintf(msg, msg_size, fmt, ap);
+		va_end(ap);
+	}
+	return err;
+}
+
+void op_indexed_init(OpIndexed* out)
+{
+	memset(out, 0, sizeof(*out));
+	out->swapped_from = -1;
+}
+
+void op_indexed_free(OpIndexed* out)
+{
+	free(out->pixels);
+	op_indexed_init(out);
+}
+
+int op_plan_sizes(const int* ws, const int* hs, int count, int* w, int* h)
+{
+	int i, cropped = 0;
+	int mw = 0, mh = 0;
+
+	for (i = 0; i < count; i++) {
+		if (ws[i] <= 0 || hs[i] <= 0) {
+			continue;
+		}
+		if (mw == 0 || ws[i] < mw) {
+			mw = ws[i];
+		}
+		if (mh == 0 || hs[i] < mh) {
+			mh = hs[i];
+		}
+	}
+	for (i = 0; i < count; i++) {
+		if (ws[i] > 0 && hs[i] > 0 && (ws[i] > mw || hs[i] > mh)) {
+			cropped++;
+		}
+	}
+	*w = mw;
+	*h = mh;
+	return cropped;
+}
+
+/* The pixel count of img, after checking it holds an image within the
+ * limits; the bounds keep every size below far inside size_t. */
+static Errcode image_extent(const OpImage* img, size_t* n)
+{
+	if (img->pixels == NULL || img->w <= 0 || img->h <= 0) {
+		return Err_bad_input;
+	}
+	if (img->w > OP_IMAGE_MAX_SIDE || img->h > OP_IMAGE_MAX_SIDE ||
+		(size_t)img->w * (size_t)img->h > OP_IMAGE_MAX_PIXELS) {
+		return Err_too_big;
+	}
+	*n = (size_t)img->w * (size_t)img->h;
+	return Success;
+}
+
+Errcode op_image_crop(OpImage* img, int w, int h)
+{
+	size_t n, bpp, src_row, dst_row;
+	uint8_t* shrunk;
+	int top, y;
+	Errcode err;
+
+	err = image_extent(img, &n);
+	if (err < Success) {
+		return err;
+	}
+	if (w < 1 || h < 1 || w > img->w || h > img->h) {
+		return Err_bad_input;
+	}
+	if (w == img->w && h == img->h) {
+		return Success;
+	}
+	bpp = img->indexed ? 1 : 4;
+	src_row = (size_t)img->w * bpp;
+	dst_row = (size_t)w * bpp;
+	top = img->h - h;
+	/* Each row moves to an address no later than its own, so going down
+	 * the rows never overwrites one not yet moved. */
+	for (y = 0; y < h; y++) {
+		memmove(img->pixels + (size_t)y * dst_row, img->pixels + (size_t)(top + y) * src_row,
+				dst_row);
+	}
+	shrunk = (uint8_t*)realloc(img->pixels, (size_t)h * dst_row);
+	if (shrunk != NULL) {
+		img->pixels = shrunk;
+	}
+	img->w = w;
+	img->h = h;
+	return Success;
+}
+
+/* Indexed source: palette and indices as they are, but for the alpha key. */
+static void quantize_indexed(const OpImage* img, int flags, OpIndexed* out, size_t n, char* msg,
+							 size_t msg_size)
+{
+	uint8_t map[256];
+	size_t i;
+	int e;
+
+	memcpy(out->pal, img->pal, sizeof(out->pal));
+	memcpy(out->pixels, img->pixels, n);
+	out->colors = img->pal_count < 0 ? 0 : img->pal_count > 256 ? 256 : img->pal_count;
+	if (!(flags & OP_IMPORT_ALPHA)) {
+		return;
+	}
+	for (e = 0; e < 256; e++) {
+		map[e] = (uint8_t)e;
+	}
+	e = img->transparent_index;
+	if (e > 0 && e < 256) {
+		uint8_t c[3];
+
+		memcpy(c, out->pal[0], 3);
+		memcpy(out->pal[0], out->pal[e], 3);
+		memcpy(out->pal[e], c, 3);
+		map[0] = (uint8_t)e;
+		map[e] = 0;
+		out->swapped_from = e;
+		if (out->colors < e + 1) {
+			out->colors = e + 1;
+		}
+		say(msg, msg_size, Success,
+			"transparent colour %d was moved to index 0, and colour 0 to index %d", e, e);
+	}
+	for (e = 0; e < 256; e++) {
+		if (img->pal_alpha[e] < 128) {
+			map[e] = 0;
+		}
+	}
+	for (i = 0; i < n; i++) {
+		out->pixels[i] = map[out->pixels[i]];
+	}
+}
+
+/* Truecolour with at most limit colours: each gets an entry from base, in
+ * order of first appearance.  False, with out's pixels part written, when
+ * there are more. */
+static bool quantize_exact(const OpImage* img, bool alpha, int base, int limit, OpIndexed* out,
+						   size_t n)
+{
+	/* Open addressing; 1024 slots stay under a quarter full. */
+	uint32_t keys[1024];
+	uint8_t vals[1024];
+	int count = 0;
+	size_t i;
+
+	memset(keys, 0, sizeof(keys));
+	for (i = 0; i < n; i++) {
+		const uint8_t* p = img->pixels + i * 4;
+		uint32_t key;
+		unsigned slot;
+
+		if (alpha && p[3] < 128) {
+			out->pixels[i] = 0;
+			continue;
+		}
+		key = ((uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2]) + 1;
+		slot = (unsigned)((key * 2654435761u) >> 22);
+		while (keys[slot] != 0 && keys[slot] != key) {
+			slot = (slot + 1) & 1023;
+		}
+		if (keys[slot] == 0) {
+			if (count == limit) {
+				return false;
+			}
+			keys[slot] = key;
+			vals[slot] = (uint8_t)(base + count);
+			memcpy(out->pal[base + count], p, 3);
+			count++;
+		}
+		out->pixels[i] = vals[slot];
+	}
+	out->colors = base + count;
+	return true;
+}
+
+/* 5-6-5 histogram cells: r in bits 11-15, g in 5-10, b in 0-4. */
+#define CELLS 65536
+static const int cell_bits[3] = {5, 6, 5};
+static const int cell_shift[3] = {11, 5, 0};
+
+static unsigned cell_of(int r, int g, int b)
+{
+	return (unsigned)(r >> 3) << 11 | (unsigned)(g >> 2) << 5 | (unsigned)(b >> 3);
+}
+
+typedef struct Hist {
+	uint32_t* count;
+	uint64_t (*sum)[3];
+} Hist;
+
+/* A median-cut box: inclusive cell ranges per channel, shrunk to the cells
+ * in it that hold pixels. */
+typedef struct Box {
+	int lo[3], hi[3];
+	uint64_t count;
+	uint64_t sum[3];
+} Box;
+
+/* Shrink b to its populated cells and total it; false if it has none. */
+static bool box_shrink(const Hist* hs, Box* b)
+{
+	int lo[3] = {INT_MAX, INT_MAX, INT_MAX}, hi[3] = {-1, -1, -1};
+	int r, g, bl, c;
+
+	b->count = 0;
+	b->sum[0] = b->sum[1] = b->sum[2] = 0;
+	for (r = b->lo[0]; r <= b->hi[0]; r++) {
+		for (g = b->lo[1]; g <= b->hi[1]; g++) {
+			for (bl = b->lo[2]; bl <= b->hi[2]; bl++) {
+				unsigned cell = (unsigned)r << 11 | (unsigned)g << 5 | (unsigned)bl;
+				int v[3];
+
+				if (hs->count[cell] == 0) {
+					continue;
+				}
+				v[0] = r;
+				v[1] = g;
+				v[2] = bl;
+				for (c = 0; c < 3; c++) {
+					if (v[c] < lo[c]) {
+						lo[c] = v[c];
+					}
+					if (v[c] > hi[c]) {
+						hi[c] = v[c];
+					}
+					b->sum[c] += hs->sum[cell][c];
+				}
+				b->count += hs->count[cell];
+			}
+		}
+	}
+	if (b->count == 0) {
+		return false;
+	}
+	for (c = 0; c < 3; c++) {
+		b->lo[c] = lo[c];
+		b->hi[c] = hi[c];
+	}
+	return true;
+}
+
+/* The longest side of b in 8-bit units, and its channel. */
+static int box_extent(const Box* b, int* axis)
+{
+	int c, best = 0;
+
+	*axis = 0;
+	for (c = 0; c < 3; c++) {
+		int e = (b->hi[c] - b->lo[c]) << (8 - cell_bits[c]);
+
+		if (e > best) {
+			best = e;
+			*axis = c;
+		}
+	}
+	return best;
+}
+
+/* Split b at the pixel median of its longest side into b and *nb. */
+static void box_split(const Hist* hs, Box* b, Box* nb)
+{
+	uint64_t slice[64];
+	uint64_t half, cum = 0;
+	int axis, s, r, g, bl;
+
+	box_extent(b, &axis);
+	memset(slice, 0, sizeof(slice));
+	for (r = b->lo[0]; r <= b->hi[0]; r++) {
+		for (g = b->lo[1]; g <= b->hi[1]; g++) {
+			for (bl = b->lo[2]; bl <= b->hi[2]; bl++) {
+				unsigned cell = (unsigned)r << 11 | (unsigned)g << 5 | (unsigned)bl;
+				int v = axis == 0 ? r : axis == 1 ? g : bl;
+
+				slice[v] += hs->count[cell];
+			}
+		}
+	}
+	half = b->count / 2;
+	for (s = b->lo[axis]; s < b->hi[axis] - 1; s++) {
+		cum += slice[s];
+		if (cum >= half) {
+			break;
+		}
+	}
+	*nb = *b;
+	b->hi[axis] = s;
+	nb->lo[axis] = s + 1;
+	box_shrink(hs, b);
+	box_shrink(hs, nb);
+}
+
+static const uint8_t bayer4[4][4] = {
+	{0, 8, 2, 10},
+	{12, 4, 14, 6},
+	{3, 11, 1, 9},
+	{15, 7, 13, 5},
+};
+
+/* The nearest of k centres to (r, g, b); the first of equals. */
+static int nearest(const double (*ctr)[3], int k, double r, double g, double b)
+{
+	double best = 1e30;
+	int i, bi = 0;
+
+	for (i = 0; i < k; i++) {
+		double dr = ctr[i][0] - r, dg = ctr[i][1] - g, db = ctr[i][2] - b;
+		double d = dr * dr + dg * dg + db * db;
+
+		if (d < best) {
+			best = d;
+			bi = i;
+		}
+	}
+	return bi;
+}
+
+#define KMEANS_PASSES 4
+
+/* Truecolour with more colours than entries: median cut over the 5-6-5
+ * histogram into at most limit boxes, a few k-means passes over the cells,
+ * then each pixel through its cell to an entry from base. */
+static Errcode quantize_cut(const OpImage* img, int flags, int base, int limit, OpIndexed* out,
+							size_t n)
+{
+	bool alpha = (flags & OP_IMPORT_ALPHA) != 0;
+	Hist hs;
+	Box boxes[256];
+	double ctr[256][3];
+	double acc[256][4];
+	uint16_t* cells = NULL; /* populated cells */
+	uint16_t* lut = NULL;   /* cell to entry, 0xffff until asked */
+	unsigned ncells = 0, cell;
+	int nbox = 0, i, c, pass;
+	size_t p;
+	Errcode err = Err_no_memory;
+
+	hs.count = (uint32_t*)calloc(CELLS, sizeof(*hs.count));
+	hs.sum = (uint64_t (*)[3])calloc(CELLS, sizeof(*hs.sum));
+	cells = (uint16_t*)malloc(CELLS * sizeof(*cells));
+	lut = (uint16_t*)malloc(CELLS * sizeof(*lut));
+	if (hs.count == NULL || hs.sum == NULL || cells == NULL || lut == NULL) {
+		goto done;
+	}
+	for (p = 0; p < n; p++) {
+		const uint8_t* px = img->pixels + p * 4;
+
+		if (alpha && px[3] < 128) {
+			continue;
+		}
+		cell = cell_of(px[0], px[1], px[2]);
+		hs.count[cell]++;
+		for (c = 0; c < 3; c++) {
+			hs.sum[cell][c] += px[c];
+		}
+	}
+
+	/* Median cut: split the box with the most pixels times length. */
+	for (c = 0; c < 3; c++) {
+		boxes[0].lo[c] = 0;
+		boxes[0].hi[c] = (1 << cell_bits[c]) - 1;
+	}
+	if (box_shrink(&hs, &boxes[0])) {
+		nbox = 1;
+	}
+	while (nbox > 0 && nbox < limit) {
+		uint64_t best = 0;
+		int bi = -1, axis;
+
+		for (i = 0; i < nbox; i++) {
+			uint64_t score = boxes[i].count * (uint64_t)box_extent(&boxes[i], &axis);
+
+			if (score > best) {
+				best = score;
+				bi = i;
+			}
+		}
+		if (bi < 0) {
+			break; /* every box is a single cell */
+		}
+		box_split(&hs, &boxes[bi], &boxes[nbox]);
+		nbox++;
+	}
+	for (i = 0; i < nbox; i++) {
+		for (c = 0; c < 3; c++) {
+			ctr[i][c] = (double)boxes[i].sum[c] / (double)boxes[i].count;
+		}
+	}
+
+	/* k-means over the populated cells, each at the mean of its pixels. */
+	for (cell = 0; cell < CELLS; cell++) {
+		if (hs.count[cell] != 0) {
+			cells[ncells++] = (uint16_t)cell;
+		}
+	}
+	for (pass = 0; pass < KMEANS_PASSES && nbox > 1; pass++) {
+		memset(acc, 0, sizeof(acc));
+		for (p = 0; p < ncells; p++) {
+			unsigned ce = cells[p];
+			double w = hs.count[ce];
+			double m[3];
+
+			for (c = 0; c < 3; c++) {
+				m[c] = (double)hs.sum[ce][c] / w;
+			}
+			i = nearest((const double (*)[3])ctr, nbox, m[0], m[1], m[2]);
+			for (c = 0; c < 3; c++) {
+				acc[i][c] += (double)hs.sum[ce][c];
+			}
+			acc[i][3] += w;
+		}
+		for (i = 0; i < nbox; i++) {
+			if (acc[i][3] > 0) {
+				for (c = 0; c < 3; c++) {
+					ctr[i][c] = acc[i][c] / acc[i][3];
+				}
+			}
+		}
+	}
+	for (i = 0; i < nbox; i++) {
+		for (c = 0; c < 3; c++) {
+			int v = (int)(ctr[i][c] + 0.5);
+
+			out->pal[base + i][c] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+			ctr[i][c] = out->pal[base + i][c];
+		}
+	}
+
+	/* Map pixels through their cells: a populated cell by its mean, any
+	 * other (reached by the dither) by its middle. */
+	for (cell = 0; cell < CELLS; cell++) {
+		lut[cell] = 0xffff;
+	}
+	for (p = 0; p < n; p++) {
+		const uint8_t* px = img->pixels + p * 4;
+		int v[3];
+
+		if (alpha && px[3] < 128) {
+			out->pixels[p] = 0;
+			continue;
+		}
+		for (c = 0; c < 3; c++) {
+			v[c] = px[c];
+		}
+		if (flags & OP_IMPORT_DITHER) {
+			size_t x = p % (size_t)img->w, y = p / (size_t)img->w;
+			int d = bayer4[y & 3][x & 3] - 8;
+
+			for (c = 0; c < 3; c++) {
+				v[c] += d;
+				v[c] = v[c] < 0 ? 0 : v[c] > 255 ? 255 : v[c];
+			}
+		}
+		cell = cell_of(v[0], v[1], v[2]);
+		if (lut[cell] == 0xffff) {
+			double m[3];
+
+			for (c = 0; c < 3; c++) {
+				int k = (int)(cell >> cell_shift[c]) & ((1 << cell_bits[c]) - 1);
+				int step = 1 << (8 - cell_bits[c]);
+
+				m[c] = hs.count[cell] != 0 ? (double)hs.sum[cell][c] / hs.count[cell]
+										   : k * step + (step - 1) / 2.0;
+			}
+			lut[cell] = (uint16_t)nearest((const double (*)[3])ctr, nbox, m[0], m[1], m[2]);
+		}
+		out->pixels[p] = (uint8_t)(base + lut[cell]);
+	}
+	out->colors = base + nbox;
+	out->quantized = true;
+	err = Success;
+done:
+	free(hs.count);
+	free(hs.sum);
+	free(cells);
+	free(lut);
+	return err;
+}
+
+Errcode op_image_quantize(const OpImage* img, int flags, OpIndexed* out, char* msg, size_t msg_size)
+{
+	size_t n;
+	int i;
+	Errcode err;
+
+	op_indexed_free(out);
+	say(msg, msg_size, Success, "%s", "");
+	err = image_extent(img, &n);
+	if (err == Err_bad_input) {
+		return say(msg, msg_size, err, "there is no image");
+	}
+	if (err < Success) {
+		return say(msg, msg_size, err, "the image is too large (%d x %d)", img->w, img->h);
+	}
+	out->pixels = (uint8_t*)malloc(n);
+	if (out->pixels == NULL) {
+		return say(msg, msg_size, Err_no_memory, "out of memory for a %d x %d image", img->w,
+				   img->h);
+	}
+	out->w = img->w;
+	out->h = img->h;
+	if (img->indexed) {
+		quantize_indexed(img, flags, out, n, msg, msg_size);
+	} else {
+		bool alpha = (flags & OP_IMPORT_ALPHA) != 0;
+		int base = alpha ? 1 : 0;
+
+		if (!quantize_exact(img, alpha, base, 256 - base, out, n)) {
+			memset(out->pal, 0, sizeof(out->pal));
+			err = quantize_cut(img, flags, base, 256 - base, out, n);
+			if (err < Success) {
+				op_indexed_free(out);
+				return say(msg, msg_size, err, "out of memory reducing the colours");
+			}
+		}
+	}
+	for (i = 0; i < 256; i++) {
+		out->rgb[i] = (uint32_t)out->pal[i][0] << 16 | (uint32_t)out->pal[i][1] << 8 |
+					  (uint32_t)out->pal[i][2];
+	}
+	return Success;
+}
+
+Errcode op_image_import(OpImage* img, int w, int h, int flags, OpIndexed* out, char* msg,
+						size_t msg_size)
+{
+	Errcode err;
+
+	op_indexed_free(out);
+	err = op_image_crop(img, w, h);
+	if (err == Err_bad_input) {
+		return say(msg, msg_size, err, "cannot crop a %d x %d image to %d x %d", img->w, img->h, w,
+				   h);
+	}
+	if (err < Success) {
+		return say(msg, msg_size, err, "the image is too large (%d x %d)", img->w, img->h);
+	}
+	return op_image_quantize(img, flags, out, msg, msg_size);
+}
