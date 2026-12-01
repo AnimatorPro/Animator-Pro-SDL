@@ -14,8 +14,8 @@
  *
  * The view ops draw the texture view and the 3D view (op_view.c,
  * op_raster.c), give the brush ring's footprint, and the 3D view's index
- * image and a stroke's paint mask (op_paint.c); the bake and the index
- * pick are stubs for now.  They are plain C and never call into Poco. */
+ * image, a stroke's paint mask and its bake (op_paint.c); the index pick
+ * is a stub for now.  They are plain C and never call into Poco. */
 #include "op_module.h"
 
 #include <stddef.h>
@@ -54,9 +54,9 @@ struct OpView* op_module_view(void)
  * View ops
  *
  * render, texture_changed, frame_changed and brush_footprint keep, draw
- * and read the views (op_view.c); render_index and stroke_begin make the
- * index image and the paint mask (op_paint.c); stroke_bake and pick_index
- * are stubs still.
+ * and read the views (op_view.c); render_index, stroke_begin and
+ * stroke_bake make the index image and the paint mask and bake a stroke
+ * (op_paint.c); pick_index is a stub still.
  *--------------------------------------------------------------------------*/
 
 static void op_render(void* ud, int view, int kind, const AniModeDirect* out,
@@ -90,13 +90,9 @@ static int op_stroke_bake(void* ud, Rcel* before, Rcel* after, const Rectangle* 
 						  Bitmap* user_mask, unsigned flags)
 {
 	(void)ud;
-	(void)before;
-	(void)after;
-	(void)rect;
-	(void)texture;
-	(void)user_mask;
-	(void)flags;
-	return 0;
+	op_view_flush(&op_mod.view, &op_mod.model);
+	return op_paint_stroke_bake(&op_mod.view, &op_mod.model, before, after, rect, texture,
+								user_mask, flags);
 }
 
 static int op_pick_index(void* ud, int view, int x, int y)
@@ -905,7 +901,7 @@ static PocoStatus op_initialize(const PocoModuleHost* host, void** out_module_da
 {
 	op_mod.host = host;
 	op_mod.attached = false;
-	op_view_init(&op_mod.view);
+	op_view_free(&op_mod.view);
 	op_raster_init(&op_mod.raster);
 	op_mod.view.raster = &op_mod.raster;
 	if (out_module_data != NULL) {
@@ -926,7 +922,7 @@ static void op_cleanup(void* module_data)
 	op_mod.host = NULL;
 	op_model_free(&op_mod.model);
 	op_raster_free(&op_mod.raster);
-	op_view_init(&op_mod.view);
+	op_view_free(&op_mod.view);
 }
 
 static const PocoModuleDescriptor op_descriptor = {

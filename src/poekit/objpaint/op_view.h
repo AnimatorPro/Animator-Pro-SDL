@@ -46,6 +46,9 @@
 /* 3D painting: faces seen at more than this angle (degrees, 0 .. 90) from
  * their normal are protected; 90 turns the test off. */
 #define OBJ_OPT_GLANCING_CUTOFF 13
+/* 3D painting: a bake may write this many texels (0 .. 4, whole) past a
+ * triangle's UV edge into texels no triangle covers (design 7.5). */
+#define OBJ_OPT_SEAM_PADDING 14
 
 /* ObjPartCount, ObjSetActivePart, ObjPick kinds. */
 #define OBJ_PART_GROUP OP_PART_GROUP
@@ -59,6 +62,10 @@
 
 /* The glancing cutoff's default (design 7.3), degrees. */
 #define OP_GLANCING_CUTOFF 80.0
+
+/* The seam padding's default and largest value (design 7.5), texels. */
+#define OP_SEAM_PADDING 1
+#define OP_SEAM_PADDING_MAX 4
 
 /* Vertex dots are drawn from this zoom up; they are 3 x 3. */
 #define OP_DOT_MIN_SCALE 4
@@ -89,13 +96,22 @@ typedef struct OpView {
 	OpRaster* raster; /* the 3D view's buffers; NULL: it shows the surround */
 	bool paint_backfaces;
 	double glancing_cutoff; /* degrees */
+	int seam_padding;       /* texels, 0 .. OP_SEAM_PADDING_MAX */
 	OpStrokeHit hit;        /* the current 3D stroke's first touch */
+	/* the current 3D stroke's paint mask, as op_paint_stroke_begin set it:
+	 * one byte per pixel, 1 = protected; the bake re-tests it */
+	uint8_t* stroke_mask;
+	size_t stroke_mask_cap;
+	int stroke_mask_w, stroke_mask_h;
 	/* pencel rectangle changed since it was last read */
 	Rcel* pending_src;
 	int pend_x0, pend_y0, pend_x1, pend_y1; /* x1 <= x0: nothing */
 } OpView;
 
 void op_view_init(OpView* v);
+
+/* Free what v holds (the stroke mask) and init it again. */
+void op_view_free(OpView* v);
 
 /* Err_bad_input for an unknown option or a colour outside 0 .. 0xFFFFFF;
  * nothing changes then. */

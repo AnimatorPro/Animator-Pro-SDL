@@ -1,10 +1,13 @@
 /* test_paint.c - 3D painting, the module's side (op_paint.c): the index
- * image a stroke paints on and the paint mask of a stroke.
+ * image a stroke paints on, the paint mask of a stroke and the bake of a
+ * stroke into the texture.
  *
  * Models are built in memory and rendered by the real rasterizer, mostly
  * through a "pixel" projection where model (x, y, 0) lands on pixel (x, y),
  * rows from the top, at w = 1; the glancing tests use a parallel
- * projection of a quad turned by a known angle from the view ray. */
+ * projection of a quad turned by a known angle from the view ray, and the
+ * bake tests a perspective one of a quad tilted by an angle with exact
+ * sine and cosine. */
 #include "minunit.h"
 
 #include <math.h>
@@ -133,11 +136,10 @@ static uint32_t tex_rgb(int tex, int i)
 		   (uint32_t)((i * 53 + 7) & 255);
 }
 
-/* Materials 0 and 1 map textures 0 and 1 in Kd (8 x 8); material 2 has no
- * texture (flat Kd (1, 0.5, 0)). */
-static void mb_finish(void)
+/* Materials 0 and 1 map textures 0 and 1 in Kd (tw x th); material 2 has
+ * no texture (flat Kd (1, 0.5, 0)). */
+static void mb_finish_tex(int tw, int th)
 {
-	const int tw = 8, th = 8;
 	int i, x, y, k;
 
 	op_model_free(&model);
@@ -190,6 +192,11 @@ static void mb_finish(void)
 			t->pal[k][2] = (uint8_t)t->rgb[k];
 		}
 	}
+}
+
+static void mb_finish(void)
+{
+	mb_finish_tex(8, 8);
 }
 
 /* Texture 0 becomes the active frame, as the host reports it: its colour
@@ -322,6 +329,7 @@ static void paint_setup(void)
 
 static void paint_teardown(void)
 {
+	op_view_free(&view);
 	op_model_free(&model);
 	op_raster_free(&ras);
 }
@@ -652,6 +660,961 @@ MU_TEST(stroke_begin_returns_false_on_a_protected_pixel)
 	mu_check(!view.hit.valid);
 }
 
+/*----------------------------------------------------------------------------
+ * The bake
+ *--------------------------------------------------------------------------*/
+
+#define TMAX 64
+#define PAINT_A 250 /* indices no fixture texture holds (tex_index < 230) */
+#define PAINT_B 251
+
+static Rcel frame; /* the active texture's frame: the real pencel */
+static UBYTE frame_pixels[TMAX * TMAX];
+static Bitmap umask; /* the user's texture-space mask */
+static UBYTE umask_bits[Bitmap_bpr(TMAX) * TMAX];
+static Rcel before, after;
+static UBYTE before_pixels[VW * VH], after_pixels[VW * VH];
+static uint8_t tex_was[TMAX * TMAX]; /* texture 0 at the stroke's start */
+
+static void bytemap(Rcel* r, UBYTE* pixels, int w, int h)
+{
+	memset(r, 0, sizeof(*r));
+	r->width = (USHORT)w;
+	r->height = (USHORT)h;
+	r->pdepth = 8;
+	r->aspect_dx = r->aspect_dy = 1;
+	pj_build_bytemap((Rasthdr*)r, (Raster*)r, pixels);
+}
+
+/* A quad a b c d with UVs u0 .. u1, v0 .. v1 (a at u0 v0, c at u1 v1). */
+static void mb_quad_uv(OpVec3 a, OpVec3 b, OpVec3 c, OpVec3 d, float u0, float v0, float u1,
+					   float v1, int material)
+{
+	uint32_t pa = mb_pos(a), pb = mb_pos(b), pc = mb_pos(c), pd = mb_pos(d);
+	uint32_t ua = mb_uv(u0, v0), ub = mb_uv(u1, v0), uc = mb_uv(u1, v1), ud = mb_uv(u0, v1);
+
+	mb_tri(pa, pb, pc, ua, ub, uc, material);
+	mb_tri(pa, pc, pd, ua, uc, ud, material);
+}
+
+/* Under the pixel projection: x0 .. x1, y0 .. y1 (fractions allowed),
+ * front-facing, v0 at the bottom row. */
+static void quad_pxf(float x0, float y0, float x1, float y1, float u0, float v0, float u1,
+					 float v1, int material)
+{
+	mb_quad_uv(op_v3(x0, y1, 0), op_v3(x1, y1, 0), op_v3(x1, y0, 0), op_v3(x0, y0, 0), u0, v0, u1,
+			   v1, material);
+}
+
+/* Perspective: clip x, y = model x, y over 16, z 0, w = 1 + z / 32. */
+static void mat_perspective(void)
+{
+	memset(mvp, 0, sizeof(mvp));
+	mvp[0] = 1.0f / 16.0f;
+	mvp[5] = 1.0f / 16.0f;
+	mvp[11] = 1.0f / 32.0f;
+	mvp[15] = 1.0f;
+}
+
+/* Under mat_perspective: model x cx - hw .. cx + hw by 2 hh, tilted back
+ * about x by the angle whose cosine is 0.8 and sine 0.6 (3-4-5: no libm),
+ * the bottom edge nearest. */
+static void quad_tilted(float cx, float hw, float hh, float u0, float v0, float u1, float v1,
+						int material)
+{
+	float y = hh * 0.8f, z = hh * 0.6f;
+
+	mb_quad_uv(op_v3(cx - hw, -y, -z), op_v3(cx + hw, -y, -z), op_v3(cx + hw, y, z),
+			   op_v3(cx - hw, y, z), u0, v0, u1, v1, material);
+}
+
+/* Where model point p lands on the view, in pixels (rows from the top). */
+static void project(OpVec3 p, double* sx, double* sy)
+{
+	double c[4];
+	int r;
+
+	for (r = 0; r < 4; r++) {
+		c[r] = (double)mvp[r] * p.x + (double)mvp[4 + r] * p.y + (double)mvp[8 + r] * p.z +
+			   (double)mvp[12 + r];
+	}
+	*sx = (c[0] / c[3] + 1.0) * 0.5 * VW;
+	*sy = (1.0 - c[1] / c[3]) * 0.5 * VH;
+}
+
+/* Where the centre of texel (tx, ty) of quad q (its first triangle is
+ * tris[2 q], built by mb_quad_uv) lands on the view. */
+static void texel_on_view(int q, int tx, int ty, double* sx, double* sy)
+{
+	const OpTri* t = &model.tris[2 * q];
+	OpVec3 a = model.pos[t->v[0]], b = model.pos[t->v[1]], c = model.pos[t->v[2]];
+	OpUv ua = model.uv[t->t[0]], uc = model.uv[t->t[2]];
+	double u = ((double)tx + 0.5) / model.tex_w, v = 1.0 - ((double)ty + 0.5) / model.tex_h;
+	double s = (u - ua.u) / ((double)uc.u - ua.u), r = (v - ua.v) / ((double)uc.v - ua.v);
+	OpVec3 p;
+
+	/* a b c d is a rectangle: d = a + (c - b) */
+	p.x = (float)(a.x + s * ((double)b.x - a.x) + r * ((double)c.x - b.x));
+	p.y = (float)(a.y + s * ((double)b.y - a.y) + r * ((double)c.y - b.y));
+	p.z = (float)(a.z + s * ((double)b.z - a.z) + r * ((double)c.z - b.z));
+	project(p, sx, sy);
+}
+
+static void restore_texture(void)
+{
+	int tw = model.tex_w, th = model.tex_h, x, y;
+
+	memcpy(model.textures[0].pixels, tex_was, (size_t)tw * (size_t)th);
+	for (y = 0; y < th; y++) {
+		for (x = 0; x < tw; x++) {
+			pj_put_dot((Raster*)&frame, tex_was[y * tw + x], x, y);
+		}
+	}
+}
+
+/* The model built with tw x th textures, its islands labelled and mapped,
+ * texture 0 the frame, rendered, and the frame loaded from its shadow
+ * copy; the user's mask clear. */
+static void bake_model(int tw, int th)
+{
+	Rasthdr spec;
+
+	mb_finish_tex(tw, th);
+	mu_assert_int_eq(Success, op_model_label_islands(&model));
+	mu_assert_int_eq(Success, op_model_build_island_map(&model, tw, th));
+	activate(0);
+	render();
+	bytemap(&frame, frame_pixels, tw, th);
+	memcpy(tex_was, model.textures[0].pixels, (size_t)tw * (size_t)th);
+	restore_texture();
+	memset(&spec, 0, sizeof(spec));
+	spec.width = (USHORT)tw;
+	spec.height = (USHORT)th;
+	spec.pdepth = 1;
+	spec.aspect_dx = spec.aspect_dy = 1;
+	memset(&umask, 0, sizeof(umask));
+	pj_build_bitmap(&spec, (Raster*)&umask, umask_bits);
+	memset(umask_bits, 0, sizeof(umask_bits));
+}
+
+/* A pen-down at (x, y): the paint mask, and before and after both the
+ * index image. */
+static void begin(int x, int y)
+{
+	clear_mask();
+	mu_check(op_paint_stroke_begin(&view, &model, x, y, &mask));
+	bytemap(&before, before_pixels, VW, VH);
+	bytemap(&after, after_pixels, VW, VH);
+	op_paint_render_index(&view, &model, &before, FILL);
+	memcpy(after_pixels, before_pixels, sizeof(after_pixels));
+}
+
+/* The pixel shows the model and the stroke may paint it. */
+static bool open_px(int x, int y)
+{
+	return x >= 0 && y >= 0 && x < VW && y < VH && item_at(x, y) != 0 && !masked(x, y);
+}
+
+static void paint(int x, int y, int ix)
+{
+	pj_put_dot((Raster*)&after, (Pixel)ix, x, y);
+}
+
+static int painted(int x, int y)
+{
+	return (int)pj_get_dot((Raster*)&after, x, y);
+}
+
+/* Paint every open pixel of quad q (its triangles 2 q, 2 q + 1). */
+static int paint_quad(int q, int ix)
+{
+	int x, y, n = 0;
+
+	for (y = 0; y < VH; y++) {
+		for (x = 0; x < VW; x++) {
+			uint32_t it = item_at(x, y);
+
+			if (open_px(x, y) && (it - 1) / 2 == (uint32_t)q) {
+				paint(x, y, ix);
+				n++;
+			}
+		}
+	}
+	return n;
+}
+
+static int bake_with(unsigned flags, Bitmap* um)
+{
+	Rectangle r;
+
+	r.x = 0;
+	r.y = 0;
+	r.width = VW;
+	r.height = VH;
+	return op_paint_stroke_bake(&view, &model, &before, &after, &r, &frame, um, flags);
+}
+
+static int bake(void)
+{
+	return bake_with(0, NULL);
+}
+
+static int tex_at(int x, int y)
+{
+	return model.textures[0].pixels[y * model.tex_w + x];
+}
+
+static bool texel_changed(int x, int y)
+{
+	return tex_at(x, y) != tex_was[y * model.tex_w + x];
+}
+
+/* The texel pixel (x, y) sampled in the last render. */
+static void sampled(int x, int y, int* tx, int* ty)
+{
+	*tx = ras.texel[(y * VW + x) * 2];
+	*ty = ras.texel[(y * VW + x) * 2 + 1];
+}
+
+static int changed_count(void)
+{
+	int x, y, n = 0;
+
+	for (y = 0; y < model.tex_h; y++) {
+		for (x = 0; x < model.tex_w; x++) {
+			n += texel_changed(x, y);
+		}
+	}
+	return n;
+}
+
+/* Painting all of a face that maps the whole texture writes every texel,
+ * magnified, minified and in between, under the pixel projection and a
+ * perspective one; and every texel a painted pixel sampled. */
+MU_TEST(bake_painting_every_pixel_of_a_face_writes_every_texel_of_it)
+{
+	static const struct {
+		bool persp;
+		float x0, y0, x1, y1; /* pixels, or for persp: hw, hh */
+		int tw;
+	} cases[] = {
+		{false, 8, 4, 40, 36, 8},   /* 4 pixels a texel */
+		{false, 8, 8, 24, 24, 64},  /* 4 texels a pixel */
+		{false, 10, 10, 30, 30, 32}, /* 1.6 texels a pixel */
+		{false, 4.25f, 3.5f, 43.75f, 37.125f, 16},
+		{true, 10, 14, 0, 0, 8},
+		{true, 10, 14, 0, 0, 16},
+		{true, 10, 14, 0, 0, 64},
+	};
+	size_t c;
+	int pad;
+
+	for (c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+		for (pad = 0; pad <= 1; pad++) {
+			int x, y, tw = cases[c].tw, n;
+
+			mb_begin();
+			if (cases[c].persp) {
+				mat_perspective();
+				quad_tilted(0, cases[c].x0, cases[c].y0, 0, 0, 1, 1, 0);
+			} else {
+				mat_pixels();
+				quad_pxf(cases[c].x0, cases[c].y0, cases[c].x1, cases[c].y1, 0, 0, 1, 1, 0);
+			}
+			bake_model(tw, tw);
+			mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_SEAM_PADDING, pad));
+			if (cases[c].persp) {
+				begin(VW / 2, VH / 2);
+			} else {
+				begin((int)(cases[c].x0 + cases[c].x1) / 2, (int)(cases[c].y0 + cases[c].y1) / 2);
+			}
+			n = paint_quad(0, PAINT_A);
+			mu_check(n > 100);
+			mu_check(bake() > 0);
+			/* every texel a painted pixel sampled */
+			for (y = 0; y < VH; y++) {
+				for (x = 0; x < VW; x++) {
+					int tx, ty;
+
+					if (painted(x, y) == PAINT_A) {
+						sampled(x, y, &tx, &ty);
+						mu_assert_int_eq(PAINT_A, tex_at(tx, ty));
+					}
+				}
+			}
+			/* every texel whose centre a painted pixel covers */
+			for (y = 0; y < tw; y++) {
+				for (x = 0; x < tw; x++) {
+					double sx, sy;
+					int px, py;
+
+					texel_on_view(0, x, y, &sx, &sy);
+					px = (int)floor(sx);
+					py = (int)floor(sy);
+					if (sx - px > 0.05 && sx - px < 0.95 && sy - py > 0.05 && sy - py < 0.95 &&
+						open_px(px, py)) {
+						mu_assert_int_eq(PAINT_A, tex_at(x, y));
+					}
+				}
+			}
+			/* and so, where the face is no smaller than the texture or
+			 * lies on whole pixels, all of it */
+			if (cases[c].persp ? tw <= 16 : cases[c].x0 == floor(cases[c].x0)) {
+				mu_assert_int_eq(tw * tw, changed_count());
+			}
+		}
+	}
+}
+
+/* Texel-space distance from (x, y) to the rectangle x0 .. x1, y0 .. y1. */
+static double rect_dist(double x, double y, double x0, double y0, double x1, double y1)
+{
+	double dx = x < x0 ? x0 - x : (x > x1 ? x - x1 : 0.0);
+	double dy = y < y0 ? y0 - y : (y > y1 ? y - y1 : 0.0);
+
+	return sqrt(dx * dx + dy * dy);
+}
+
+/* A texel holding ix was written by quad q (UVs u0 .. u1, v0 .. v1): it is
+ * q's island's in the map, or no triangle's and within pad of q's UVs. */
+static bool in_island_or_padding(int x, int y, int q, const float uv[4], int pad)
+{
+	int at = op_model_island_at(&model, x, y);
+	int own = model.tris[2 * q].island + 1;
+	double x0 = uv[0] * model.tex_w, x1 = uv[2] * model.tex_w;
+	double y0 = (1.0 - uv[3]) * model.tex_h, y1 = (1.0 - uv[1]) * model.tex_h;
+
+	if (at == own) {
+		return true;
+	}
+	return at == 0 && rect_dist(x + 0.5, y + 0.5, x0, y0, x1, y1) <= (double)pad + 1e-9;
+}
+
+/* Two faces side by side on the view (a 3D seam) whose UV islands lie
+ * apart in one texture, 2.5 texels between them: whatever pixels of them
+ * are painted, every texel written lies in the painter's island or, if no
+ * triangle covers it, within the padding of its UVs. */
+MU_TEST(bake_writes_nothing_outside_the_island_plus_padding)
+{
+	static const float ua[4] = {2.5f / 32, 3.25f / 32, 13.25f / 32, 28.5f / 32};
+	static const float ub[4] = {15.75f / 32, 3.25f / 32, 29.5f / 32, 28.5f / 32};
+	static const int sizes[2] = {32, 64};
+	int si, pad, pattern;
+	uint32_t seed = 12345u;
+
+	for (si = 0; si < 2; si++) {
+		for (pad = 0; pad <= OP_SEAM_PADDING_MAX; pad++) {
+			for (pattern = 0; pattern < 3; pattern++) {
+				int x, y, tw = sizes[si], seen_pad = 0;
+
+				mb_begin();
+				mat_perspective();
+				quad_tilted(-5, 5, 14, ua[0], ua[1], ua[2], ua[3], 0);
+				quad_tilted(5, 5, 14, ub[0], ub[1], ub[2], ub[3], 0);
+				bake_model(tw, tw);
+				mu_check(model.tris[0].island != model.tris[2].island);
+				mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_SEAM_PADDING, pad));
+				begin(VW / 2 - 4, VH / 2);
+				/* 0: all of A; 1: all of both; 2: about a third of each */
+				for (y = 0; y < VH; y++) {
+					for (x = 0; x < VW; x++) {
+						uint32_t it = item_at(x, y);
+
+						if (!open_px(x, y)) {
+							continue;
+						}
+						seed = seed * 1103515245u + 12345u;
+						if (pattern == 2 && (seed >> 16) % 3 != 0) {
+							continue;
+						}
+						if (it <= 2) {
+							paint(x, y, PAINT_A);
+						} else if (pattern != 0) {
+							paint(x, y, PAINT_B);
+						}
+					}
+				}
+				mu_check(bake() > 0);
+				for (y = 0; y < tw; y++) {
+					for (x = 0; x < tw; x++) {
+						int ix = tex_at(x, y);
+
+						if (ix == PAINT_A) {
+							mu_check(in_island_or_padding(x, y, 0, ua, pad));
+						} else if (ix == PAINT_B) {
+							mu_check(in_island_or_padding(x, y, 1, ub, pad));
+						} else {
+							mu_assert_int_eq(tex_was[y * tw + x], ix);
+						}
+						seen_pad += ix == PAINT_A && op_model_island_at(&model, x, y) == 0;
+					}
+				}
+				/* the padding is used where the footprints reach past the
+				 * UVs: when minified */
+				if (pad > 0 && pattern == 0 && tw == 64) {
+					mu_check(seen_pad > 0);
+				}
+				if (pad == 0) {
+					mu_assert_int_eq(0, seen_pad);
+				}
+			}
+		}
+	}
+}
+
+/* Texels holding PAINT_A are 8-connected, and hold the texel under each
+ * painted pixel. */
+static void check_connected_line(int npx)
+{
+	static uint8_t seen[TMAX * TMAX];
+	static int stack[TMAX * TMAX * 2];
+	int tw = model.tex_w, th = model.tex_h, x, y, sp = 0, reached = 0, total = changed_count();
+	int sx = -1, sy = -1;
+
+	mu_check(npx > 0 && total > 0);
+	memset(seen, 0, sizeof(seen));
+	for (y = 0; y < VH; y++) {
+		for (x = 0; x < VW; x++) {
+			int tx, ty;
+
+			if (painted(x, y) == PAINT_A && open_px(x, y)) {
+				sampled(x, y, &tx, &ty);
+				mu_assert_int_eq(PAINT_A, tex_at(tx, ty));
+				sx = tx;
+				sy = ty;
+			}
+		}
+	}
+	stack[sp++] = sx;
+	stack[sp++] = sy;
+	seen[sy * tw + sx] = 1;
+	while (sp > 0) {
+		int cy = stack[--sp], cx = stack[--sp], dx, dy;
+
+		reached++;
+		for (dy = -1; dy <= 1; dy++) {
+			for (dx = -1; dx <= 1; dx++) {
+				int nx = cx + dx, ny = cy + dy;
+
+				if (nx < 0 || ny < 0 || nx >= tw || ny >= th || seen[ny * tw + nx] ||
+					tex_at(nx, ny) != PAINT_A) {
+					continue;
+				}
+				seen[ny * tw + nx] = 1;
+				stack[sp++] = nx;
+				stack[sp++] = ny;
+			}
+		}
+	}
+	mu_assert_int_eq(total, reached);
+}
+
+/* A one-pixel line across a magnified face, at several slopes, on a
+ * perspective view and a flat one: a connected line of texels. */
+MU_TEST(bake_magnified_one_pixel_line_is_a_connected_texel_line)
+{
+	static const int lines[][4] = {
+		{4, 20, 44, 20}, {24, 2, 24, 38}, {6, 4, 40, 36}, {4, 30, 44, 16}, {10, 34, 30, 3},
+	};
+	int persp, l;
+
+	for (persp = 0; persp < 2; persp++) {
+		for (l = 0; l < (int)(sizeof(lines) / sizeof(lines[0])); l++) {
+			int x0 = lines[l][0], y0 = lines[l][1], x1 = lines[l][2], y1 = lines[l][3];
+			int steps = abs(x1 - x0) > abs(y1 - y0) ? abs(x1 - x0) : abs(y1 - y0), i, n = 0;
+
+			mb_begin();
+			if (persp) {
+				mat_perspective();
+				quad_tilted(0, 10, 14, 0, 0, 1, 1, 0);
+			} else {
+				mat_pixels();
+				quad_pxf(4.25f, 2.25f, 43.75f, 37.5f, 0, 0, 1, 1, 0);
+			}
+			bake_model(8, 8);
+			begin(VW / 2, VH / 2);
+			for (i = 0; i <= steps; i++) {
+				int x = x0 + (int)floor((double)(x1 - x0) * i / steps + 0.5);
+				int y = y0 + (int)floor((double)(y1 - y0) * i / steps + 0.5);
+
+				if (open_px(x, y)) {
+					paint(x, y, PAINT_A);
+					n++;
+				}
+			}
+			bake();
+			check_connected_line(n);
+		}
+	}
+}
+
+/* One pixel of a minified face writes the texels under it: exactly the 4
+ * x 4 its square covers on whole pixels; under perspective, every texel
+ * whose centre lands well inside the pixel and none well outside it but
+ * the one it sampled. */
+MU_TEST(bake_minified_pixel_writes_all_texels_under_it)
+{
+	static const int pxs[][2] = {{8, 8}, {23, 23}, {15, 16}, {16, 15}, {12, 19}, {20, 10}, {8, 23}};
+	static const int ppx[][2] = {{24, 20}, {16, 12}, {30, 33}, {24, 37}, {14, 30}};
+	int i, x, y;
+
+	mb_begin();
+	mat_pixels();
+	quad_pxf(8, 8, 24, 24, 0, 0, 1, 1, 0);
+	bake_model(64, 64);
+	for (i = 0; i < (int)(sizeof(pxs) / sizeof(pxs[0])); i++) {
+		int px = pxs[i][0], py = pxs[i][1];
+
+		restore_texture();
+		begin(px, py);
+		paint(px, py, PAINT_A);
+		mu_assert_int_eq(16, bake());
+		for (y = 0; y < 64; y++) {
+			for (x = 0; x < 64; x++) {
+				bool under = x / 4 == px - 8 && y / 4 == py - 8;
+
+				mu_check(texel_changed(x, y) == under);
+			}
+		}
+	}
+
+	mb_begin();
+	mat_perspective();
+	quad_tilted(0, 10, 14, 0, 0, 1, 1, 0);
+	bake_model(64, 64);
+	for (i = 0; i < (int)(sizeof(ppx) / sizeof(ppx[0])); i++) {
+		int px = ppx[i][0], py = ppx[i][1], tx, ty, n = 0;
+
+		mu_check(item_at(px, py) != 0);
+		restore_texture();
+		begin(px, py);
+		paint(px, py, PAINT_A);
+		mu_check(bake() > 1);
+		sampled(px, py, &tx, &ty);
+		for (y = 0; y < 64; y++) {
+			for (x = 0; x < 64; x++) {
+				double sx, sy;
+
+				texel_on_view(0, x, y, &sx, &sy);
+				if (sx > px + 0.1 && sx < px + 0.9 && sy > py + 0.1 && sy < py + 0.9) {
+					mu_check(texel_changed(x, y));
+					n++;
+				} else if (sx < px - 0.1 || sx > px + 1.1 || sy < py - 0.1 || sy > py + 1.1) {
+					mu_check(!texel_changed(x, y) || (x == tx && y == ty));
+				}
+			}
+		}
+		mu_check(n >= 1);
+	}
+}
+
+/* A pixel the stroke's paint mask protects is not baked, though after
+ * differs there: a back face of the same texture, the background, and a
+ * mask bit the module set itself. */
+MU_TEST(bake_skips_pixels_whose_mask_bit_is_set)
+{
+	int x, y;
+
+	mb_begin();
+	mat_pixels();
+	quad_pxf(2, 4, 20, 30, 0, 0, 0.5f, 1, 0);
+	/* the back face maps u 0.625 .. 1 of the same texture */
+	mb_quad_uv(op_v3(24, 30, 0), op_v3(24, 4, 0), op_v3(44, 4, 0), op_v3(44, 30, 0), 0.625f, 0,
+			   1, 1, 0);
+	opts.flags |= OP_RASTER_BACKFACES;
+	bake_model(8, 8);
+	mu_check(item_at(30, 10) != 0);
+	begin(5, 10);
+	mu_check(masked(30, 10) && masked(1, 1) && !masked(5, 10));
+	for (y = 0; y < VH; y++) {
+		for (x = 0; x < VW; x++) {
+			paint(x, y, PAINT_A);
+		}
+	}
+	mu_check(bake() > 0);
+	for (y = 0; y < 8; y++) {
+		for (x = 0; x < 8; x++) {
+			mu_check(texel_changed(x, y) == (x < 4));
+		}
+	}
+	/* the bake reads the mask stroke_begin kept, not the render: a bit
+	 * set there protects an open pixel */
+	restore_texture();
+	begin(5, 10);
+	mu_check(view.stroke_mask != NULL && view.stroke_mask_w == VW);
+	view.stroke_mask[10 * VW + 5] = 1;
+	paint(5, 10, PAINT_A);
+	mu_assert_int_eq(0, bake());
+	mu_assert_int_eq(0, changed_count());
+	paint(6, 10, PAINT_A);
+	mu_check(bake() > 0);
+	/* a refused pen-down leaves no stroke to bake */
+	restore_texture();
+	clear_mask();
+	mu_check(!op_paint_stroke_begin(&view, &model, 30, 10, &mask));
+	mu_assert_int_eq(0, bake());
+	mu_assert_int_eq(0, changed_count());
+}
+
+/* Island A takes texels 4 .. 27 across (6 pixels at 4 texels a pixel,
+ * its right edge 0.4375 pixel short of the next pixel boundary, so its
+ * last pixel's footprint reaches 1.75 texels past its UVs); island B
+ * starts at texel b0. */
+static void seam_faces(int b0)
+{
+	mb_begin();
+	mat_pixels();
+	quad_pxf(10.5625f, 8, 16.5625f, 32, 4.0f / 64, 8.0f / 64, 28.0f / 64, 56.0f / 64, 0);
+	quad_pxf(16.5625f, 8, 22.5625f, 32, (float)b0 / 64, 8.0f / 64, (float)(b0 + 24) / 64,
+			 56.0f / 64, 0);
+	bake_model(64, 64);
+	mu_check(model.tris[0].island != model.tris[2].island);
+}
+
+MU_TEST(bake_seam_padding_never_enters_another_island)
+{
+	int pad, x, y;
+
+	/* the option: 1 texel by default, whole numbers 0 .. 4 */
+	mu_check(op_view_get_option(&view, OBJ_OPT_SEAM_PADDING) == 1.0);
+	mu_assert_int_eq(Err_bad_input, op_view_set_option(&view, OBJ_OPT_SEAM_PADDING, 5.0));
+	mu_assert_int_eq(Err_bad_input, op_view_set_option(&view, OBJ_OPT_SEAM_PADDING, -1.0));
+	mu_assert_int_eq(Err_bad_input, op_view_set_option(&view, OBJ_OPT_SEAM_PADDING, 1.5));
+	mu_check(op_view_get_option(&view, OBJ_OPT_SEAM_PADDING) == 1.0);
+
+	/* two empty texel columns (28, 29) between the islands: padding p
+	 * writes those whose centre is within p of A's edge */
+	for (pad = 0; pad <= 2; pad++) {
+		seam_faces(30);
+		mu_assert_int_eq(0, op_model_island_at(&model, 28, 20));
+		mu_assert_int_eq(0, op_model_island_at(&model, 29, 20));
+		mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_SEAM_PADDING, pad));
+		begin(12, 20);
+		paint_quad(0, PAINT_A);
+		mu_check(bake() > 0);
+		for (y = 12; y < 52; y++) {
+			mu_assert_int_eq(PAINT_A, tex_at(27, y));
+			mu_check(texel_changed(28, y) == (pad >= 1));
+			mu_check(texel_changed(29, y) == (pad >= 2));
+			mu_check(!texel_changed(30, y));
+		}
+	}
+	/* one empty column; B's first is inside A's last footprint and within
+	 * the largest padding of A's edge, and stays B's */
+	seam_faces(29);
+	mu_check(op_model_island_at(&model, 29, 20) == model.tris[2].island + 1);
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_SEAM_PADDING, OP_SEAM_PADDING_MAX));
+	begin(12, 20);
+	paint_quad(0, PAINT_A);
+	mu_check(bake() > 0);
+	for (y = 0; y < 64; y++) {
+		for (x = 0; x < 64; x++) {
+			if (op_model_island_at(&model, x, y) == model.tris[2].island + 1) {
+				mu_check(!texel_changed(x, y));
+			}
+		}
+	}
+	for (y = 12; y < 52; y++) {
+		mu_check(texel_changed(28, y));
+	}
+	/* painting B too writes B's own */
+	restore_texture();
+	begin(12, 20);
+	paint_quad(0, PAINT_A);
+	paint_quad(1, PAINT_B);
+	mu_check(bake() > 0);
+	/* B's first two columns lie under A's last pixel on the view: no
+	 * pixel of B reaches them */
+	for (y = 12; y < 52; y++) {
+		mu_assert_int_eq(PAINT_A, tex_at(28, y));
+		mu_check(!texel_changed(29, y) && !texel_changed(30, y));
+		mu_assert_int_eq(PAINT_B, tex_at(31, y));
+	}
+}
+
+static bool umask_bit(int x, int y)
+{
+	return (umask_bits[y * umask.bm.bpr + (x >> 3)] & (0x80 >> (x & 7))) != 0;
+}
+
+static void set_umask_bit(int x, int y)
+{
+	umask_bits[y * umask.bm.bpr + (x >> 3)] |= (UBYTE)(0x80 >> (x & 7));
+}
+
+MU_TEST(bake_honours_user_texture_mask_and_create_mask)
+{
+	int x, y;
+
+	mb_begin();
+	mat_pixels();
+	quad_pxf(8, 4, 40, 36, 0, 0, 1, 1, 0);
+	bake_model(8, 8);
+	/* Use Mask: the bits set are kept */
+	for (y = 0; y < 8; y++) {
+		set_umask_bit(y, y);
+		set_umask_bit(7 - y, 2);
+	}
+	begin(20, 20);
+	paint_quad(0, PAINT_A);
+	mu_assert_int_eq(64 - 15, bake_with(SMODE_BAKE_USE_MASK, &umask));
+	for (y = 0; y < 8; y++) {
+		for (x = 0; x < 8; x++) {
+			mu_check(texel_changed(x, y) == !(x == y || y == 2));
+		}
+	}
+	/* Create Mask: every texel written sets its bit */
+	restore_texture();
+	memset(umask_bits, 0, sizeof(umask_bits));
+	begin(20, 20);
+	paint(20, 20, PAINT_A); /* texel (3, 4) */
+	paint(9, 5, PAINT_A);   /* texel (0, 0) */
+	mu_assert_int_eq(2, bake_with(SMODE_BAKE_MAKE_MASK, &umask));
+	for (y = 0; y < 8; y++) {
+		for (x = 0; x < 8; x++) {
+			bool w = (x == 3 && y == 4) || (x == 0 && y == 0);
+
+			mu_check(texel_changed(x, y) == w);
+			mu_check(umask_bit(x, y) == w);
+		}
+	}
+	/* both: a protected texel stays and gets no new bit; the others are
+	 * written and marked */
+	restore_texture();
+	memset(umask_bits, 0, sizeof(umask_bits));
+	set_umask_bit(3, 4);
+	begin(20, 20);
+	paint(20, 20, PAINT_A);
+	paint(36, 32, PAINT_A); /* texel (7, 7) */
+	mu_assert_int_eq(1, bake_with(SMODE_BAKE_USE_MASK | SMODE_BAKE_MAKE_MASK, &umask));
+	mu_check(!texel_changed(3, 4) && texel_changed(7, 7));
+	mu_check(umask_bit(3, 4) && umask_bit(7, 7) && !umask_bit(0, 0));
+	/* no mask given, or no flags: the mask plays no part */
+	restore_texture();
+	begin(20, 20);
+	paint(20, 20, PAINT_A);
+	mu_assert_int_eq(1, bake_with(SMODE_BAKE_USE_MASK, NULL));
+	restore_texture();
+	begin(20, 20);
+	paint(20, 20, PAINT_A);
+	mu_assert_int_eq(1, bake_with(0, &umask));
+}
+
+/* Paint a band across the face and a column down it, bake, render again:
+ * every painted pixel now shows the painted index. */
+static void check_repaint_shows(void)
+{
+	int x, y, n = 0;
+
+	begin(VW / 2, VH / 2);
+	for (y = 0; y < VH; y++) {
+		for (x = 0; x < VW; x++) {
+			if (open_px(x, y) && ((y >= 14 && y < 18) || (x >= 22 && x < 25))) {
+				paint(x, y, PAINT_A);
+				n++;
+			}
+		}
+	}
+	mu_check(n > 0);
+	mu_check(bake() > 0);
+	render();
+	op_paint_render_index(&view, &model, &target, FILL);
+	for (y = 0; y < VH; y++) {
+		for (x = 0; x < VW; x++) {
+			if (painted(x, y) == PAINT_A) {
+				mu_assert_int_eq(PAINT_A, index_at(x, y));
+			}
+		}
+	}
+}
+
+/* Paint a fixed scatter of pixels of a minified face; the texels it
+ * writes, as a bitmap of the texture. */
+static void scatter_bake(uint8_t* written)
+{
+	int x, y;
+
+	begin(16, 16);
+	for (y = 0; y < VH; y++) {
+		for (x = 0; x < VW; x++) {
+			if (open_px(x, y) && (x * 7 + y * 3) % 5 == 0) {
+				paint(x, y, PAINT_A);
+			}
+		}
+	}
+	mu_check(bake() > 0);
+	for (y = 0; y < model.tex_h; y++) {
+		for (x = 0; x < model.tex_w; x++) {
+			written[y * model.tex_w + x] = (uint8_t)texel_changed(x, y);
+		}
+	}
+}
+
+MU_TEST(bake_wraps_uvs_outside_0_1)
+{
+	static const float uvs[][4] = {
+		{0.75f, 0, 1.75f, 1},          /* across the right edge */
+		{-1.25f, -0.5f, -0.25f, 0.5f}, /* negative, across the top and bottom */
+		{0, 0, 2, 2},                  /* twice over */
+		{-0.5f, 0.25f, 0.5f, 3.25f},
+	};
+	/* whole textures away from 0 .. 1 */
+	static const float shifts[][2] = {{1, -2}, {-3, 5}, {7, 1}};
+	static uint8_t base[TMAX * TMAX], moved[TMAX * TMAX];
+	int i, persp, x, y;
+
+	/* magnified: every painted pixel shows its new index after the
+	 * re-render */
+	for (persp = 0; persp < 2; persp++) {
+		for (i = 0; i < (int)(sizeof(uvs) / sizeof(uvs[0])); i++) {
+			mb_begin();
+			if (persp) {
+				mat_perspective();
+				quad_tilted(0, 10, 14, uvs[i][0], uvs[i][1], uvs[i][2], uvs[i][3], 0);
+			} else {
+				mat_pixels();
+				quad_pxf(8, 4, 40, 36, uvs[i][0], uvs[i][1], uvs[i][2], uvs[i][3], 0);
+			}
+			bake_model(8, 8);
+			check_repaint_shows();
+		}
+	}
+	/* minified, so the footprints decide: the same texels, wherever the
+	 * UVs lie */
+	for (persp = 0; persp < 2; persp++) {
+		for (i = -1; i < (int)(sizeof(shifts) / sizeof(shifts[0])); i++) {
+			float su = i < 0 ? 0.0f : shifts[i][0], sv = i < 0 ? 0.0f : shifts[i][1];
+
+			mb_begin();
+			if (persp) {
+				mat_perspective();
+				quad_tilted(0, 10, 14, su, sv, su + 1, sv + 1, 0);
+			} else {
+				mat_pixels();
+				quad_pxf(8, 8, 24, 24, su, sv, su + 1, sv + 1, 0);
+			}
+			bake_model(64, 64);
+			scatter_bake(i < 0 ? base : moved);
+			if (i >= 0) {
+				mu_check(memcmp(base, moved, 64 * 64) == 0);
+			}
+		}
+	}
+	/* painting across the texture's edge writes both sides of it: rows
+	 * 12 .. 15 are texel row 2 (v is flipped: rows 4 .. 36 are v 1 .. 0),
+	 * and the band crosses u = 1 at x = 16 */
+	mb_begin();
+	mat_pixels();
+	quad_pxf(8, 4, 40, 36, 0.75f, 0, 1.75f, 1, 0);
+	bake_model(8, 8);
+	begin(20, 13);
+	for (y = 12; y < 16; y++) {
+		for (x = 8; x < 40; x++) {
+			paint(x, y, PAINT_A);
+		}
+	}
+	mu_assert_int_eq(8, bake());
+	for (y = 0; y < 8; y++) {
+		for (x = 0; x < 8; x++) {
+			mu_check(texel_changed(x, y) == (y == 2));
+		}
+	}
+}
+
+MU_TEST(bake_updates_pencel_and_shadow_copy_identically)
+{
+	int x, y, pass;
+
+	for (pass = 0; pass < 2; pass++) {
+		int n;
+
+		mb_begin();
+		if (pass == 0) {
+			mat_pixels();
+			quad_pxf(5.5f, 3.25f, 41, 33.75f, -0.25f, 0, 0.75f, 1, 0);
+		} else {
+			mat_perspective();
+			quad_tilted(0, 10, 14, 0, 0, 1, 1, 0);
+		}
+		bake_model(32, 32);
+		begin(VW / 2, VH / 2);
+		for (y = 10; y < 24; y++) {
+			for (x = 10; x < 30; x++) {
+				if (open_px(x, y)) {
+					paint(x, y, (x + y) % 2 ? PAINT_A : PAINT_B);
+				}
+			}
+		}
+		n = bake();
+		mu_check(n > 0);
+		mu_check(n >= changed_count());
+		for (y = 0; y < 32; y++) {
+			for (x = 0; x < 32; x++) {
+				mu_assert_int_eq(tex_at(x, y), (int)pj_get_dot((Raster*)&frame, x, y));
+			}
+		}
+		/* one index: one change per texel written */
+		restore_texture();
+		begin(VW / 2, VH / 2);
+		paint_quad(0, PAINT_A);
+		n = bake();
+		mu_assert_int_eq(changed_count(), n);
+		for (y = 0; y < 32; y++) {
+			for (x = 0; x < 32; x++) {
+				mu_assert_int_eq(tex_at(x, y), (int)pj_get_dot((Raster*)&frame, x, y));
+			}
+		}
+	}
+}
+
+MU_TEST(bake_unchanged_pixels_write_nothing_and_return_zero)
+{
+	Rectangle r;
+	Rcel small;
+	static UBYTE small_pixels[4 * 4];
+	int x, y;
+
+	mb_begin();
+	mat_pixels();
+	quad_pxf(8, 4, 40, 36, 0, 0, 1, 1, 0);
+	bake_model(8, 8);
+	/* after is before */
+	begin(20, 20);
+	mu_assert_int_eq(0, bake());
+	/* painted with the index already there */
+	for (y = 4; y < 36; y++) {
+		for (x = 8; x < 40; x++) {
+			paint(x, y, (int)pj_get_dot((Raster*)&before, x, y));
+		}
+	}
+	mu_assert_int_eq(0, bake());
+	/* changes only on the background */
+	paint(2, 2, PAINT_A);
+	paint(45, 38, PAINT_A);
+	mu_assert_int_eq(0, bake());
+	/* a change outside rect, or an empty rect */
+	paint(20, 20, PAINT_A);
+	r.x = 0;
+	r.y = 0;
+	r.width = 20;
+	r.height = VH;
+	mu_assert_int_eq(0, op_paint_stroke_bake(&view, &model, &before, &after, &r, &frame, NULL, 0));
+	r.x = 20;
+	r.y = 20;
+	r.width = 0;
+	r.height = 1;
+	mu_assert_int_eq(0, op_paint_stroke_bake(&view, &model, &before, &after, &r, &frame, NULL, 0));
+	/* a texture of another size, or none */
+	bytemap(&small, small_pixels, 4, 4);
+	r.width = 1;
+	mu_assert_int_eq(0, op_paint_stroke_bake(&view, &model, &before, &after, &r, &small, NULL, 0));
+	mu_assert_int_eq(0, op_paint_stroke_bake(&view, &model, &before, &after, &r, NULL, NULL, 0));
+	mu_assert_int_eq(0, changed_count());
+	/* the one rect that holds it bakes it */
+	mu_assert_int_eq(1, op_paint_stroke_bake(&view, &model, &before, &after, &r, &frame, NULL, 0));
+	mu_assert_int_eq(1, changed_count());
+}
+
 MU_TEST_SUITE(paint_suite)
 {
 	MU_SUITE_CONFIGURE(&paint_setup, &paint_teardown);
@@ -663,6 +1626,16 @@ MU_TEST_SUITE(paint_suite)
 	MU_RUN_TEST(mask_protects_backfaces_unless_paint_backfaces);
 	MU_RUN_TEST(mask_glancing_cutoff_at_80_degrees_and_off_at_90);
 	MU_RUN_TEST(stroke_begin_returns_false_on_a_protected_pixel);
+	MU_RUN_TEST(bake_painting_every_pixel_of_a_face_writes_every_texel_of_it);
+	MU_RUN_TEST(bake_writes_nothing_outside_the_island_plus_padding);
+	MU_RUN_TEST(bake_magnified_one_pixel_line_is_a_connected_texel_line);
+	MU_RUN_TEST(bake_minified_pixel_writes_all_texels_under_it);
+	MU_RUN_TEST(bake_skips_pixels_whose_mask_bit_is_set);
+	MU_RUN_TEST(bake_seam_padding_never_enters_another_island);
+	MU_RUN_TEST(bake_honours_user_texture_mask_and_create_mask);
+	MU_RUN_TEST(bake_wraps_uvs_outside_0_1);
+	MU_RUN_TEST(bake_updates_pencel_and_shadow_copy_identically);
+	MU_RUN_TEST(bake_unchanged_pixels_write_nothing_and_return_zero);
 }
 
 int test_paint_run(void)

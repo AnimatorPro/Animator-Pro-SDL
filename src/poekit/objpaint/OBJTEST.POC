@@ -16,7 +16,7 @@ void check_int(int expected, int actual)
 
 void test_ObjModuleVersion()
 {
-	check_int(8, ObjModuleVersion());
+	check_int(9, ObjModuleVersion());
 }
 
 void test_ObjProbePixel()
@@ -31,7 +31,7 @@ void test_ObjViewAttach_without_a_session()
 	/* no session: no service, nothing registered, and the module goes on */
 	check_int(0, ObjViewAttach());
 	check_int(0, ObjViewAttach());
-	check_int(8, ObjModuleVersion());
+	check_int(9, ObjModuleVersion());
 }
 
 void test_camera_builtins_without_a_session()
@@ -68,6 +68,15 @@ void test_paint_options()
 	ObjSetOption(13, 90.0);
 	check_int(90, (int)ObjGetOption(13));
 	ObjSetOption(13, 80.0);
+	/* seam padding: 1 texel, whole numbers 0 .. 4 */
+	check_int(1, (int)ObjGetOption(14));	/* OBJ_OPT_SEAM_PADDING */
+	ObjSetOption(14, 5.0);
+	check_int(1, (int)ObjGetOption(14));
+	ObjSetOption(14, 2.5);
+	check_int(1, (int)ObjGetOption(14));
+	ObjSetOption(14, 4.0);
+	check_int(4, (int)ObjGetOption(14));
+	ObjSetOption(14, 1.0);
 }
 
 int main()

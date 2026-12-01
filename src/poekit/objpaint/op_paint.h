@@ -28,7 +28,30 @@
  * angle: the angle between the triangle's normal and the view ray through
  * the pixel centre above the cutoff (OP_GLANCING_CUTOFF degrees by default;
  * 90 turns the test off).  The view ray and the hit point come from the
- * render's own model-view-projection, so the test holds for any camera. */
+ * render's own model-view-projection, so the test holds for any camera.
+ *
+ * The bake (design 7.4, 7.5) moves a stroke's changed indices into the
+ * active texture.  For each pixel where after differs from before, which
+ * the stroke's paint mask leaves open and which shows a triangle T of the
+ * active texture:
+ *
+ * - its footprint is the quad of the UVs at the pixel's four corners, from
+ *   T's perspective-correct plane equations, in texel space before
+ *   wrapping (x = u * w, y = (1 - v) * h, as the rasterizer);
+ * - after's index goes to every texel whose centre is inside that quad
+ *   (edges included) and which is open to T: its centre is inside T's UV
+ *   triangle, or the texel is T's UV island's in the island map, or no
+ *   triangle covers it and its centre is within the seam padding of T's UV
+ *   triangle.  Another island's texel is written only when its centre is
+ *   inside T (overlapping UVs);
+ * - and always to the texel the pixel sampled (the render's texel buffer),
+ *   so every painted pixel shows its new index after the re-render.
+ *
+ * Texel coordinates wrap as the rasterizer's do.  A footprint whose corners
+ * cannot be placed (one at or behind the eye, or beyond 2^40 texels), or
+ * whose box holds more than OP_BAKE_MAX_TILES textures' worth of texels,
+ * writes the sampled texel only.  Pixels are taken row by row, left to
+ * right; where two write one texel, the later one stays. */
 #ifndef OP_PAINT_H
 #define OP_PAINT_H
 
@@ -55,9 +78,28 @@ void op_paint_render_index(const OpView* v, const OpModel* m, Rcel* target, Pixe
 /* A pen-down at x, y of the 3D view: set the bits of mask (cleared by the
  * caller, the view's size; bits beyond the render are set) where the
  * stroke may not paint.  Remembers the pixel's triangle, normal and hit
- * point in v->hit for the limit modes.  false, and v->hit invalid, when
+ * point in v->hit for the limit modes, and the mask in v->stroke_mask for
+ * the bake.  false, and v->hit invalid, when
  * the pixel itself is protected, outside the render, or there is no mask,
  * render or active texture. */
 bool op_paint_stroke_begin(OpView* v, const OpModel* m, int x, int y, Bitmap* mask);
+
+/* A footprint box beyond this many textures' worth of texels writes only
+ * the sampled texel (it bounds the work for absurd UVs). */
+#define OP_BAKE_MAX_TILES 16
+
+/* stroke_bake (smode.h): bake the stroke whose paint mask
+ * op_paint_stroke_begin last set.  before and after are the view's index
+ * image at the stroke's start and now, compared inside rect (view
+ * coordinates); texture is the active texture's frame (the real pencel,
+ * the texture's size), written with the raster calls, and the shadow copy
+ * is written in the same loop.  With SMODE_BAKE_USE_MASK a texel whose bit
+ * is set in user_mask (texture coordinates) is skipped; with
+ * SMODE_BAKE_MAKE_MASK each texel written sets its bit, as Animator's own
+ * render_dot does.  Returns the writes that changed a texel; 0 with no
+ * stroke, render, active texture or shadow copy, or a texture of another
+ * size. */
+int op_paint_stroke_bake(OpView* v, OpModel* m, Rcel* before, Rcel* after, const Rectangle* rect,
+						 Rcel* texture, Bitmap* user_mask, unsigned flags);
 
 #endif /* OP_PAINT_H */

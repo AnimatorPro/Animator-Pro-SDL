@@ -36,7 +36,14 @@ void op_view_init(OpView* v)
 	v->part_kind = OBJ_PART_GROUP;
 	v->part_ix = -1;
 	v->glancing_cutoff = OP_GLANCING_CUTOFF;
+	v->seam_padding = OP_SEAM_PADDING;
 	op_camera_init(&v->camera);
+}
+
+void op_view_free(OpView* v)
+{
+	free(v->stroke_mask);
+	op_view_init(v);
 }
 
 static bool part_ok(const OpModel* m, int kind, int ix)
@@ -225,6 +232,12 @@ Errcode op_view_set_option(OpView* v, int option, double value)
 			}
 			v->glancing_cutoff = value;
 			return Success;
+		case OBJ_OPT_SEAM_PADDING:
+			if (!(value >= 0.0 && value <= (double)OP_SEAM_PADDING_MAX) || value != floor(value)) {
+				return Err_bad_input;
+			}
+			v->seam_padding = (int)value;
+			return Success;
 		default: /* OBJ_OPT_CAMERA_PLACED is read only */
 			return Err_bad_input;
 	}
@@ -261,6 +274,8 @@ double op_view_get_option(const OpView* v, int option)
 			return v->paint_backfaces ? 1.0 : 0.0;
 		case OBJ_OPT_GLANCING_CUTOFF:
 			return v->glancing_cutoff;
+		case OBJ_OPT_SEAM_PADDING:
+			return (double)v->seam_padding;
 		default:
 			return -1.0;
 	}

@@ -375,7 +375,7 @@ typedef struct AniModeViewOps {
 	 * after the view now; they differ only inside rect.  Write the change
 	 * into texture (the real pencel), honouring user_mask when flags has
 	 * SMODE_BAKE_USE_MASK and setting its bits when SMODE_BAKE_MAKE_MASK.
-	 * Returns the texels written. */
+	 * Returns the writes that changed a texel: 0 when none did. */
 	int (*stroke_bake)(void* ud, Rcel* before, Rcel* after, const Rectangle* rect, Rcel* texture,
 					   Bitmap* user_mask, unsigned flags);
 	/* The texel index under view point x, y; -1 for none. */

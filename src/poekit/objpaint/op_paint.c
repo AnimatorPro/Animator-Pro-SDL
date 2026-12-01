@@ -1,8 +1,9 @@
-/* op_paint.c - objpaint.poe: the index image and the paint mask of a 3D
- * stroke (design 4.12.3, 7.3).  See op_paint.h.
+/* op_paint.c - objpaint.poe: the index image, the paint mask and the bake
+ * of a 3D stroke (design 4.12.3, 7.3, 7.4).  See op_paint.h.
  *
- * Both read only the last render's item and texel buffers, its triangle
- * setups and projection, the model and the shadow copies: never a picture.
+ * They read only the last render's item and texel buffers, its triangle
+ * setups and projection, the model, the shadow copies and indexed rasters:
+ * never a picture.
  *
  * The edge extension is exact Euclidean: per row, the signed offset to the
  * nearest model pixel within OP_INDEX_EDGE on that row (left first on a
@@ -372,6 +373,29 @@ static void hit_point(const Rays* s, const OpModel* m, const OpTri* t, int x, in
 	}
 }
 
+/* Room in v->stroke_mask for a w x h mask. */
+static bool keep_mask(OpView* v, int w, int h)
+{
+	size_t n = (size_t)(w > 0 ? w : 0) * (size_t)(h > 0 ? h : 0);
+
+	v->stroke_mask_w = v->stroke_mask_h = 0;
+	if (n == 0) {
+		return false;
+	}
+	if (n > v->stroke_mask_cap) {
+		uint8_t* p = (uint8_t*)realloc(v->stroke_mask, n);
+
+		if (p == NULL) {
+			return false;
+		}
+		v->stroke_mask = p;
+		v->stroke_mask_cap = n;
+	}
+	v->stroke_mask_w = w;
+	v->stroke_mask_h = h;
+	return true;
+}
+
 bool op_paint_stroke_begin(OpView* v, const OpModel* m, int x, int y, Bitmap* mask)
 {
 	const OpRaster* r;
@@ -397,6 +421,9 @@ bool op_paint_stroke_begin(OpView* v, const OpModel* m, int x, int y, Bitmap* ma
 	bpr = mask->bm.bpr;
 	mw = mask->width;
 	mh = mask->height;
+	if (!keep_mask(v, mw, mh)) {
+		return false;
+	}
 	for (py = 0; py < mh; py++) {
 		uint8_t* row = bits + (size_t)py * (size_t)bpr;
 
@@ -414,6 +441,7 @@ bool op_paint_stroke_begin(OpView* v, const OpModel* m, int x, int y, Bitmap* ma
 					ok = last_ok && not_glancing(&s, px, py, n);
 				}
 			}
+			v->stroke_mask[(size_t)py * (size_t)mw + (size_t)px] = (uint8_t)!ok;
 			if (!ok) {
 				row[px >> 3] |= (uint8_t)(0x80 >> (px & 7));
 			} else if (px == x && py == y) {
@@ -433,4 +461,284 @@ bool op_paint_stroke_begin(OpView* v, const OpModel* m, int x, int y, Bitmap* ma
 		v->hit.valid = true;
 	}
 	return here;
+}
+
+/*----------------------------------------------------------------------------
+ * The bake
+ *--------------------------------------------------------------------------*/
+
+/* Texel coordinates this far out cannot be placed (as op_uv_texel). */
+#define BAKE_LIMIT 1099511627776.0 /* 2^40 */
+
+/* One bake's state. */
+typedef struct Bake {
+	OpModel* m;
+	uint8_t* shadow;   /* the active texture's shadow copy */
+	Rcel* texture;     /* the frame */
+	uint8_t* ubits;    /* the user's mask, NULL for none */
+	long ubpr;
+	int uw, uh;
+	bool use_mask, make_mask;
+	int pad;
+	int count; /* writes that changed a texel */
+} Bake;
+
+/* A footprint: corners in texel space, and T's UV triangle there. */
+typedef struct Foot {
+	double qx[4], qy[4];
+	double tx[3], ty[3];
+	uint16_t own; /* T's island + 1 */
+} Foot;
+
+static void put_texel(Bake* b, int x, int y, uint8_t ix)
+{
+	size_t at = (size_t)y * (size_t)b->m->tex_w + (size_t)x;
+	bool in_mask = b->ubits != NULL && x < b->uw && y < b->uh;
+
+	if (in_mask) {
+		uint8_t* byte = b->ubits + (size_t)y * (size_t)b->ubpr + (size_t)(x >> 3);
+		uint8_t bit = (uint8_t)(0x80 >> (x & 7));
+
+		if (b->use_mask && (*byte & bit) != 0) {
+			return;
+		}
+		if (b->make_mask) {
+			*byte |= bit;
+		}
+	}
+	if (pj_get_dot(b->texture, (Coor)x, (Coor)y) != ix) {
+		pj_put_dot(b->texture, (Pixel)ix, (Coor)x, (Coor)y);
+		b->count++;
+	}
+	b->shadow[at] = ix;
+}
+
+/* The corner (X, Y) of a pixel, in texel space through plane p; false
+ * when it is at or behind the eye or cannot be placed. */
+static bool corner(const OpRasterPlane* p, double X, double Y, double* u, double* v)
+{
+	double iw = p->inv_w.a * X + (p->inv_w.b * Y + p->inv_w.c);
+	double rw;
+
+	if (!(iw > 0.0) || !isfinite(iw)) {
+		return false;
+	}
+	rw = 1.0 / iw;
+	*u = (p->u_w.a * X + (p->u_w.b * Y + p->u_w.c)) * rw;
+	*v = (p->v_w.a * X + (p->v_w.b * Y + p->v_w.c)) * rw;
+	return fabs(*u) < BAKE_LIMIT && fabs(*v) < BAKE_LIMIT;
+}
+
+/* (px, py) is on the inner side of, or on, every edge of triangle a b c
+ * (either winding); false for a triangle with no area. */
+static bool in_tri(double ax, double ay, double bx, double by, double cx, double cy, double px,
+				   double py)
+{
+	double e0 = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+	double e1 = (cx - bx) * (py - by) - (cy - by) * (px - bx);
+	double e2 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx);
+	double area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+
+	if (area > 0.0) {
+		return e0 >= 0.0 && e1 >= 0.0 && e2 >= 0.0;
+	}
+	if (area < 0.0) {
+		return e0 <= 0.0 && e1 <= 0.0 && e2 <= 0.0;
+	}
+	return false;
+}
+
+/* Squared distance from (px, py) to the segment a b. */
+static double seg_dist2(double ax, double ay, double bx, double by, double px, double py)
+{
+	double dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy, t = 0.0;
+	double ex, ey;
+
+	if (len2 > 0.0) {
+		t = ((px - ax) * dx + (py - ay) * dy) / len2;
+		t = t < 0.0 ? 0.0 : (t > 1.0 ? 1.0 : t);
+	}
+	ex = ax + t * dx - px;
+	ey = ay + t * dy - py;
+	return ex * ex + ey * ey;
+}
+
+/* A texel centre (cx, cy) inside the footprint may take the stroke: inside
+ * T, T's island's, or no triangle's and within the padding of T. */
+static bool texel_open(const Bake* b, const Foot* f, double cx, double cy, int wx, int wy)
+{
+	uint16_t at;
+	double d2, p2;
+
+	if (in_tri(f->tx[0], f->ty[0], f->tx[1], f->ty[1], f->tx[2], f->ty[2], cx, cy)) {
+		return true;
+	}
+	if (b->m->island_map == NULL) {
+		return false;
+	}
+	at = b->m->island_map[(size_t)wy * (size_t)b->m->tex_w + (size_t)wx];
+	if (at == f->own) {
+		return true;
+	}
+	if (at != 0 || b->pad <= 0) {
+		return false;
+	}
+	p2 = (double)b->pad * (double)b->pad;
+	d2 = seg_dist2(f->tx[0], f->ty[0], f->tx[1], f->ty[1], cx, cy);
+	if (d2 > p2) {
+		d2 = fmin(d2, seg_dist2(f->tx[1], f->ty[1], f->tx[2], f->ty[2], cx, cy));
+	}
+	if (d2 > p2) {
+		d2 = fmin(d2, seg_dist2(f->tx[2], f->ty[2], f->tx[0], f->ty[0], cx, cy));
+	}
+	return d2 <= p2;
+}
+
+/* Bake pixel (x, y), showing triangle it - 1, to index ix. */
+static void bake_pixel(Bake* b, const OpRaster* r, uint32_t it, int x, int y, uint8_t ix)
+{
+	const OpRasterPlane* p = &r->planes[it - 1];
+	const OpTri* t = &b->m->tris[it - 1];
+	const OpModel* m = b->m;
+	size_t i = (size_t)y * (size_t)r->w + (size_t)x;
+	int sx = r->texel[i * 2], sy = r->texel[i * 2 + 1];
+	Foot f;
+	double minx, maxx, miny, maxy, X0 = (double)x, Y0 = (double)y;
+	long long ix0, ix1, iy0, iy1, tx, ty;
+	int k;
+
+	/* the texel the pixel shows */
+	if (sx != OP_RASTER_NO_TEXEL && sx < m->tex_w && sy < m->tex_h) {
+		put_texel(b, sx, sy, ix);
+	}
+	if (!corner(p, X0, Y0, &f.qx[0], &f.qy[0]) || !corner(p, X0 + 1.0, Y0, &f.qx[1], &f.qy[1]) ||
+		!corner(p, X0 + 1.0, Y0 + 1.0, &f.qx[2], &f.qy[2]) ||
+		!corner(p, X0, Y0 + 1.0, &f.qx[3], &f.qy[3])) {
+		return;
+	}
+	for (k = 0; k < 3; k++) {
+		const OpUv* uv = &m->uv[t->t[k]];
+
+		f.tx[k] = op_uv_x(uv->u, m->tex_w);
+		f.ty[k] = op_uv_y(uv->v, m->tex_h);
+		if (!(fabs(f.tx[k]) < BAKE_LIMIT) || !(fabs(f.ty[k]) < BAKE_LIMIT)) {
+			return;
+		}
+	}
+	f.own = (uint16_t)(t->island + 1u);
+	minx = maxx = f.qx[0];
+	miny = maxy = f.qy[0];
+	for (k = 1; k < 4; k++) {
+		minx = fmin(minx, f.qx[k]);
+		maxx = fmax(maxx, f.qx[k]);
+		miny = fmin(miny, f.qy[k]);
+		maxy = fmax(maxy, f.qy[k]);
+	}
+	/* the centres x + 0.5 in minx .. maxx */
+	ix0 = (long long)ceil(minx - 0.5);
+	ix1 = (long long)floor(maxx - 0.5);
+	iy0 = (long long)ceil(miny - 0.5);
+	iy1 = (long long)floor(maxy - 0.5);
+	if (ix1 < ix0 || iy1 < iy0 ||
+		(double)(ix1 - ix0 + 1) * (double)(iy1 - iy0 + 1) >
+			(double)OP_BAKE_MAX_TILES * (double)m->tex_w * (double)m->tex_h) {
+		return;
+	}
+	for (ty = iy0; ty <= iy1; ty++) {
+		double cy = (double)ty + 0.5;
+		int wy = op_wrap(ty, m->tex_h);
+
+		for (tx = ix0; tx <= ix1; tx++) {
+			double cx = (double)tx + 0.5;
+			int wx;
+
+			if (!in_tri(f.qx[0], f.qy[0], f.qx[1], f.qy[1], f.qx[2], f.qy[2], cx, cy) &&
+				!in_tri(f.qx[0], f.qy[0], f.qx[2], f.qy[2], f.qx[3], f.qy[3], cx, cy)) {
+				continue;
+			}
+			wx = op_wrap(tx, m->tex_w);
+			if (texel_open(b, &f, cx, cy, wx, wy)) {
+				put_texel(b, wx, wy, ix);
+			}
+		}
+	}
+}
+
+int op_paint_stroke_bake(OpView* v, OpModel* m, Rcel* before, Rcel* after, const Rectangle* rect,
+						 Rcel* texture, Bitmap* user_mask, unsigned flags)
+{
+	const OpRaster* r;
+	Bake b;
+	Pixel *rb, *ra;
+	int x0, y0, x1, y1, x, y, n;
+
+	if (v == NULL || m == NULL || before == NULL || after == NULL || rect == NULL ||
+		texture == NULL || !v->hit.valid || v->stroke_mask == NULL || !render_ok(v, m) ||
+		!active_ok(v, m) || m->textures[v->active].pixels == NULL || m->tex_w <= 0 ||
+		m->tex_h <= 0 || texture->width != m->tex_w || texture->height != m->tex_h) {
+		return 0;
+	}
+	r = v->raster;
+	x0 = rect->x > 0 ? rect->x : 0;
+	y0 = rect->y > 0 ? rect->y : 0;
+	x1 = rect->x + (int)rect->width;
+	y1 = rect->y + (int)rect->height;
+	x1 = x1 < r->w ? x1 : r->w;
+	x1 = x1 < before->width ? x1 : before->width;
+	x1 = x1 < after->width ? x1 : after->width;
+	x1 = x1 < v->stroke_mask_w ? x1 : v->stroke_mask_w;
+	y1 = y1 < r->h ? y1 : r->h;
+	y1 = y1 < before->height ? y1 : before->height;
+	y1 = y1 < after->height ? y1 : after->height;
+	y1 = y1 < v->stroke_mask_h ? y1 : v->stroke_mask_h;
+	if (x1 <= x0 || y1 <= y0) {
+		return 0;
+	}
+	n = x1 - x0;
+	rb = (Pixel*)malloc((size_t)n * 2);
+	if (rb == NULL) {
+		return 0;
+	}
+	ra = rb + n;
+	memset(&b, 0, sizeof(b));
+	b.m = m;
+	b.shadow = m->textures[v->active].pixels;
+	b.texture = texture;
+	b.use_mask = (flags & SMODE_BAKE_USE_MASK) != 0;
+	b.make_mask = (flags & SMODE_BAKE_MAKE_MASK) != 0;
+	if (user_mask != NULL && user_mask->bm.bp[0] != NULL && (b.use_mask || b.make_mask)) {
+		b.ubits = user_mask->bm.bp[0];
+		b.ubpr = user_mask->bm.bpr;
+		b.uw = user_mask->width;
+		b.uh = user_mask->height;
+	}
+	b.pad = v->seam_padding < 0 ? 0
+								: (v->seam_padding > OP_SEAM_PADDING_MAX ? OP_SEAM_PADDING_MAX
+																		 : v->seam_padding);
+	for (y = y0; y < y1; y++) {
+		const uint8_t* protect = v->stroke_mask + (size_t)y * (size_t)v->stroke_mask_w;
+		const uint32_t* items = r->item + (size_t)y * (size_t)r->w;
+
+		pj_get_hseg((Raster*)before, rb, (Coor)x0, (Coor)y, (Ucoor)n);
+		pj_get_hseg((Raster*)after, ra, (Coor)x0, (Coor)y, (Ucoor)n);
+		for (x = x0; x < x1; x++) {
+			uint32_t it = items[x];
+			const OpRasterPlane* p;
+			const OpTri* t;
+
+			if (ra[x - x0] == rb[x - x0] || protect[x] != 0 || it == 0 || it > m->tri_count) {
+				continue;
+			}
+			p = &r->planes[it - 1];
+			t = &m->tris[it - 1];
+			/* the mask has these covered; the bake does not lean on it */
+			if (!p->valid || p->texture != v->active || t->t[0] >= m->uv_count ||
+				t->t[1] >= m->uv_count || t->t[2] >= m->uv_count) {
+				continue;
+			}
+			bake_pixel(&b, r, it, x, y, (uint8_t)ra[x - x0]);
+		}
+	}
+	free(rb);
+	return b.count;
 }
