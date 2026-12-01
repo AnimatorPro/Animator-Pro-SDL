@@ -273,9 +273,9 @@ bool smode_poll_abort_key(bool (*confirm)(void))
 /* Asked by the interpreter, during a callback, whether to cancel it.  A
  * callback that has run SMODE_ABORT_POLL_MS polls for Escape at that
  * interval for as long as it runs.  Unlike po_check_abort (main's check,
- * which any key or a right click answers), nothing else the poll reads
- * cancels or is lost: keys and clicks are held (poll_take_key) and the mode
- * gets them, in order, once the callback returns. */
+ * which any key or a right click answers), nothing else cancels it; other
+ * keys and clicks the poll reads are dropped (owner decision
+ * abort-poll-design). */
 static int session_cancel(void* data)
 {
 	long now;
@@ -412,7 +412,6 @@ static Errcode call_script(int which, const int* args, int argc, int* result)
 	undo_run_enter();
 	session.in_callback = true;
 	session.abort_poll_at = pj_clock_1000() + SMODE_ABORT_POLL_MS;
-	hold_input_replay(true);
 
 	status = poco_call_begin(act, callbacks[which].name, &call);
 	for (i = 0; i < argc && status == POCO_STATUS_OK; ++i) {
@@ -423,7 +422,6 @@ static Errcode call_script(int which, const int* args, int argc, int* result)
 	}
 	poco_call_end(call);
 
-	hold_input_replay(false);
 	session.in_callback = false;
 	undo_run_leave();
 	free_render_cashes();
@@ -440,6 +438,8 @@ static Errcode call_script(int which, const int* args, int argc, int* result)
 	if (status == POCO_STATUS_ABORTED) {
 		return Err_abort;
 	}
+	/* Nothing typed or clicked while it ran answers the report. */
+	discard_input();
 	err = report_call_failure(status);
 	if (!session.failed) {
 		session.failed = true;
@@ -1000,6 +1000,9 @@ Errcode smode_end(void)
 		/* An error in mode_exit is reported; teardown goes on regardless. */
 		call_script(SMODE_CB_EXIT, NULL, 0, NULL);
 	}
+	/* What was typed during the session's last callbacks is not for Home
+	 * or a restarted main. */
+	discard_input();
 	restore_host();
 	return session.result;
 }

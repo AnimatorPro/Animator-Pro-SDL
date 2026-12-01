@@ -469,13 +469,12 @@ ErrCode ModeUndoStep(void);
  *  One callback runs at a time.  Requesters (Qmenu, Qfile, ...) work inside
  *  one.  Escape in a callback that has run for half a second (checked
  *  every half second after that) asks whether to cancel it; a cancelled
- *  callback ends and the mode goes on.  Other keys and clicks seen by
- *  those checks wait for the mode and reach it, in order, after the
- *  callback: up to 16 of them, later ones are dropped.  A macro records
- *  them where the mode receives them, and does not record an Escape read
- *  by these checks; while a macro plays they are dropped.  Escape while
- *  idle leaves the mode.  Any other error in a callback is reported and
- *  ends the mode.
+ *  callback ends and the mode goes on.  Other keys and clicks made while
+ *  such a callback runs are ignored: they do not cancel it and the mode
+ *  does not receive them.  A macro records neither them nor an Escape read
+ *  by these checks.  Escape while idle leaves the mode.  Any other error
+ *  in a callback is reported and ends the mode; nothing typed while the
+ *  callback ran answers the report.
  *
  *  EnterMode: Success, or an error for an empty or over-long name (31
  *      characters at most), an unknown flag, or a session already open.

@@ -351,8 +351,7 @@ Errcode reset_input(void);
 
 void reuse_input(void);
 bool poll_take_key(SHORT key);
-void hold_input_replay(bool hold);
-int held_input_count(void);
+void discard_input(void);
 
 bool is_pressure(void);
 
