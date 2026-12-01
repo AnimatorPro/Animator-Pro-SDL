@@ -7,7 +7,13 @@ include("${CMAKE_SOURCE_DIR}/src/ani_poco/AniPocoPoeLibrary.cmake")
 
 ani_add_poe_library(objpaint
     SOURCES op_module.c op_file.c op_text.c op_obj.c op_mtl.c op_island.c
+        op_image.c op_stb.c
 )
+# stb_image's JPEG IDCT can overflow int on corrupt data; make that wrap, as
+# it does under MSVC, rather than leave it undefined.
+if(NOT MSVC)
+    set_source_files_properties(op_stb.c PROPERTIES COMPILE_OPTIONS "-fwrapv")
+endif()
 # Only poco_module_get (POCO_MODULE_EXPORT) leaves the module.
 set_target_properties(objpaint PROPERTIES
     C_VISIBILITY_PRESET hidden

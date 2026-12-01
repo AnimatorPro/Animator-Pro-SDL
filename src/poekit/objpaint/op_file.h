@@ -18,6 +18,12 @@
  * if it is larger than max_size, Err_read, Err_no_memory. */
 Errcode op_file_read(const char* path, size_t max_size, char** data, size_t* size);
 
+/* Read at most the first max_size bytes of a file into a malloc'd buffer with
+ * a NUL after them; *whole is set when that is the entire file.  Err_no_file,
+ * Err_read, Err_no_memory. */
+Errcode op_file_read_head(const char* path, size_t max_size, char** data, size_t* size,
+						  bool* whole);
+
 /* Write size bytes to path, replacing it. */
 Errcode op_file_write(const char* path, const void* data, size_t size);
 

@@ -165,6 +165,51 @@ Errcode op_file_read(const char* path, size_t max_size, char** data, size_t* siz
 	return Success;
 }
 
+Errcode op_file_read_head(const char* path, size_t max_size, char** data, size_t* size,
+						  bool* whole)
+{
+	FILE* f;
+	char* buf;
+	size_t len;
+	int extra;
+
+	*data = NULL;
+	*size = 0;
+	*whole = false;
+	if (max_size > SIZE_MAX - 1) {
+		max_size = SIZE_MAX - 1;
+	}
+	if (path == NULL || path[0] == '\0' || path_kind(path) != 0) {
+		return Err_no_file;
+	}
+	f = open_utf8(path, "rb");
+	if (f == NULL) {
+		return Err_no_file;
+	}
+	buf = (char*)malloc(max_size + 1);
+	if (buf == NULL) {
+		fclose(f);
+		return Err_no_memory;
+	}
+	len = fread(buf, 1, max_size, f);
+	if (len < max_size) {
+		if (ferror(f)) {
+			fclose(f);
+			free(buf);
+			return Err_read;
+		}
+		*whole = true;
+	} else {
+		extra = fgetc(f);
+		*whole = extra == EOF && !ferror(f);
+	}
+	fclose(f);
+	buf[len] = '\0';
+	*data = buf;
+	*size = len;
+	return Success;
+}
+
 Errcode op_file_write(const char* path, const void* data, size_t size)
 {
 	FILE* f;

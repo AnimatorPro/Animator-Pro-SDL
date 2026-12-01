@@ -4,15 +4,22 @@
 add_executable(objpaint_unit
     test_objpaint.c
     test_obj.c
+    test_image.c
     ../op_module.c
     ../op_file.c
     ../op_text.c
     ../op_obj.c
     ../op_mtl.c
     ../op_island.c
+    ../op_image.c
+    ../op_stb.c
 )
+if(NOT MSVC)
+    set_source_files_properties(../op_stb.c PROPERTIES COMPILE_OPTIONS "-fwrapv")
+endif()
 target_include_directories(objpaint_unit PRIVATE
     "${CMAKE_SOURCE_DIR}/thirdparty/minunit"
+    "${CMAKE_SOURCE_DIR}/thirdparty/stb"
     "${CMAKE_SOURCE_DIR}/src/inc"
     "${CMAKE_CURRENT_SOURCE_DIR}/.."
 )
