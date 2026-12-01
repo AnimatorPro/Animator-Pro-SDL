@@ -190,6 +190,18 @@ void smode_panel_set_status(const char* text);
 const char* smode_panel_status(void);
 const char* smode_panel_title(void);
 
+/* Called at the top of a builtin a session can't allow: those that change
+ * the flic's size, frame count or file, run another program, or open an
+ * editor of their own.  If a session is open (for PocoChainTo and system,
+ * also once EnterMode() has been asked for) the builtin named is reported,
+ * the running script is stopped as by the abort key (a callback stopped this
+ * way leaves its session open), and true is returned: the builtin is to
+ * return at once.  smode_forbidden_count() counts the refusals and
+ * smode_forbidden_last() names the latest. */
+bool po_smode_forbidden(const char* name);
+int smode_forbidden_count(void);
+const char* smode_forbidden_last(void);
+
 /* A PocoChainTo() left by a script that ran a session is not followed:
  * report it.  smode_chains_ignored() counts the reports. */
 void smode_report_chain_ignored(const char* path);

@@ -1020,3 +1020,49 @@ int smode_chains_ignored(void)
 {
 	return chains_ignored;
 }
+
+/* Builtins refused as soon as EnterMode() has been asked for, not only once
+ * the session is open: they would take the script away from its mode. */
+static const char* const forbidden_on_request[] = {"PocoChainTo", "system"};
+
+static int forbidden_count;
+static char forbidden_last[32];
+
+bool po_smode_forbidden(const char* name)
+{
+	bool refuse = session.open;
+	size_t i;
+
+	if (name == NULL) {
+		name = "";
+	}
+	if (!refuse && session.requested) {
+		for (i = 0; i < sizeof(forbidden_on_request) / sizeof(forbidden_on_request[0]); ++i) {
+			if (strcmp(name, forbidden_on_request[i]) == 0) {
+				refuse = true;
+				break;
+			}
+		}
+	}
+	if (!refuse) {
+		return false;
+	}
+	++forbidden_count;
+	strncpy(forbidden_last, name, sizeof(forbidden_last) - 1);
+	forbidden_last[sizeof(forbidden_last) - 1] = '\0';
+	soft_continu_box("!%s", "smode_forbidden", name);
+	/* Stop the script as the abort key would: quietly, since this is the
+	 * report, and leaving an open session open. */
+	builtin_err = (Errcode)POCO_STATUS_ABORTED;
+	return true;
+}
+
+int smode_forbidden_count(void)
+{
+	return forbidden_count;
+}
+
+const char* smode_forbidden_last(void)
+{
+	return forbidden_last;
+}

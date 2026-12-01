@@ -13,6 +13,7 @@
 #include "softmenu.h"
 #include "textedit.h"
 #include "timemenu.h"
+#include "smode.h"
 #include "title.h"
 #include "util.h"
 #include "wordwrap.h"
@@ -150,6 +151,10 @@ void do_title_menu(void)
 {
 	void* ss;
 
+	/* A script mode is a full-screen mode of its own. */
+	if (smode_active()) {
+		return;
+	}
 	unzoom();
 	hide_mp();
 

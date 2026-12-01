@@ -13,6 +13,7 @@
 #include "render.h"
 #include "undo_redo/undo_redo.h"
 #include "qpoco.h"
+#include "smode.h"
 
 /* Must follow every header that still declares the old global. */
 #include "ani_builtin_err.h"
@@ -27,6 +28,9 @@ void restore(void);
 
 static void po_new_flic(void)
 {
+	if (po_smode_forbidden("NewFlic")) {
+		return;
+	}
 	undo_push(UNDO_TIME_SEGMENT);
 	kill_seq();
 }
@@ -103,6 +107,9 @@ static Errcode po_resize_reset(int width, int height)
 {
 	Errcode err;
 
+	if (po_smode_forbidden("ResizeReset")) {
+		return Err_abort;
+	}
 	if (width <= 0 || width > SHRT_MAX || height <= 0 || height > SHRT_MAX) {
 		return Err_parameter_range;
 	}
@@ -114,6 +121,9 @@ static Errcode po_resize_reset(int width, int height)
  ****************************************************************************/
 static Errcode po_reset(void)
 {
+	if (po_smode_forbidden("Reset")) {
+		return Err_abort;
+	}
 	return in_poco_reset(vb.pencel->width, vb.pencel->height);
 }
 
@@ -131,6 +141,9 @@ static bool po_is_batch(void)
  ****************************************************************************/
 static void po_chainto(char* path)
 {
+	if (po_smode_forbidden("PocoChainTo")) {
+		return;
+	}
 	if (path == NULL) {
 		po_chainto_program_path[0] = '\0';
 	} else {
@@ -149,6 +162,9 @@ static void po_chainto(char* path)
  ****************************************************************************/
 static Errcode po_system(char* cmdline)
 {
+	if (po_smode_forbidden("system")) {
+		return Err_abort;
+	}
 	return Err_unimpl;
 }
 

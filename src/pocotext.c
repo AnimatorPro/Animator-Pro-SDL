@@ -14,6 +14,7 @@
 #include "fli.h"
 #include "palmenu.h"
 #include "pentools.h"
+#include "smode.h"
 
 /* Must follow every header that still declares the old global. */
 #include "ani_builtin_err.h"
@@ -409,6 +410,9 @@ static void po_title_edit(void)
  *		user type in text and move around the text rectangle.
  ****************************************************************************/
 {
+	if (po_smode_forbidden("TitleEdit")) {
+		return;
+	}
 	qpwtitles(0);
 }
 
@@ -423,6 +427,9 @@ static Errcode po_title_render(void)
 {
 	Errcode err;
 
+	if (po_smode_forbidden("TitleRender")) {
+		return Err_abort;
+	}
 	free_render_cashes(); /* AAARRRR */
 	err = do_titles(false);
 	make_render_cashes();

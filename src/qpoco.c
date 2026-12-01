@@ -178,7 +178,9 @@ void report_err_in_file(char* filename)
  ****************************************************************************/
 static void poco_report_err(char* phase, Errcode err)
 {
-	if (err != Err_early_exit) {
+	/* An abort is the user's, or a refusal already reported (smode.h):
+	 * nothing more to say. */
+	if (err != Err_early_exit && err != Err_abort && err != (Errcode)POCO_STATUS_ABORTED) {
 		softerr(err, phase);
 	}
 }
@@ -539,6 +541,11 @@ Errcode qrun_poco(char* sourcename, bool edit_err)
 	AniPocoDiagnosticState diagnostic;
 	bool undo_taken = false;
 	bool session_ran = false;
+
+	/* A script mode's session is the one Poco run there may be. */
+	if (smode_active()) {
+		return Err_in_use;
+	}
 
 CHAIN_ANOTHER_PROGRAM:                  // loop point for chaining programs
 	po_chainto_program_path[0] = '\0';  // start with no chainto program

@@ -12,6 +12,7 @@
 #include "render.h"
 #include "inks.h"
 #include "brush.h"
+#include "smode.h"
 
 /* Must follow every header that still declares the old global. */
 #include "ani_builtin_err.h"
@@ -345,6 +346,11 @@ static bool po_get_multi(void)
  ****************************************************************************/
 static void po_set_multi(bool multi)
 {
+	/* With it on, builtins that work through the time select (LoadColors
+	 * and the like) would open its panel and pass over many frames. */
+	if (multi && po_smode_forbidden("SetMultiFrame")) {
+		return;
+	}
 	vs.multi = multi;
 }
 

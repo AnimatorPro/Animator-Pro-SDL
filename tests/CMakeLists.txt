@@ -715,3 +715,25 @@ if (TARGET vpcore AND WITH_POCO)
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(test_smode_menu PROPERTIES TIMEOUT 60)
 endif()
+
+###############################################################################
+# Script mode: builtins that would restructure the flic, run another program
+# or open an editor are refused inside a session; the host's editors stay
+# shut; frame stepping and the palette and tool requesters still work.
+###############################################################################
+if (TARGET vpcore AND WITH_POCO)
+	add_executable(test_smode_guards
+		test_smode_guards.c
+		undo_fixture.c
+	)
+	target_include_directories(test_smode_guards PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_smode_guards PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_smode_guards PRIVATE vpcore ani_poco_adapter)
+	add_test(NAME test_smode_guards COMMAND test_smode_guards
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_smode_guards PROPERTIES TIMEOUT 120)
+endif()

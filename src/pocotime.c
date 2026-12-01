@@ -8,14 +8,15 @@
 #include "auto.h"
 #include "flx.h"
 #include "render.h"
+#include "smode.h"
 #include "undo_redo/undo_redo.h"
 
 /* Must follow every header that still declares the old global. */
 #include "ani_builtin_err.h"
 
 
-void next_frame();
-void prev_frame();
+void next_frame(void* data);
+void prev_frame(void* data);
 void set_flx_length(int frames);
 Errcode delete_some(int x);
 
@@ -33,11 +34,48 @@ static void po_sleep(double seconds)
 	while (clock > pj_clock_1000());
 }
 
+/* A frame change made by a script: in a session its mode is told, as it
+ * is of one made with the time slider. */
+static void po_frame_changed(void)
+{
+	smode_invalidate(SMODE_DIRTY_FRAME | SMODE_DIRTY_CMAP);
+}
+
+static void po_next_frame(void)
+/*****************************************************************************
+ * void NextFrame(void)
+ ****************************************************************************/
+{
+	next_frame(NULL);
+	po_frame_changed();
+}
+
+static void po_back_frame(void)
+/*****************************************************************************
+ * void BackFrame(void)
+ ****************************************************************************/
+{
+	prev_frame(NULL);
+	po_frame_changed();
+}
+
+static void po_set_frame(int frame)
+/*****************************************************************************
+ * void SetFrame(int frame)
+ ****************************************************************************/
+{
+	flx_seek_frame((SHORT)frame);
+	po_frame_changed();
+}
+
 static void po_playit(long frames)
 /*****************************************************************************
  * void PlayFlic(long frames)
  ****************************************************************************/
 {
+	if (po_smode_forbidden("PlayFlic")) {
+		return;
+	}
 	flx_clear_olays(); /* undraw cels cursors etc */
 	scrub_cur_frame();
 	vp_playit(frames);
@@ -77,6 +115,9 @@ Errcode po_set_flx_length(int frames)
  * ErrCode SetFrameCount(int count)
  ****************************************************************************/
 {
+	if (po_smode_forbidden("SetFrameCount")) {
+		return Err_abort;
+	}
 	if (frames < 1) {
 		return Err_parameter_range;
 	}
@@ -105,6 +146,9 @@ Errcode po_delete_frames(int count)
  * ErrCode DeleteFrames(int count)
  ****************************************************************************/
 {
+	if (po_smode_forbidden("DeleteFrames")) {
+		return Err_abort;
+	}
 	if (count < 1) {
 		return Err_parameter_range;
 	}
@@ -118,6 +162,9 @@ Errcode po_insert_frames(int count)
 {
 	Errcode err;
 
+	if (po_smode_forbidden("InsertFrames")) {
+		return Err_abort;
+	}
 	if (count < 1) {
 		return Err_parameter_range;
 	}
@@ -167,6 +214,9 @@ static Errcode po_over_time(void* effect, void* data)
 	Errcode err;
 	int omulti;
 
+	if (po_smode_forbidden("OverTime")) {
+		return Err_abort;
+	}
 	if (effect == NULL) {
 		return (builtin_err = Err_null_ref);
 	}
@@ -214,6 +264,9 @@ static Errcode po_over_segment(void* effect, void* data)
  * ErrCode OverSegment(ErrCode (*effect)(double time, void *data), void *data)
  ****************************************************************************/
 {
+	if (po_smode_forbidden("OverSegment")) {
+		return Err_abort;
+	}
 	return (po_over_some(effect, data, DOAUTO_SEGMENT));
 }
 
@@ -222,6 +275,9 @@ static Errcode po_over_all(void* effect, void* data)
  * ErrCode OverAll(ErrCode (*effect)(double time, void *data), void *data)
  ****************************************************************************/
 {
+	if (po_smode_forbidden("OverAll")) {
+		return Err_abort;
+	}
 	return (po_over_some(effect, data, DOAUTO_ALL));
 }
 
@@ -234,6 +290,9 @@ Errcode po_poe_overtime(void* effect, void* data)
 	Errcode err;
 	int omulti;
 
+	if (po_smode_forbidden("OverTime")) {
+		return Err_abort;
+	}
 	if (effect == NULL) {
 		return (builtin_err = Err_null_ref);
 	}
@@ -271,6 +330,9 @@ Errcode po_poe_oversegment(void* effect, void* data)
  * POE-accessible version of OverSegment
  ****************************************************************************/
 {
+	if (po_smode_forbidden("OverSegment")) {
+		return Err_abort;
+	}
 	return po_poe_over_some(effect, data, DOAUTO_SEGMENT);
 }
 
@@ -279,6 +341,9 @@ Errcode po_poe_overall(void* effect, void* data)
  * POE-accessible version of OverAll
  ****************************************************************************/
 {
+	if (po_smode_forbidden("OverAll")) {
+		return Err_abort;
+	}
 	return po_poe_over_some(effect, data, DOAUTO_ALL);
 }
 
@@ -423,11 +488,11 @@ PolibTime po_libtime = {
 	"long    Clock1000(void);",
 	po_sleep,
 	"void    sleep(double seconds);",
-	next_frame,
+	po_next_frame,
 	"void    NextFrame(void);",
-	prev_frame,
+	po_back_frame,
 	"void    BackFrame(void);",
-	flx_seek_frame,
+	po_set_frame,
 	"void    SetFrame(int frame);",
 	po_get_frame_position,
 	"int     GetFrame(void);",

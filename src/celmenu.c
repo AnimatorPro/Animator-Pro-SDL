@@ -12,6 +12,7 @@
 #include "rastcurs.h"
 #include "rastrans.h"
 #include "render.h"
+#include "smode.h"
 #include "softmenu.h"
 #include "timemenu.h"
 #include "undo_redo/undo_redo.h"
@@ -1003,7 +1004,8 @@ static void do_cel_menu(bool no_draw_tools)
 	static char panel_key[] = "cel_panel";
 
 
-	if (MENU_ISOPEN(&cel_menu)) {
+	/* A script mode is a full-screen mode of its own. */
+	if (MENU_ISOPEN(&cel_menu) || smode_active()) {
 		return;
 	}
 

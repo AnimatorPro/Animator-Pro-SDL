@@ -8,6 +8,7 @@
 #include "palchunk.h"
 #include "textedit.h"
 #include "mask.h"
+#include "smode.h"
 
 /* Must follow every header that still declares the old global. */
 #include "ani_builtin_err.h"
@@ -35,6 +36,9 @@ static Errcode po_load_fli(char* name)
 {
 	Errcode err;
 
+	if (po_smode_forbidden("LoadFlic")) {
+		return Err_abort;
+	}
 	if (name == NULL) {
 		return builtin_err = Err_null_ref;
 	}
@@ -48,6 +52,10 @@ static Errcode po_load_fli(char* name)
  ****************************************************************************/
 static Errcode po_save_fli(char* name)
 {
+	/* Saving rebuilds the working file from the one saved. */
+	if (po_smode_forbidden("SaveFlic")) {
+		return Err_abort;
+	}
 	if (name == NULL) {
 		return builtin_err = Err_null_ref;
 	}

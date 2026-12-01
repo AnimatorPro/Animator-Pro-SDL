@@ -1641,6 +1641,7 @@ Text smode_no_mu {
 	"![1]"
 }
 Text smode_editor_open { "A script mode can't start while an editor is open." }
+Text smode_forbidden { "![1] can't be used in a script mode." }
 Text cant_find {
 	"Sorry Animator Pro can't find:\n"
 	"![1]\n",

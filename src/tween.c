@@ -18,6 +18,7 @@
 #include "poly.h"
 #include "polyrub.h"
 #include "rastcurs.h"
+#include "smode.h"
 #include "softmenu.h"
 #include "tweenmag.h"
 #include "tweenpul.h"
@@ -1142,7 +1143,8 @@ void tween_menu(bool renderable /* grey out render button? */)
 	void* oundo;
 	void* oredo;
 
-	if (MENU_ISOPEN(&twe_menu)) {
+	/* A script mode is a full-screen mode of its own. */
+	if (MENU_ISOPEN(&twe_menu) || smode_active()) {
 		return;
 	}
 	/* save and clear undo and redo functions */
