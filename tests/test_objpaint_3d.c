@@ -246,17 +246,23 @@ static int write_grid(const char* path, int n)
 	return fclose(f) == 0 ? 0 : -1;
 }
 
+static void sp_set_quiet(bool on);
+
 static Errcode run_body(PocoActivation* activation, void* data)
 {
 	(void)data;
 	act = activation;
+	sp_set_quiet(false);
 	session_body(activation);
+	sp_set_quiet(true);
 	act = NULL;
 	return Success;
 }
 
 /* Run the script on the quad (grid > 0: a grid of that many quads a side)
- * with the session opening in layout; body runs the session. */
+ * with the session opening in layout; body runs the session.  An error the
+ * script meets outside the session goes to stderr, not to a requester that
+ * would wait for a click: the test then fails on body_begin. */
 static Errcode run_script(Session_body body, int layout, int grid)
 {
 	static char script[4096];
@@ -264,6 +270,7 @@ static Errcode run_script(Session_body body, int layout, int grid)
 	char path[1024];
 	char mu[1024];
 	char poe[1024];
+	Errcode err;
 
 	session_body = body;
 	body_begin = Err_uninit;
@@ -278,7 +285,10 @@ static Errcode run_script(Session_body body, int layout, int grid)
 		(grid > 0 ? write_grid(obj, grid) : write_file(obj, QUAD_OBJ)) < 0) {
 		return Err_create;
 	}
-	return qrun_pocofile(path, false);
+	sp_set_quiet(true);
+	err = qrun_pocofile(path, false);
+	sp_set_quiet(false);
+	return err;
 }
 
 static int global_int(const char* name)
