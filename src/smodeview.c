@@ -677,8 +677,14 @@ int smode_texview_doit(void* wndo)
 		if (icb.state & MBRIGHT) {
 			buttons |= SMODE_BUTTON_RIGHT;
 		}
+		/* The screen's mouse settings while mode_click runs: the view's
+		 * would turn the positions PhysicalPollInput reads into texels. */
+		load_wndo_mouset(NULL);
 		smode_dispatch_click(SMODE_VIEW_TEXTURE, icb.sx - w->behind.x, icb.sy - w->behind.y,
 							 buttons, mods, NULL);
+		if (views.w[SMODE_VIEW_TEXTURE] == w) {
+			load_wndo_mouset(w);
+		}
 		return 1;
 	}
 	if (!curs_in_zoombox()) {

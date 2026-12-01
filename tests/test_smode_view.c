@@ -2,23 +2,33 @@
  * screen below the menus, shows the pencel through the zoom machinery, runs
  * the pen tool at texel coordinates and hands Alt or paint-off pen-downs to
  * mode_click; the session closes the views and gives the user's zoom back,
- * and the view's zoom never reaches a settings file. */
+ * and the view's zoom never reaches a settings file.  The last tests run
+ * modedemo (src/resource/modedemo.poc) in its texture view: tools and inks
+ * paint through it, Alt+Shift and Alt+Ctrl drags pan and zoom it, F fits it.
+ *
+ * With MODEDEMO_PNG_DIR set in the environment the stroke test writes
+ * modedemo_view_scale4.png and modedemo_view_scale1.png there: the screen
+ * with a Draw stroke in progress at scale 4 and at scale 1. */
 
 #define INPUT_INTERNALS
 #include "minunit.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <SDL3/SDL.h>
 #include <poco/poco.h>
 
 #include "errcodes.h"
+#include "golden_frame.h"
 #include "idriver.h"
 #include "inks.h"
 #include "input.h"
 #include "jimk.h"
+#include "mask.h"
 #include "menus.h"
+#include "options.h"
 #include "pentools.h"
 #include "ptrmacro.h"
 #include "redo.h"
@@ -31,9 +41,14 @@
 #include "zoom.h"
 #include "rastcurs.h"
 #include "undo_sites.h"
+#include "vpsubs.h"
 #include "qpoco.h"
 #include "timesels.h"
 #include "ani_poco_services.h"
+
+#ifndef MODEDEMO_DIR
+#error MODEDEMO_DIR must name src/resource
+#endif
 
 /*----------------------------------------------------------------------------
  * Scripted input
@@ -49,7 +64,7 @@ typedef struct {
 	void (*probe)(void);
 } Step;
 
-#define MAX_STEPS 64
+#define MAX_STEPS 128
 
 static Step steps[MAX_STEPS];
 static int step_count;
@@ -229,6 +244,7 @@ static void test_teardown(void)
 		saved_ptool = NULL;
 	}
 	smode_set_runner(NULL, NULL);
+	smode_set_abort_check(NULL, NULL);
 	if (vs.zoom_open && vl.zoomwndo != NULL && !zoom_view_attached()) {
 		close_zwinmenu();
 	}
@@ -1576,6 +1592,809 @@ MU_TEST(script_drawing_reaches_the_service_only_through_mode_invalidate)
 	mu_check(full_pencel(&svc_seen.r));
 }
 
+/*----------------------------------------------------------------------------
+ * modedemo in its texture view
+ *--------------------------------------------------------------------------*/
+
+/* modedemo.mu's View items, and its keys. */
+#define DEMO_TEXTURE_VIEW 201
+#define DEMO_NO_VIEW 202
+#define DEMO_FIT_KEY 'f'
+#define UNDO_KEY '\b'
+
+static int copy_resource(const char* name)
+{
+	char from[1024];
+	char to[1024];
+	char buf[4096];
+	size_t n;
+	FILE* fin;
+	FILE* fout;
+
+	snprintf(from, sizeof(from), "%s/%s", MODEDEMO_DIR, name);
+	snprintf(to, sizeof(to), "%s/%s", undo_fixture_dir(), name);
+	if ((fin = fopen(from, "rb")) == NULL) {
+		return -1;
+	}
+	if ((fout = fopen(to, "wb")) == NULL) {
+		fclose(fin);
+		return -1;
+	}
+	while ((n = fread(buf, 1, sizeof(buf), fin)) > 0) {
+		fwrite(buf, 1, n, fout);
+	}
+	fclose(fin);
+	fclose(fout);
+	return 0;
+}
+
+/* The abort key is not polled during the callbacks: an abort poll would
+ * take a step meant for the menu loop or for mode_click's own polling. */
+static int never_abort(void* data)
+{
+	(void)data;
+	return 0;
+}
+
+/* Run modedemo as the Poco menu runs a script; body runs its session. */
+static Errcode run_modedemo(Session_body body)
+{
+	char path[1024];
+
+	if (copy_resource("modedemo.poc") < 0 || copy_resource("modedemo.mu") < 0) {
+		return Err_create;
+	}
+	session_body = body;
+	body_begin = Err_uninit;
+	smode_set_runner(run_body, NULL);
+	smode_set_abort_check(never_abort, NULL);
+	snprintf(path, sizeof(path), "%s/modedemo.poc", undo_fixture_dir());
+	return qrun_pocofile(path, false);
+}
+
+/* Open modedemo's session, pick View > Texture View and show the picture
+ * at scale from its top left. */
+static Errcode begin_demo_view(int scale)
+{
+	if ((body_begin = smode_begin(act)) < Success) {
+		return body_begin;
+	}
+	if ((body_begin = smode_dispatch_menu(DEMO_TEXTURE_VIEW)) < Success) {
+		return body_begin;
+	}
+	if (texview() == NULL || smode_layout() != SMODE_LAYOUT_TEXTURE) {
+		return body_begin = Err_not_found;
+	}
+	return body_begin = smode_set_texture_zoom(scale, 0, 0);
+}
+
+/* The tools and inks the steps switch to, in order, from probe_pick. */
+typedef struct {
+	SHORT tool;
+	int ink;
+	Pixel colour;
+} Pick;
+
+static Pick picks[8];
+static int pick_count;
+static int pick_ix;
+
+static void add_pick(SHORT tool, int ink, Pixel colour)
+{
+	if (pick_count < (int)Array_els(picks)) {
+		picks[pick_count].tool = tool;
+		picks[pick_count].ink = ink;
+		picks[pick_count].colour = colour;
+		++pick_count;
+	}
+}
+
+/* The cursor drawn on screen is the tool's: it comes off before the
+ * tool changes, as when a menu is used to change it. */
+static void probe_pick(void)
+{
+	Pentool* pt;
+	bool was_on;
+
+	if (pick_ix >= pick_count) {
+		return;
+	}
+	pt = id_find_option(ptool_list, picks[pick_ix].tool);
+	if (pt != NULL) {
+		was_on = hide_mouse();
+		vl.ptool = pt;
+		if (was_on) {
+			show_mouse();
+		}
+	}
+	id_set_curink(picks[pick_ix].ink);
+	vs.ccolor = picks[pick_ix].colour;
+	++pick_ix;
+}
+
+/* Plain painting settings: a one-pixel pen, filled shapes, no grid or
+ * mask; and the first pick. */
+static void demo_paint_setup(void)
+{
+	saved_ptool = vl.ptool;
+	pick_ix = 0;
+	probe_pick();
+	vs.fillp = 1;
+	vs.use_brush = 0;
+	vs.use_grid = 0;
+	vs.use_mask = 0;
+	vs.make_mask = 0;
+	vs.multi = 0;
+	set_render_clip(NULL);
+}
+
+/* Over texel tx, ty, the next pick's tool, ink and colour. */
+static void add_pick_step(int tx, int ty)
+{
+	int x, y;
+
+	texel_point(tx, ty, 0, &x, &y);
+	add_step(x, y, 0, 0, SDL_KMOD_NONE, probe_pick);
+}
+
+/* Click at texel a and again at texel b: how Line, Box and Circle take
+ * their two points. */
+static void add_two_point_tool(int ax, int ay, int bx, int by)
+{
+	int x0, y0, x1, y1;
+
+	texel_point(ax, ay, 0, &x0, &y0);
+	texel_point(bx, by, 0, &x1, &y1);
+	add_step(x0, y0, 0, 0, SDL_KMOD_NONE, NULL);
+	add_click(x0, y0, SDL_KMOD_NONE);
+	add_step(x1, y1, 0, 0, SDL_KMOD_NONE, NULL);
+	add_click(x1, y1, SDL_KMOD_NONE);
+}
+
+/* One click at texel t. */
+static void add_one_point_tool(int tx, int ty)
+{
+	int x, y;
+
+	texel_point(tx, ty, 0, &x, &y);
+	add_step(x, y, 0, 0, SDL_KMOD_NONE, NULL);
+	add_click(x, y, SDL_KMOD_NONE);
+}
+
+/* A pen-down drag through screen points pts[0..n-1], then up.  probe (when
+ * not NULL) runs on the poll before the last point, the stroke in
+ * progress. */
+static void add_drag(const int* pts, int n, SDL_Keymod mod, void (*probe)(void))
+{
+	int i;
+
+	add_step(pts[0], pts[1], 0, 0, mod, NULL);
+	for (i = 0; i < n; i++) {
+		add_step(pts[2 * i], pts[2 * i + 1], MBPEN, 0, mod, i == n - 1 ? probe : NULL);
+	}
+	add_step(pts[2 * (n - 1)], pts[2 * (n - 1) + 1], 0, 0, mod, NULL);
+	add_step(pts[2 * (n - 1)], pts[2 * (n - 1) + 1], 0, 0, SDL_KMOD_NONE, NULL);
+}
+
+static Pixel pencel_px(int x, int y)
+{
+	return (Pixel)pj_get_dot(vb.pencel, (SHORT)x, (SHORT)y);
+}
+
+/* The view's pixel at the top left of texel tx, ty's fat pixel. */
+static Pixel view_px(int tx, int ty)
+{
+	Rectangle* box = zoom_box_rect_for_test();
+
+	return (Pixel)pj_get_dot(texview(), (SHORT)(box->x + (tx - vl.zrect.x) * vs.zoomscale),
+							 (SHORT)(box->y + (ty - vl.zrect.y) * vs.zoomscale));
+}
+
+#define PEN_W UNDO_FIXTURE_WIDTH
+#define PEN_H UNDO_FIXTURE_HEIGHT
+
+static Pixel pre_px[PEN_W * PEN_H];
+
+static bool snap_pencel(Pixel* buf)
+{
+	int x, y;
+
+	if (vb.pencel->width != PEN_W || vb.pencel->height != PEN_H) {
+		return false;
+	}
+	for (y = 0; y < PEN_H; y++) {
+		for (x = 0; x < PEN_W; x++) {
+			buf[y * PEN_W + x] = pencel_px(x, y);
+		}
+	}
+	return true;
+}
+
+static void put_pencel(const Pixel* buf)
+{
+	int x, y;
+
+	for (y = 0; y < PEN_H; y++) {
+		for (x = 0; x < PEN_W; x++) {
+			pj_put_dot(vb.pencel, buf[y * PEN_W + x], x, y);
+		}
+	}
+	dirty_frame = 1;
+}
+
+static void dump_png(const char* name)
+{
+	const char* dir = getenv("MODEDEMO_PNG_DIR");
+	char path[1024];
+	GoldenFrame f;
+
+	if (dir == NULL) {
+		return;
+	}
+	memset(&f, 0, sizeof(f));
+	if (golden_capture_screen(&f) == 0) {
+		snprintf(path, sizeof(path), "%s/%s.png", dir, name);
+		golden_dump_png(&f, path);
+		golden_frame_free(&f);
+	}
+}
+
+static struct {
+	bool ok[16];
+	int n[16];
+	unsigned long sum[8];
+	int sums;
+	Pixel px[16];
+	Pixel vpx[16];
+	int vpxs;
+} demo;
+
+/* The frame's checksum, the cursor off: a brush cursor over the picture
+ * is drawn into the pencel. */
+static void probe_sum(void)
+{
+	bool was_on = hide_mouse();
+
+	if (demo.sums < (int)Array_els(demo.sum)) {
+		demo.sum[demo.sums++] = undo_fixture_checksum();
+	}
+	if (was_on) {
+		show_mouse();
+	}
+}
+
+/*-------------------------------------------------- tools through the view */
+
+/* The view's pixels for the texels each tool painted, while the view is up. */
+static void probe_tools_view(void)
+{
+	demo.vpx[0] = view_px(15, 5);  /* line */
+	demo.vpx[1] = view_px(35, 15); /* box, then filled */
+	demo.vpx[2] = view_px(52, 30); /* circle */
+	demo.vpxs = 3;
+}
+
+static void body_tools(PocoActivation* activation)
+{
+	int x, y;
+
+	(void)activation;
+	if (begin_demo_view(2) < Success) {
+		return;
+	}
+	demo_paint_setup();
+	snap_pencel(pre_px);
+	/* picks: line, box, circle, fill */
+	add_two_point_tool(5, 5, 25, 5);
+	add_pick_step(1, 1);
+	add_two_point_tool(30, 10, 40, 20);
+	add_pick_step(1, 1);
+	add_two_point_tool(52, 30, 58, 30);
+	add_pick_step(1, 1);
+	add_one_point_tool(35, 15);
+	texel_point(1, 1, 0, &x, &y);
+	add_step(x, y, 0, 0, SDL_KMOD_NONE, probe_tools_view);
+	run_loop(x, y);
+	demo.ok[0] = pick_ix == pick_count;
+}
+
+MU_TEST(modedemo_line_box_circle_fill_paint_through_the_texture_view)
+{
+	int x;
+
+	mu_check(begin());
+	memset(&demo, 0, sizeof(demo));
+	pick_count = 0;
+	add_pick(LINE_PTOOL, opq_INKID, 0x41);
+	add_pick(BOX_PTOOL, opq_INKID, 0x42);
+	add_pick(CIRCLE_PTOOL, opq_INKID, 0x43);
+	add_pick(FILL_PTOOL, opq_INKID, 0x44);
+	run_modedemo(body_tools);
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(demo.ok[0]);
+	/* the line, from texel 5 to 25 on row 5 */
+	for (x = 5; x <= 25; x++) {
+		mu_assert_int_eq(0x41, pencel_px(x, 5));
+	}
+	mu_assert_int_eq(pre_px[4 * PEN_W + 15], pencel_px(15, 4));
+	/* the box, filled with 0x42, then filled over with 0x44 */
+	mu_assert_int_eq(0x44, pencel_px(30, 10));
+	mu_assert_int_eq(0x44, pencel_px(40, 20));
+	mu_assert_int_eq(0x44, pencel_px(35, 15));
+	mu_assert_int_eq(pre_px[21 * PEN_W + 41], pencel_px(41, 21));
+	/* the circle about texel 52, 30 */
+	mu_assert_int_eq(0x43, pencel_px(52, 30));
+	mu_assert_int_eq(0x43, pencel_px(55, 30));
+	mu_assert_int_eq(pre_px[30 * PEN_W + 63], pencel_px(63, 30));
+	/* and the view showed each */
+	mu_assert_int_eq(3, demo.vpxs);
+	mu_assert_int_eq(0x41, demo.vpx[0]);
+	mu_assert_int_eq(0x44, demo.vpx[1]);
+	mu_assert_int_eq(0x43, demo.vpx[2]);
+}
+
+/*------------------------------------------------------ strokes and undo */
+
+static void probe_dump_scale4(void)
+{
+	demo.n[0] = vs.zoomscale;
+	dump_png("modedemo_view_scale4");
+}
+
+static void probe_dump_scale1(void)
+{
+	demo.n[1] = vs.zoomscale;
+	dump_png("modedemo_view_scale1");
+}
+
+/* Screen point of texel tx, ty at scale 1 with the picture centred in the
+ * view (where F puts it). */
+static void fitted_point(int tx, int ty, int* x, int* y)
+{
+	Wndo* w = texview();
+
+	*x = w->behind.x + (w->width - PEN_W) / 2 + tx;
+	*y = w->behind.y + (w->height - PEN_H) / 2 + ty;
+}
+
+static void body_strokes(PocoActivation* activation)
+{
+	int pts[8];
+	int i, x, y;
+
+	(void)activation;
+	if (begin_demo_view(4) < Success) {
+		return;
+	}
+	demo_paint_setup();
+	probe_sum(); /* 0: before */
+	/* a stroke at scale 4 along row 10 */
+	for (i = 0; i < 4; i++) {
+		texel_point(10 + 4 * i, 10, 1, &pts[2 * i], &pts[2 * i + 1]);
+	}
+	add_drag(pts, 4, SDL_KMOD_NONE, probe_dump_scale4);
+	add_step(pts[6], pts[7], 0, 0, SDL_KMOD_NONE, probe_sum); /* 1: one stroke */
+	/* F: scale 1, centred; then a stroke along row 30 */
+	add_key(pts[6], pts[7], DEMO_FIT_KEY);
+	for (i = 0; i < 4; i++) {
+		fitted_point(10 + 5 * i, 30, &pts[2 * i], &pts[2 * i + 1]);
+	}
+	add_drag(pts, 4, SDL_KMOD_NONE, probe_dump_scale1);
+	add_step(pts[6], pts[7], 0, 0, SDL_KMOD_NONE, probe_sum); /* 2: two strokes */
+	/* undo once, then again */
+	add_key(pts[6], pts[7], UNDO_KEY);
+	add_step(pts[6], pts[7], 0, 0, SDL_KMOD_NONE, probe_sum); /* 3 */
+	add_key(pts[6], pts[7], UNDO_KEY);
+	add_step(pts[6], pts[7], 0, 0, SDL_KMOD_NONE, probe_sum); /* 4 */
+	x = pts[6];
+	y = pts[7];
+	run_loop(x, y);
+}
+
+MU_TEST(modedemo_draw_stroke_through_the_view_is_one_undo_step)
+{
+	VFUNC saved_undoit = vl.undoit;
+
+	mu_check(begin());
+	memset(&demo, 0, sizeof(demo));
+	pick_count = 0;
+	add_pick(DRAW_PTOOL, opq_INKID, 0x47);
+	/* the Home screen's undo, as main() installs it */
+	vl.undoit = stack_undo;
+	run_modedemo(body_strokes);
+	vl.undoit = saved_undoit;
+	mu_assert_int_eq(Success, body_begin);
+	mu_assert_int_eq(5, demo.sums);
+	mu_assert_int_eq(4, demo.n[0]); /* the first stroke ran at scale 4 */
+	mu_assert_int_eq(1, demo.n[1]); /* F, then the second at scale 1 */
+	mu_check(demo.sum[1] != demo.sum[0]);
+	mu_check(demo.sum[2] != demo.sum[1]);
+	mu_check(demo.sum[3] == demo.sum[1]); /* one undo takes one stroke back */
+	mu_check(demo.sum[4] == demo.sum[0]);
+}
+
+/*------------------------------------------------------------ glass, smear */
+
+static Rectangle glass_rect;
+static Pixel glass_view[PEN_W * PEN_H];
+
+static void body_glass(PocoActivation* activation)
+{
+	int x, y;
+
+	(void)activation;
+	if (begin_demo_view(2) < Success) {
+		return;
+	}
+	demo_paint_setup();
+	snap_pencel(pre_px);
+	glass_rect.x = 8;
+	glass_rect.y = 6;
+	glass_rect.width = 20;
+	glass_rect.height = 12;
+	add_two_point_tool(glass_rect.x, glass_rect.y, glass_rect.x + glass_rect.width - 1,
+					   glass_rect.y + glass_rect.height - 1);
+	texel_point(1, 1, 0, &x, &y);
+	add_step(x, y, 0, 0, SDL_KMOD_NONE, NULL);
+	run_loop(x, y);
+	demo.ok[0] = pick_ix == 1;
+	snap_pencel(glass_view);
+	/* The same box through box_apply on the same picture. */
+	put_pencel(pre_px);
+	save_undo();
+	box_apply(&glass_rect);
+	demo.sum[0] = undo_fixture_checksum();
+	put_pencel(glass_view);
+	demo.sum[1] = undo_fixture_checksum();
+}
+
+static void body_smear(PocoActivation* activation)
+{
+	int pts[10];
+	int i;
+
+	(void)activation;
+	if (begin_demo_view(2) < Success) {
+		return;
+	}
+	demo_paint_setup();
+	snap_pencel(pre_px);
+	for (i = 0; i < 5; i++) {
+		texel_point(10 + 4 * i, 20, 0, &pts[2 * i], &pts[2 * i + 1]);
+	}
+	add_drag(pts, 5, SDL_KMOD_NONE, NULL);
+	run_loop(pts[8], pts[9]);
+}
+
+MU_TEST(modedemo_glass_and_smear_inks_paint_through_the_view)
+{
+	int x, y, changed, matched, dx;
+
+	/* Glass, which reads the pixel underneath: the box through the view
+	 * is the box box_apply makes. */
+	mu_check(begin());
+	memset(&demo, 0, sizeof(demo));
+	pick_count = 0;
+	add_pick(BOX_PTOOL, tsp_INKID, 0x30);
+	run_modedemo(body_glass);
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(demo.ok[0]);
+	changed = 0;
+	for (y = glass_rect.y; y < glass_rect.y + glass_rect.height; y++) {
+		for (x = glass_rect.x; x < glass_rect.x + glass_rect.width; x++) {
+			changed += glass_view[y * PEN_W + x] != pre_px[y * PEN_W + x];
+		}
+	}
+	mu_check(changed > glass_rect.width * glass_rect.height / 2);
+	mu_assert_int_eq(pre_px[5 * PEN_W + 8], glass_view[5 * PEN_W + 8]); /* outside */
+	mu_check(demo.sum[0] == demo.sum[1]);
+	test_teardown();
+
+	/* Smear, which reads its neighbours: a stroke along row 20 changes
+	 * pixels on that row only, each to a pixel of the row before the
+	 * stroke a few texels along. */
+	test_setup();
+	mu_check(begin());
+	memset(&demo, 0, sizeof(demo));
+	pick_count = 0;
+	add_pick(DRAW_PTOOL, smea_INKID, 0x30);
+	run_modedemo(body_smear);
+	mu_assert_int_eq(Success, body_begin);
+	changed = 0;
+	matched = 0;
+	for (y = 0; y < PEN_H; y++) {
+		for (x = 0; x < PEN_W; x++) {
+			Pixel now = pencel_px(x, y);
+
+			if (now == pre_px[y * PEN_W + x]) {
+				continue;
+			}
+			++changed;
+			mu_assert_int_eq(20, y);
+			for (dx = -4; dx <= 4; dx++) {
+				if (x + dx >= 0 && x + dx < PEN_W && now == pre_px[y * PEN_W + x + dx]) {
+					++matched;
+					break;
+				}
+			}
+		}
+	}
+	mu_check(changed > 4);
+	mu_assert_int_eq(changed, matched);
+}
+
+/*------------------------------------------------------------- mask, grid */
+
+static void body_mask_grid(PocoActivation* activation)
+{
+	int x, y;
+
+	(void)activation;
+	if (begin_demo_view(2) < Success) {
+		return;
+	}
+	demo_paint_setup();
+	/* the mask protects texels 32-35, 8-11 */
+	if (alloc_the_mask() < Success) {
+		return;
+	}
+	pj_clear_rast(mask_rast);
+	pj_set_rect(mask_rast, 1, 32, 8, 4, 4);
+	vs.use_mask = 1;
+	snap_pencel(pre_px);
+	add_two_point_tool(30, 6, 40, 14);
+	texel_point(1, 1, 0, &x, &y);
+	add_step(x, y, 0, 0, SDL_KMOD_NONE, NULL);
+	run_loop(x, y);
+	vs.use_mask = 0;
+	demo.ok[0] = pick_ix == 1;
+}
+
+static void probe_grid_on(void)
+{
+	vl.grid.x = 0;
+	vl.grid.y = 0;
+	vl.grid.width = 8;
+	vl.grid.height = 8;
+	vs.use_grid = 1;
+}
+
+static void body_grid(PocoActivation* activation)
+{
+	int x0, y0, x1, y1;
+
+	(void)activation;
+	if (begin_demo_view(2) < Success) {
+		return;
+	}
+	demo_paint_setup();
+	snap_pencel(pre_px);
+	/* off-grid clicks at 9, 22 and 30, 21 snap to 8, 24 and 32, 24 */
+	texel_point(9, 22, 0, &x0, &y0);
+	texel_point(30, 21, 0, &x1, &y1);
+	add_step(x0, y0, 0, 0, SDL_KMOD_NONE, probe_grid_on);
+	add_click(x0, y0, SDL_KMOD_NONE);
+	add_step(x1, y1, 0, 0, SDL_KMOD_NONE, NULL);
+	add_click(x1, y1, SDL_KMOD_NONE);
+	run_loop(x1, y1);
+	vs.use_grid = 0;
+}
+
+MU_TEST(modedemo_mask_and_grid_apply_in_the_view)
+{
+	int x, y;
+
+	/* The mask: a box over it leaves the protected texels as they were. */
+	mu_check(begin());
+	memset(&demo, 0, sizeof(demo));
+	pick_count = 0;
+	add_pick(BOX_PTOOL, opq_INKID, 0x45);
+	run_modedemo(body_mask_grid);
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(demo.ok[0]);
+	for (y = 6; y <= 14; y++) {
+		for (x = 30; x <= 40; x++) {
+			if (x >= 32 && x < 36 && y >= 8 && y < 12) {
+				mu_assert_int_eq(pre_px[y * PEN_W + x], pencel_px(x, y));
+			} else {
+				mu_assert_int_eq(0x45, pencel_px(x, y));
+			}
+		}
+	}
+	test_teardown();
+
+	/* The grid: the line's ends snap to it. */
+	test_setup();
+	mu_check(begin());
+	memset(&demo, 0, sizeof(demo));
+	pick_count = 0;
+	add_pick(LINE_PTOOL, opq_INKID, 0x46);
+	run_modedemo(body_grid);
+	mu_assert_int_eq(Success, body_begin);
+	for (x = 8; x <= 32; x++) {
+		mu_assert_int_eq(0x46, pencel_px(x, 24));
+	}
+	mu_assert_int_eq(pre_px[24 * PEN_W + 7], pencel_px(7, 24));
+	mu_assert_int_eq(pre_px[24 * PEN_W + 33], pencel_px(33, 24));
+	mu_assert_int_eq(pre_px[22 * PEN_W + 9], pencel_px(9, 22));
+}
+
+/*------------------------------------------------------------ pan and zoom */
+
+/* Where the host keeps a source along one axis: inside the picture. */
+static int kept_source(int src, int size, int view_size, int scale)
+{
+	int shown = min_int((view_size + scale - 1) / scale, size);
+
+	if (src > size - shown) {
+		src = size - shown;
+	}
+	return src < 0 ? 0 : src;
+}
+
+static struct {
+	int scale[4], sx[4], sy[4];
+	bool shows[4]; /* the view's top left fat pixel is the source texel */
+	int n;
+} nav;
+
+static void probe_nav(void)
+{
+	Rectangle* box = zoom_box_rect_for_test();
+	int i = nav.n;
+
+	if (i >= (int)Array_els(nav.scale)) {
+		return;
+	}
+	smode_texture_zoom(&nav.scale[i], &nav.sx[i], &nav.sy[i]);
+	nav.shows[i] = pj_get_dot(texview(), box->x, box->y) ==
+					   pj_get_dot(vb.pencel, (SHORT)nav.sx[i], (SHORT)nav.sy[i]) &&
+				   pj_get_dot(texview(), box->x + vs.zoomscale * 3 + vs.zoomscale - 1, box->y) ==
+					   pj_get_dot(vb.pencel, (SHORT)(nav.sx[i] + 3), (SHORT)nav.sy[i]);
+	nav.n++;
+}
+
+static int nav_vw, nav_vh;
+static int pan_x0, pan_y0;
+
+static void body_nav(PocoActivation* activation)
+{
+	int x, y, pts[6];
+
+	(void)activation;
+	memset(&nav, 0, sizeof(nav));
+	if (begin_demo_view(16) < Success) {
+		return;
+	}
+	demo_paint_setup();
+	nav_vw = texview()->width;
+	nav_vh = texview()->height;
+	smode_set_texture_zoom(16, 20, 15);
+	smode_texture_zoom(&nav.scale[3], &pan_x0, &pan_y0);
+	x = texview()->behind.x + nav_vw / 2;
+	y = texview()->behind.y + nav_vh / 2;
+	/* Alt+Shift drag 80 right, 48 up: the picture follows, 5 and 3 texels */
+	pts[0] = x;
+	pts[1] = y;
+	pts[2] = x + 40;
+	pts[3] = y - 20;
+	pts[4] = x + 80;
+	pts[5] = y - 48;
+	add_drag(pts, 3, SDL_KMOD_LALT | SDL_KMOD_LSHIFT, NULL);
+	add_step(x, y, 0, 0, SDL_KMOD_NONE, probe_nav); /* 0 */
+	/* Alt+Ctrl drag 70 left: two steps out, 16 to 8 */
+	pts[0] = x;
+	pts[1] = y;
+	pts[2] = x - 40;
+	pts[3] = y;
+	pts[4] = x - 70;
+	pts[5] = y + 10;
+	add_drag(pts, 3, SDL_KMOD_LALT | SDL_KMOD_LCTRL, NULL);
+	add_step(x, y, 0, 0, SDL_KMOD_NONE, probe_nav); /* 1 */
+	/* and 300 left: all the way out to 1 */
+	pts[2] = x - 150;
+	pts[4] = x - 300;
+	pts[5] = y;
+	add_drag(pts, 3, SDL_KMOD_LALT | SDL_KMOD_LCTRL, NULL);
+	add_step(x, y, 0, 0, SDL_KMOD_NONE, probe_nav); /* 2 */
+	run_loop(x, y);
+	demo.n[0] = global_int("refreshes");
+}
+
+MU_TEST(modedemo_pan_and_zoom_callbacks_change_what_the_view_shows)
+{
+	int pw = UNDO_FIXTURE_WIDTH;
+	int ph = UNDO_FIXTURE_HEIGHT;
+	int mid_x, mid_y, sx, sy;
+
+	mu_check(begin());
+	memset(&demo, 0, sizeof(demo));
+	pick_count = 0;
+	add_pick(DRAW_PTOOL, opq_INKID, 0x48);
+	use_probe_tool(); /* a pen tool would run on a plain pen-down */
+	run_modedemo(body_nav);
+	mu_assert_int_eq(Success, body_begin);
+	mu_assert_int_eq(3, nav.n);
+	mu_assert_int_eq(0, tool.calls); /* Alt drags never paint */
+	mu_assert_int_eq(16, nav.scale[3]);
+
+	/* the pan: the texture followed the cursor by 1/16 texel per pixel */
+	mu_assert_int_eq(16, nav.scale[0]);
+	mu_assert_int_eq(kept_source(pan_x0 - 80 / 16, pw, nav_vw, 16), nav.sx[0]);
+	mu_assert_int_eq(kept_source(pan_y0 + 48 / 16, ph, nav_vh, 16), nav.sy[0]);
+	mu_check(nav.sx[0] != pan_x0 || nav.sy[0] != pan_y0);
+	mu_check(nav.shows[0]);
+
+	/* the zoom out to 8 kept the texel at the view's centre there */
+	mid_x = nav.sx[0] + min_int(pw, nav_vw / 16) / 2;
+	mid_y = nav.sy[0] + min_int(ph, nav_vh / 16) / 2;
+	sx = kept_source(mid_x - nav_vw / 8 / 2, pw, nav_vw, 8);
+	sy = kept_source(mid_y - nav_vh / 8 / 2, ph, nav_vh, 8);
+	mu_assert_int_eq(8, nav.scale[1]);
+	mu_assert_int_eq(sx, nav.sx[1]);
+	mu_assert_int_eq(sy, nav.sy[1]);
+	mu_check(nav.shows[1]);
+
+	/* and on out to 1, where it stops */
+	mu_assert_int_eq(1, nav.scale[2]);
+	mu_check(nav.shows[2]);
+}
+
+static void body_fit(PocoActivation* activation)
+{
+	Rectangle* box;
+	Wndo* w;
+	bool used = false;
+
+	(void)activation;
+	if (begin_demo_view(8) < Success) {
+		return;
+	}
+	w = texview();
+	smode_set_texture_zoom(8, 30, 20);
+	smode_texture_zoom(&nav.scale[0], &nav.sx[0], &nav.sy[0]);
+	demo.ok[0] = smode_dispatch_key(DEMO_FIT_KEY, 0, &used) >= Success && used;
+	smode_texture_zoom(&nav.scale[1], &nav.sx[1], &nav.sy[1]);
+	box = zoom_box_rect_for_test();
+	demo.n[0] = box->x;
+	demo.n[1] = box->y;
+	demo.n[2] = box->width;
+	demo.n[3] = box->height;
+	demo.n[4] = w->width;
+	demo.n[5] = w->height;
+	demo.ok[1] = pj_get_dot(w, box->x, box->y) == pj_get_dot(vb.pencel, 0, 0);
+	/* View > No View: the view goes; F is still the mode's key */
+	smode_dispatch_menu(DEMO_NO_VIEW);
+	demo.ok[2] = texview() == NULL && smode_layout() == SMODE_LAYOUT_NONE;
+	used = false;
+	demo.ok[3] = smode_dispatch_key('F', 0, &used) >= Success && used;
+	demo.ok[4] = smode_active() && !smode_closing();
+}
+
+MU_TEST(modedemo_f_key_returns_to_scale_1_centred)
+{
+	mu_check(begin());
+	memset(&demo, 0, sizeof(demo));
+	memset(&nav, 0, sizeof(nav));
+	run_modedemo(body_fit);
+	mu_assert_int_eq(Success, body_begin);
+	mu_assert_int_eq(8, nav.scale[0]);
+	mu_check(nav.sx[0] > 0 || nav.sy[0] > 0);
+	mu_check(demo.ok[0]);
+	mu_assert_int_eq(1, nav.scale[1]);
+	mu_assert_int_eq(0, nav.sx[1]);
+	mu_assert_int_eq(0, nav.sy[1]);
+	/* the whole picture, centred in the view */
+	mu_assert_int_eq(UNDO_FIXTURE_WIDTH, demo.n[2]);
+	mu_assert_int_eq(UNDO_FIXTURE_HEIGHT, demo.n[3]);
+	mu_assert_int_eq((demo.n[4] - UNDO_FIXTURE_WIDTH) / 2, demo.n[0]);
+	mu_assert_int_eq((demo.n[5] - UNDO_FIXTURE_HEIGHT) / 2, demo.n[1]);
+	mu_check(demo.ok[1]);
+	mu_check(demo.ok[2]);
+	mu_check(demo.ok[3]);
+	mu_check(demo.ok[4]);
+}
+
 MU_TEST_SUITE(smode_view_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -1598,6 +2417,12 @@ MU_TEST_SUITE(smode_view_suite)
 	MU_RUN_TEST(frame_seek_calls_frame_changed_before_mode_refresh);
 	MU_RUN_TEST(ops_are_unregistered_at_session_end);
 	MU_RUN_TEST(script_drawing_reaches_the_service_only_through_mode_invalidate);
+	MU_RUN_TEST(modedemo_line_box_circle_fill_paint_through_the_texture_view);
+	MU_RUN_TEST(modedemo_draw_stroke_through_the_view_is_one_undo_step);
+	MU_RUN_TEST(modedemo_glass_and_smear_inks_paint_through_the_view);
+	MU_RUN_TEST(modedemo_mask_and_grid_apply_in_the_view);
+	MU_RUN_TEST(modedemo_pan_and_zoom_callbacks_change_what_the_view_shows);
+	MU_RUN_TEST(modedemo_f_key_returns_to_scale_1_centred);
 }
 
 int main(void)

@@ -811,14 +811,17 @@ endif()
 if (TARGET vpcore AND WITH_POCO)
 	add_executable(test_smode_view
 		test_smode_view.c
+		golden_frame.c
 		undo_fixture.c
 	)
 	target_include_directories(test_smode_view PRIVATE
 		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/thirdparty/stb
 		${CMAKE_SOURCE_DIR}/src/inc
 		${CMAKE_SOURCE_DIR}/src
 	)
-	target_compile_definitions(test_smode_view PRIVATE CLIB_MEMORY)
+	target_compile_definitions(test_smode_view PRIVATE CLIB_MEMORY
+		MODEDEMO_DIR="${CMAKE_SOURCE_DIR}/src/resource")
 	target_link_libraries(test_smode_view PRIVATE vpcore ani_poco_adapter)
 	add_test(NAME test_smode_view COMMAND test_smode_view
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)

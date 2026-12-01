@@ -8,6 +8,12 @@
  **  runs, calling the mode_* functions below as the user picks menu items,
  **  presses panel buttons and keys.  Demo > Quit (or Escape) leaves it.
  **
+ **  View > Texture View shows the picture in a view covering the screen;
+ **  every tool paints in it, and each stroke is one undo step.  In the
+ **  view, Alt+Shift drag pans, Alt+Ctrl drag left or right zooms about the
+ **  view's centre, and F goes back to scale 1, centred.  View > No View
+ **  shows the picture as usual again.
+ **
  **/
 
 /* EnterMode()'s undo flags (MODE_UNDO_...) and the dirty bits
@@ -22,17 +28,25 @@
 #define ITEM_RESTART 105
 #define ITEM_GUARDED 106
 #define ITEM_QUIT 107
+#define ITEM_TEXTURE_VIEW 201
+#define ITEM_NO_VIEW 202
 
 /* Panel buttons. */
 #define BUTTON_TOGGLE 1
 #define BUTTON_PUSH 2
 
-/* The one key the mode handles. */
+/* The keys the mode handles. */
 #define DEMO_KEY 'x'
+#define FIT_KEY 'f'
+
+/* The texture view's zoom steps, and how far to drag for one step. */
+#define SCALE_COUNT 8
+#define ZOOM_STEP_PIXELS 32
 
 #define MARKER_SIZE 8
 
 char *colours[] = {"Red", "Green", "Blue", "Cancel"};
+int scales[SCALE_COUNT] = {1, 2, 3, 4, 6, 8, 12, 16};
 
 Boolean checked;   /* Demo > Checked */
 Boolean toggled;   /* the Toggle button */
@@ -55,13 +69,116 @@ void draw_marker(void)
 	Screen *phys = GetPhysicalScreen();
 	int width, height;
 
-	if (phys == GetPicScreen())
+	if (phys == GetPicScreen() || ModeGetLayout() != MODE_LAYOUT_NONE)
 		return;
 	GetScreenSize(phys, &width, &height);
 	marker_x = width - 2 * MARKER_SIZE;
 	marker_y = 2 * MARKER_SIZE;
 	SetBox(phys, ui_bright, marker_x - 1, marker_y - 1, MARKER_SIZE + 2, MARKER_SIZE + 2);
 	SetBox(phys, ui_red, marker_x, marker_y, MARKER_SIZE, MARKER_SIZE);
+}
+
+/* Check the View menu's item for the current layout. */
+void show_layout(void)
+{
+	int layout = ModeGetLayout();
+
+	ModeSetChecked(ITEM_TEXTURE_VIEW, layout == MODE_LAYOUT_TEXTURE);
+	ModeSetChecked(ITEM_NO_VIEW, layout == MODE_LAYOUT_NONE);
+}
+
+/* The source that centres a picture size pixels long in a view view_size
+ * pixels long at scale: 0 when the picture fits. */
+int centred_source(int size, int view_size, int scale)
+{
+	int shown = view_size / scale;
+
+	if (view_size <= 0 || shown >= size)
+		return 0;
+	return (size - shown) / 2;
+}
+
+/* The picture pixel at the middle of the view along one axis, for a view
+ * view_size long showing from source at scale. */
+int middle_texel(int source, int size, int view_size, int scale)
+{
+	int shown = view_size / scale;
+
+	if (shown > size)
+		shown = size;
+	return source + shown / 2;
+}
+
+/* Alt+Shift drag: the picture follows the cursor until the pen is up. */
+void pan_drag(int start_x, int start_y)
+{
+	int scale, src_x, src_y, x, y, left, right, key;
+	int last_x = start_x;
+	int last_y = start_y;
+
+	ModeGetTextureZoom(&scale, &src_x, &src_y);
+	for (;;) {
+		PhysicalPollInput(&x, &y, &left, &right, &key);
+		if (!left)
+			break;
+		if (x != last_x || y != last_y) {
+			ModeSetTextureZoom(scale, src_x - (x - start_x) / scale, src_y - (y - start_y) / scale);
+			last_x = x;
+			last_y = y;
+		}
+	}
+}
+
+/* The step of scales[] nearest below scale. */
+int scale_step(int scale)
+{
+	int i = SCALE_COUNT - 1;
+
+	while (i > 0 && scales[i] > scale)
+		i = i - 1;
+	return i;
+}
+
+/* Alt+Ctrl drag: one zoom step per ZOOM_STEP_PIXELS across, right in and
+ * left out, keeping the picture pixel at the view's centre there. */
+void zoom_drag(int view, int start_x)
+{
+	int scale, src_x, src_y, x, y, left, right, key;
+	int vx, vy, vw, vh, width, height, mid_x, mid_y, first, step;
+	int last_step;
+
+	ModeGetTextureZoom(&scale, &src_x, &src_y);
+	ModeGetViewRect(view, &vx, &vy, &vw, &vh);
+	GetSize(&width, &height);
+	mid_x = middle_texel(src_x, width, vw, scale);
+	mid_y = middle_texel(src_y, height, vh, scale);
+	first = scale_step(scale);
+	last_step = first;
+	for (;;) {
+		PhysicalPollInput(&x, &y, &left, &right, &key);
+		if (!left)
+			break;
+		step = first + (x - start_x) / ZOOM_STEP_PIXELS;
+		if (step < 0)
+			step = 0;
+		if (step > SCALE_COUNT - 1)
+			step = SCALE_COUNT - 1;
+		if (step != last_step) {
+			scale = scales[step];
+			ModeSetTextureZoom(scale, mid_x - vw / scale / 2, mid_y - vh / scale / 2);
+			last_step = step;
+		}
+	}
+}
+
+/* Scale 1, the picture centred in the view. */
+void fit_view(void)
+{
+	int vx, vy, vw, vh, width, height;
+
+	ModeGetViewRect(MODE_VIEW_TEXTURE, &vx, &vy, &vw, &vh);
+	GetSize(&width, &height);
+	ModeSetTextureZoom(1, centred_source(width, vw, 1), centred_source(height, vh, 1));
 }
 
 void mode_enter(void)
@@ -71,6 +188,7 @@ void mode_enter(void)
 	GetUIColors(&black, &grey, &light, &ui_bright, &ui_red);
 	ModeSetDisabled(ITEM_DISABLED, 1);
 	ModeSetChecked(ITEM_CHECKED, checked);
+	show_layout();
 	if (ModeString("hello", status, sizeof(status)) < 0)
 		strcpy(status, "Mode demo");
 	ModeStatus(status);
@@ -111,6 +229,12 @@ void mode_menu(int id)
 		return;
 	} else if (id == ITEM_QUIT) {
 		ExitMode(0);
+	} else if (id == ITEM_TEXTURE_VIEW) {
+		ModeSetLayout(MODE_LAYOUT_TEXTURE);
+		show_layout();
+	} else if (id == ITEM_NO_VIEW) {
+		ModeSetLayout(MODE_LAYOUT_NONE);
+		show_layout();
 	}
 	ModeInvalidate(MODE_DIRTY_OVERLAY);
 }
@@ -129,11 +253,35 @@ Boolean mode_key(int key, int mods)
 {
 	int c = key & 0xff;
 
+	if (c == FIT_KEY || c == FIT_KEY - 'a' + 'A') {
+		fit_view();
+		return 1;
+	}
 	if (c != DEMO_KEY && c != DEMO_KEY - 'a' + 'A')
 		return 0;
 	keys = keys + 1;
 	ModeInvalidate(MODE_DIRTY_OVERLAY);
 	return 1;
+}
+
+/* A pen-down in the view with Alt held: Alt+Shift pans, Alt+Ctrl zooms.
+ * x and y are relative to the view; the drags poll the physical screen. */
+Boolean mode_click(int view, int x, int y, int buttons, int mods)
+{
+	int vx, vy, vw, vh;
+
+	if (view != MODE_VIEW_TEXTURE || (buttons & MODE_BUTTON_PEN) == 0)
+		return 0;
+	ModeGetViewRect(view, &vx, &vy, &vw, &vh);
+	if ((mods & MODE_ALT) != 0 && (mods & MODE_SHIFT) != 0) {
+		pan_drag(vx + x, vy + y);
+		return 1;
+	}
+	if ((mods & MODE_ALT) != 0 && (mods & MODE_CTRL) != 0) {
+		zoom_drag(view, vx + x);
+		return 1;
+	}
+	return 0;
 }
 
 void mode_refresh(int dirty)
@@ -153,6 +301,6 @@ int main(int argc, char **argv)
 {
 	if (argc == 2 && strcmp(argv[1], "again") == 0)
 		restarted = 1;
-	EnterMode("modedemo", MODE_UNDO_SESSION);
+	EnterMode("modedemo", MODE_UNDO_LIVE);
 	return 0;
 }

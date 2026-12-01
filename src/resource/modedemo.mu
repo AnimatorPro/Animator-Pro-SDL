@@ -18,6 +18,11 @@ Pull modedemo
 	"Guarded",106
 	"Quit",107
 	}
+"View",200
+	{
+	" Texture View",201
+	" No View",202
+	}
 }
 
 // The panel: a title, then buttons b1-b8 on row 2.  A label starting with
