@@ -737,7 +737,11 @@ static void body_host_state(PocoActivation* activation)
 	seen.seek_in_session = (void*)flxtime_data.seek_frame;
 	seen.multi_in_session = vs.multi;
 	seen.zoom_in_session = vs.zoom_open;
+	if (seen.value[7] == 3) {
+		abort_after = 50; /* menu 3 spins: cancel it part way */
+	}
 	seen.dispatch[0] = smode_dispatch_menu(seen.value[7]);
+	abort_after = 0;
 	seen.end = smode_end();
 }
 
@@ -757,29 +761,33 @@ MU_TEST(host_state_is_identical_before_and_after_a_session)
 	BYTE omulti = vs.multi;
 	int pass;
 	const char* text = COUNTING_MODE
+		"int spins;\n"
 		"void mode_menu(int id)\n{\n"
 		"\tint *p = NULL;\n"
-		"\tif (id == 1)\n\t\t*p = 1;\n}\n";
+		"\tif (id == 1)\n\t\t*p = 1;\n"
+		"\tif (id == 3) {\n\t\tfor (;;)\n\t\t\tspins = spins + 1;\n\t}\n}\n";
 
 	mu_check(begin());
-	/* The zoom window can't be opened headless (set_zoom asks for a
-	 * rectangle): the zoom state is checked closed. */
+	/* Zoom is closed here; test_smode_fullloop's
+	 * session_closes_an_open_zoom_window_and_reopens_it_as_it_was opens it. */
 	vs.multi = 1;
 	oflx = flxtime_data;
 	optool = vl.ptool;
 	ozoom = vs.zoom_open;
 	ozoomscale = vs.zoomscale;
 
-	/* A session that closes normally, then one killed by a callback error. */
-	for (pass = 0; pass < 2; ++pass) {
+	/* A session that closes normally, one killed by a callback error, and
+	 * one whose callback is cancelled part way (the session goes on). */
+	for (pass = 0; pass < 3; ++pass) {
 		reset_seen();
-		seen.value[7] = pass == 0 ? 2 : 1;
+		seen.value[7] = pass == 0 ? 2 : pass == 1 ? 1 : 3;
 		run_session_script("state.poc", text, body_host_state);
 		mu_check(seen.begin == Success);
 		mu_check(seen.seek_in_session != (void*)oflx.seek_frame);
 		mu_check(seen.multi_in_session == 0);
 		mu_check(seen.zoom_in_session == 0);
-		mu_check(pass == 0 ? seen.end == Success : seen.end < Success);
+		mu_check(pass == 1 ? seen.end < Success : seen.end == Success);
+		mu_check(pass != 2 || seen.dispatch[0] == Err_abort);
 		mu_check(host_state_kept(&oflx, optool, ozoom, ozoomscale));
 	}
 	vs.multi = omulti;
