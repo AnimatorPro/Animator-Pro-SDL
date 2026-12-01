@@ -1,0 +1,58 @@
+/* op_file.h - objpaint.poe: file access and path resolution.
+ *
+ * Paths are UTF-8 on every platform.  On Windows they are converted to UTF-16
+ * and opened with the wide-character API, so non-ASCII paths work there; the
+ * C library's fopen would read them in the ANSI code page.  Everything the
+ * module reads from or writes to disk goes through here. */
+#ifndef OP_FILE_H
+#define OP_FILE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+
+#include "stdtypes.h"
+#include "errcodes.h"
+
+/* Read a whole file into a malloc'd buffer with a NUL after the last byte
+ * (not counted in *size).  Err_no_file if it cannot be opened, Err_too_big
+ * if it is larger than max_size, Err_read, Err_no_memory. */
+Errcode op_file_read(const char* path, size_t max_size, char** data, size_t* size);
+
+/* Write size bytes to path, replacing it. */
+Errcode op_file_write(const char* path, const void* data, size_t size);
+
+/* A regular file or a directory exists at path. */
+bool op_file_exists(const char* path);
+bool op_dir_exists(const char* path);
+
+/* Look in directory dir for an entry whose name equals name ignoring ASCII
+ * case.  On success out (of out_size bytes) holds the entry's name as it is
+ * on disk.  An exact match is preferred to a case-insensitive one. */
+bool op_dir_find_ci(const char* dir, const char* name, char* out, size_t out_size);
+
+/* malloc'd copy of path with '\' turned into '/', "." components dropped and
+ * "dir/.." pairs folded.  NULL if out of memory. */
+char* op_path_normalize(const char* path);
+
+/* An absolute path: "/x", "//server/x" or "C:/x" (after normalising). */
+bool op_path_is_absolute(const char* path);
+
+/* malloc'd directory part of path, without the trailing '/' ("." if there is
+ * none). */
+char* op_path_dir(const char* path);
+
+/* The file-name part of path (a pointer into path). */
+const char* op_path_base(const char* path);
+
+/* malloc'd dir + "/" + rel, normalised; rel alone when it is absolute or dir
+ * is "." or empty. */
+char* op_path_join(const char* dir, const char* rel);
+
+/* Find the file a reference names, as MTLs and OBJs write them: '\' is
+ * normalised, a relative reference is taken relative to base_dir, and when
+ * the exact path does not exist each component is looked up ignoring case;
+ * as a last resort the reference's file name alone is looked for in base_dir.
+ * Returns the malloc'd, normalised path of an existing file, or NULL. */
+char* op_path_resolve(const char* base_dir, const char* ref);
+
+#endif /* OP_FILE_H */

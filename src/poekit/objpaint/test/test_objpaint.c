@@ -207,9 +207,15 @@ MU_TEST_SUITE(objpaint_suite)
 	MU_RUN_TEST(cleanup_withdraws_ops_it_registered);
 }
 
+int test_obj_run(void); /* test_obj.c */
+
 int main(void)
 {
+	int failures;
+
 	MU_RUN_SUITE(objpaint_suite);
 	MU_REPORT();
-	return MU_EXIT_CODE;
+	failures = MU_EXIT_CODE;
+	failures += test_obj_run();
+	return failures != 0;
 }
