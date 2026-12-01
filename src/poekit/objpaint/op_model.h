@@ -101,6 +101,8 @@ typedef struct OpTexture { /* one per distinct file == one FLIC frame */
 	uint8_t pal[256][3];
 	uint32_t rgb[256];
 	uint8_t to_active[256];
+	char* export_path; /* where export last wrote it (op_export.c), NULL if not since the
+						  last MTL rewrite */
 } OpTexture;
 
 typedef struct OpModel {
@@ -214,6 +216,55 @@ Errcode op_model_import_texture(OpModel* m, int ix, int flags, OpIndexed* out, c
  * w x h is the texture size. */
 Errcode op_model_sync_texture(OpModel* m, int ix, const uint8_t* pixels, int w, int h,
 							  const uint8_t (*pal)[3]);
+
+/*----------------------------------------------------------------------------
+ * Export (op_export.c): where each texture is written, and the MTL rewritten
+ * to name what was written.  The textures themselves are written by the
+ * host's picture drivers from the frames; nothing here touches a raster.
+ *--------------------------------------------------------------------------*/
+
+/* The path export writes texture ix to, malloc'd in *out.  dir "" (or NULL)
+ * means beside the texture's file, else that directory.  The file keeps its
+ * name and extension when a picture writer exists for it (PNG, PCX, BMP,
+ * GIF); any other is written as PNG with the same base name; a blank texture
+ * is named after the OBJ, as PNG, beside it.  Names never collide: a texture
+ * whose target is its own file keeps it, and any other target that would be
+ * another texture's file, or an earlier texture's target, gets "-2", "-3",
+ * ... before the extension (skipping names that exist on disk).  ASCII case
+ * is ignored when comparing.  Err_range, Err_no_memory. */
+Errcode op_model_export_name(const OpModel* m, int ix, const char* dir, char** out);
+
+/* Record that texture ix was written to path (normalised); the next MTL
+ * rewrite names it.  "" forgets it again.  Err_range, Err_bad_input,
+ * Err_no_memory. */
+Errcode op_model_set_export_path(OpModel* m, int ix, const char* path);
+
+/* The files op_mtl_rewrite(m, dest) would write, one per line in a malloc'd
+ * string in *list (empty for none); returns how many.  Errors as for
+ * op_mtl_rewrite, before anything is written. */
+Errcode op_mtl_targets(OpModel* m, const char* dest, char** list);
+
+/* Rewrite the model's MTLs so each map statement names the file its texture
+ * was exported to.  Only the file-name token of an affected map_* / bump line
+ * changes; every other byte is copied through.  A token is written relative
+ * to the MTL's directory, with '/', when the file is under it, else as the
+ * full path.  dest:
+ *   ""          in place: each MTL is replaced where it is, and only if a
+ *               token changes.  No backup is kept.
+ *   a directory each MTL is written there under its own name, with every
+ *               map renamed relative to it; the OBJ is copied there too
+ *               when it has a mtllib (it would not find the MTL otherwise).
+ *               The original OBJ and MTL are not touched.
+ *   a file path the one MTL is written there (Err_bad_input with several).
+ * A model with no MTL gets a new one: a newmtl and a map_Kd line per material,
+ * named after the OBJ (in place, beside it).  Every file is written whole to
+ * a temporary file which then replaces the target, so a failure leaves the
+ * target as it was.  After a rewrite the model names what is on disk: the
+ * textures' paths are their export paths, the MTLs (and the OBJ, if copied)
+ * their new paths.  Returns the number of files written; Err_data if an MTL
+ * no longer holds a token where it was read (it changed on disk), Err_extant
+ * if two MTLs would be written to one path; write errors from op_file_write. */
+Errcode op_mtl_rewrite(OpModel* m, const char* dest);
 
 /*----------------------------------------------------------------------------
  * Between the loader's parts (op_obj.c, op_mtl.c, op_island.c)

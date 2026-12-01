@@ -212,6 +212,7 @@ int test_image_run(void); /* test_image.c */
 int test_quant_run(void); /* test_quant.c */
 int test_frames_run(void); /* test_frames.c */
 int test_view_run(void);   /* test_view.c */
+int test_export_run(void); /* test_export.c */
 
 int main(void)
 {
@@ -225,5 +226,6 @@ int main(void)
 	failures += test_quant_run();
 	failures += test_frames_run();
 	failures += test_view_run();
+	failures += test_export_run();
 	return failures != 0;
 }

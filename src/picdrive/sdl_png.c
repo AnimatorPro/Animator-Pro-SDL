@@ -263,20 +263,22 @@ static bool sdlpdr_save_png(SDL_Surface* surface, const char* path)
 		}
 	}
 
-	// Prepare image data for compression
+	// Prepare image data for compression: each scanline is a filter byte and
+	// w pixels; the surface's rows are pitch bytes apart and may be padded.
 	int stride = surface->pitch;
+	int row = surface->w;
 	uint8_t* pixels = (uint8_t*)surface->pixels;
 
 	// Add filter byte (0) at the beginning of each scanline
-	size_t filtered_size = surface->h * (stride + 1);
+	size_t filtered_size = (size_t)surface->h * (size_t)(row + 1);
 	uint8_t* filtered_data = (uint8_t*)malloc(filtered_size);
 	if (!filtered_data) {
 		goto cleanup;
 	}
 
 	for (int y = 0; y < surface->h; y++) {
-		filtered_data[y * (stride + 1)] = 0;  // Filter type 0 (None)
-		memcpy(filtered_data + y * (stride + 1) + 1, pixels + y * stride, stride);
+		filtered_data[(size_t)y * (row + 1)] = 0;  // Filter type 0 (None)
+		memcpy(filtered_data + (size_t)y * (row + 1) + 1, pixels + (size_t)y * stride, row);
 	}
 
 	// Compress image data using miniz

@@ -1,0 +1,128 @@
+/* objpaint_export_run.poc - objpaint_export.poc in the headless fixture:
+ * load a model, turn its textures into frames as objpaint.poc does, then
+ * export them.
+ *
+ * test_objpaint_export puts these in front of it:
+ *   SMOKE_DIR    the directory holding the model, objpaint.poe and the include
+ *   MODEL        the OBJ's file name
+ *   DEST         "" over the originals, else a directory
+ *   START_FRAME  the frame made active before the export
+ *   ALPHA0/1     -1 to leave texture 0 / 1's alpha flag, else 0 or 1
+ *   USER_ALPHA   -1 to leave the Picture Options alpha setting, else 0 or 1
+ *   DO_EXPORT    0 runs everything but the export (the undo control)
+ * It writes SMOKE_DIR/export.out: the export plan, "export <err>", and
+ * "errors N" after a FAIL line for each failed check. */
+
+#pragma poco library "objpaint.poe"
+
+#include "objpaint_export.poc"
+
+int errors = 0;
+FILE *report;
+
+void check(int ok, char *what)
+{
+	if (!ok) {
+		errors += 1;
+		if (report != NULL) {
+			fprintf(report, "FAIL %s\n", what);
+		}
+	}
+}
+
+/* A checksum of the current frame's pixels and palette. */
+int frame_sum(int w, int h)
+{
+	Screen *s = GetPicScreen();
+	int cmap[768];
+	int x, y, i;
+	int sum = 1;
+
+	for (y = 0; y < h; y++) {
+		for (x = 0; x < w; x++) {
+			sum = (sum * 31 + GetPixel(s, x, y) + 1) % 1000003;
+		}
+	}
+	GetScreenColorMap(s, cmap);
+	for (i = 0; i < 768; i++) {
+		sum = (sum * 31 + cmap[i]) % 1000003;
+	}
+	return sum;
+}
+
+int main()
+{
+	char path[600];
+	char list[8192];
+	int cmap[768];
+	int sums[8];
+	int n, w, h, i, err, planned;
+	Boolean user_alpha;
+
+	sprintf(path, "%s/export.out", SMOKE_DIR);
+	report = fopen(path, "w");
+
+	sprintf(path, "%s/%s", SMOKE_DIR, MODEL);
+	check(ObjLoad(path) == 0, "ObjLoad");
+	n = ObjTextureCount();
+	check(n >= 1 && n <= 8, "texture count");
+	if (n < 1 || n > 8) {
+		n = 0;
+	}
+	ObjTexturePlanSizes(&w, &h);
+	check(ResizeReset(w, h) == 0, "ResizeReset");
+	check(SetFrameCount(n) == 0, "SetFrameCount");
+	for (i = 0; i < n; i++) {
+		SetFrame(i);
+		check(ObjTextureImport(i, GetPicScreen(), cmap, 0) == 0, "ObjTextureImport");
+		SetScreenColorMap(GetPicScreen(), cmap);
+		PicDirtied();
+	}
+	if (ALPHA0 >= 0 && n > 0) {
+		ObjTextureSetAlpha(0, ALPHA0);
+	}
+	if (ALPHA1 >= 0 && n > 1) {
+		ObjTextureSetAlpha(1, ALPHA1);
+	}
+	for (i = 0; i < n; i++) {
+		SetFrame(i);
+		sums[i] = frame_sum(w, h);
+	}
+	SetFrame(START_FRAME);
+	/* ResizeReset put the settings back to their defaults: the user's
+	 * Picture Options alpha setting is set here */
+	if (USER_ALPHA >= 0) {
+		SetPicWriteAlpha(USER_ALPHA);
+		check(GetPicWriteAlpha() == USER_ALPHA, "SetPicWriteAlpha");
+	}
+	user_alpha = GetPicWriteAlpha();
+
+	planned = export_plan(DEST, -1, " (cropped from %dx%d)", " (replaces a file)", list,
+						  sizeof(list));
+	check(planned >= n, "export_plan");
+	if (report != NULL) {
+		fprintf(report, "plan %d\n%s", planned, list);
+	}
+	if (DO_EXPORT) {
+		err = export_textures(DEST, -1);
+		if (report != NULL) {
+			fprintf(report, "export %d\n", err);
+		}
+		check(err == 0, "export_textures");
+	}
+
+	/* the frame and the user's setting are put back; no frame changed */
+	check(GetFrame() == START_FRAME, "the active frame is restored");
+	check(GetPicWriteAlpha() == user_alpha, "the alpha setting is restored");
+	for (i = n - 1; i >= 0; i--) {
+		SetFrame(i);
+		check(frame_sum(w, h) == sums[i], "a frame is unchanged by the export");
+	}
+	SetFrame(START_FRAME);
+
+	if (report != NULL) {
+		fprintf(report, "errors %d\n", errors);
+		fclose(report);
+	}
+	return errors;
+}

@@ -1,6 +1,7 @@
 /* op_file.c - objpaint.poe: file access and path resolution.  See op_file.h. */
 #include "op_file.h"
 
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,11 +11,15 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <io.h>
 #include <windows.h>
 #else
 #include <dirent.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
+
+int op_file_fault_write;
 
 /*----------------------------------------------------------------------------
  * Opening files with UTF-8 names
@@ -210,25 +215,175 @@ Errcode op_file_read_head(const char* path, size_t max_size, char** data, size_t
 	return Success;
 }
 
+/* An Errcode for a failed open or write, from errno. */
+static Errcode errno_code(Errcode otherwise)
+{
+	switch (errno) {
+		case ENOENT:
+		case ENOTDIR:
+			return Err_no_path;
+		case EACCES:
+		case EPERM:
+		case EROFS:
+			return Err_access;
+		case ENOSPC:
+			return Err_no_space;
+		default:
+			return otherwise;
+	}
+}
+
+#ifdef _WIN32
+static Errcode win_code(Errcode otherwise)
+{
+	switch (GetLastError()) {
+		case ERROR_FILE_NOT_FOUND:
+			return Err_no_file;
+		case ERROR_PATH_NOT_FOUND:
+			return Err_no_path;
+		case ERROR_ACCESS_DENIED:
+		case ERROR_SHARING_VIOLATION:
+		case ERROR_WRITE_PROTECT:
+			return Err_access;
+		case ERROR_DISK_FULL:
+		case ERROR_HANDLE_DISK_FULL:
+			return Err_no_space;
+		default:
+			return otherwise;
+	}
+}
+#endif
+
+/* Write data to f and flush it to the disk. */
+static Errcode write_all(FILE* f, const void* data, size_t size)
+{
+	size_t first = size;
+
+	if (op_file_fault_write > 0 && --op_file_fault_write == 0) {
+		/* as a full disk: part of the data lands, then the write fails */
+		first = size / 2;
+		if (first > 0 && fwrite(data, 1, first, f) != first) {
+			return errno_code(Err_write);
+		}
+		return Err_no_space;
+	}
+	if (size > 0 && fwrite(data, 1, size, f) != size) {
+		return errno_code(Err_write);
+	}
+	if (fflush(f) != 0) {
+		return errno_code(Err_write);
+	}
+#ifdef _WIN32
+	if (_commit(_fileno(f)) != 0) {
+		return errno_code(Err_write);
+	}
+#else
+	if (fsync(fileno(f)) != 0 && errno != EINVAL) {
+		return errno_code(Err_write);
+	}
+#endif
+	return Success;
+}
+
 Errcode op_file_write(const char* path, const void* data, size_t size)
 {
 	FILE* f;
-	Errcode err = Success;
+	char* tmp;
+	size_t n;
+	Errcode err;
 
-	if (path == NULL || path[0] == '\0') {
+	if (path == NULL || path[0] == '\0' || (size > 0 && data == NULL)) {
 		return Err_no_file;
 	}
-	f = open_utf8(path, "wb");
+	n = strlen(path);
+	tmp = (char*)malloc(n + sizeof(OP_FILE_TEMP_SUFFIX));
+	if (tmp == NULL) {
+		return Err_no_memory;
+	}
+	memcpy(tmp, path, n);
+	memcpy(tmp + n, OP_FILE_TEMP_SUFFIX, sizeof(OP_FILE_TEMP_SUFFIX));
+	errno = 0;
+	f = open_utf8(tmp, "wb");
 	if (f == NULL) {
+		err = errno_code(Err_create);
+		free(tmp);
+		return err;
+	}
+	err = write_all(f, data, size);
+	if (fclose(f) != 0 && err == Success) {
+		err = errno_code(Err_write);
+	}
+	if (err == Success) {
+		err = op_file_replace(tmp, path);
+	}
+	if (err < Success) {
+		op_file_remove(tmp);
+	}
+	free(tmp);
+	return err;
+}
+
+Errcode op_file_replace(const char* from, const char* to)
+{
+	if (from == NULL || to == NULL || from[0] == '\0' || to[0] == '\0') {
 		return Err_no_file;
 	}
-	if (size > 0 && fwrite(data, 1, size, f) != size) {
-		err = Err_write;
+#ifdef _WIN32
+	{
+		wchar_t* wfrom = widen(from);
+		wchar_t* wto = widen(to);
+		Errcode err = Success;
+
+		if (wfrom == NULL || wto == NULL) {
+			err = Err_no_file;
+		} else if (!MoveFileExW(wfrom, wto, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+			err = win_code(Err_write);
+		}
+		free(wfrom);
+		free(wto);
+		return err;
 	}
-	if (fclose(f) != 0 && err == Success) {
-		err = Err_write;
+#else
+	{
+		struct stat st;
+
+		if (path_kind(from) != 0) {
+			return Err_no_file;
+		}
+		/* the file replaced keeps its permissions */
+		if (stat(to, &st) == 0 && S_ISREG(st.st_mode)) {
+			chmod(from, st.st_mode & 07777);
+		}
+		if (rename(from, to) != 0) {
+			return errno_code(Err_write);
+		}
+		return Success;
 	}
-	return err;
+#endif
+}
+
+Errcode op_file_remove(const char* path)
+{
+	if (path == NULL || path[0] == '\0' || path_kind(path) != 0) {
+		return Err_no_file;
+	}
+#ifdef _WIN32
+	{
+		wchar_t* w = widen(path);
+		Errcode err = Success;
+
+		if (w == NULL) {
+			return Err_no_file;
+		}
+		if (!DeleteFileW(w)) {
+			err = win_code(Err_access);
+		}
+		free(w);
+		return err;
+	}
+#else
+	return unlink(path) == 0 ? Success : errno_code(Err_access);
+#endif
 }
 
 bool op_file_exists(const char* path)
@@ -469,6 +624,113 @@ char* op_path_dir(const char* path)
 		return dup_n(path, 3 <= (size_t)(base - path) ? 3 : 2); /* "C:/" */
 	}
 	return dup_n(path, n);
+}
+
+#if defined(_WIN32) || defined(__APPLE__)
+#define PATH_CASE_FOLDS 1
+#else
+#define PATH_CASE_FOLDS 0
+#endif
+
+/* n bytes of a and b are the same path text. */
+static bool path_chars_eq(const char* a, const char* b, size_t n)
+{
+	size_t i;
+
+	for (i = 0; i < n; i++) {
+		int ca = (unsigned char)a[i];
+		int cb = (unsigned char)b[i];
+
+		if (PATH_CASE_FOLDS) {
+			ca = lower_ascii(ca);
+			cb = lower_ascii(cb);
+		}
+		if (ca != cb) {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool op_path_eq(const char* a, const char* b)
+{
+	char* na;
+	char* nb;
+	bool eq = false;
+
+	if (a == NULL || b == NULL) {
+		return false;
+	}
+	na = op_path_normalize(a);
+	nb = op_path_normalize(b);
+	if (na != NULL && nb != NULL) {
+		eq = strlen(na) == strlen(nb) && path_chars_eq(na, nb, strlen(na));
+	}
+	free(na);
+	free(nb);
+	return eq;
+}
+
+char* op_path_relative(const char* base_dir, const char* path)
+{
+	char* base = op_path_normalize(base_dir != NULL ? base_dir : "");
+	char* norm = op_path_normalize(path);
+	char* rel = NULL;
+	size_t bl;
+
+	if (base == NULL || norm == NULL) {
+		free(base);
+		free(norm);
+		return NULL;
+	}
+	bl = strlen(base);
+	if (bl == 0) {
+		/* relative to the current directory: a relative path stays */
+		rel = norm;
+		norm = NULL;
+	} else if (strlen(norm) > bl && path_chars_eq(base, norm, bl) &&
+			   (norm[bl] == '/' || base[bl - 1] == '/')) {
+		rel = dup_n(norm + bl + (norm[bl] == '/'), strlen(norm + bl + (norm[bl] == '/')));
+	} else if (!op_path_is_absolute(base) && !op_path_is_absolute(norm)) {
+		/* both relative: climb out of base to the part they share */
+		size_t common = 0; /* length of the shared leading components */
+		size_t i, ups = 0, rest, o = 0;
+		const char* tail;
+
+		size_t nl = strlen(norm);
+
+		for (i = 1; i <= bl && i <= nl; i++) {
+			if ((i == bl || base[i] == '/') && (norm[i] == '/' || norm[i] == '\0') &&
+				path_chars_eq(base, norm, i)) {
+				common = i;
+			}
+		}
+		if (common < bl) {
+			ups = 1;
+			for (i = common + 1; i < bl; i++) {
+				ups += base[i] == '/';
+			}
+		}
+		tail = norm + common + (norm[common] == '/');
+		rest = strlen(tail);
+		rel = (char*)malloc(ups * 3 + rest + 2);
+		if (rel != NULL) {
+			for (i = 0; i < ups; i++) {
+				memcpy(rel + o, "../", 3);
+				o += 3;
+			}
+			memcpy(rel + o, tail, rest + 1);
+			if (rest == 0 && o > 0) {
+				rel[o - 1] = '\0';
+			}
+		}
+	} else {
+		rel = norm;
+		norm = NULL;
+	}
+	free(base);
+	free(norm);
+	return rel;
 }
 
 char* op_path_join(const char* dir, const char* rel)

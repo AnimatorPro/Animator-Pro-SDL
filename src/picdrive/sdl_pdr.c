@@ -297,9 +297,13 @@ Errcode sdlpdr_save_frames(Image_file* ifile, Rcel* screen, int num_frames,
 	int w = sf->width;
 	int h = sf->height;
 
+	/* On failure the file stays open: the caller closes it (pdr_close_ifile),
+	 * which also destroys the surface. */
+	if (sf->surface != NULL) {
+		SDL_DestroySurface(sf->surface);
+	}
 	sf->surface = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_INDEX8);
 	if (!sf->surface) {
-		sdlpdr_close_file((Image_file**)&sf);
 		return Err_no_surface;
 	}
 
@@ -309,8 +313,6 @@ Errcode sdlpdr_save_frames(Image_file* ifile, Rcel* screen, int num_frames,
 
 	SDL_Palette* palette = SDL_CreatePalette(screen->cmap->num_colors);
 	if (!palette) {
-		SDL_DestroySurface(sf->surface);
-		sdlpdr_close_file((Image_file**)&sf);
 		return Err_no_palette;
 	}
 
@@ -324,27 +326,26 @@ Errcode sdlpdr_save_frames(Image_file* ifile, Rcel* screen, int num_frames,
 
 	Pixel* buf = malloc(w + 2);
 	if (!buf) {
-		SDL_DestroySurface(sf->surface);
-		sdlpdr_close_file((Image_file**)&sf);
 		return Err_no_memory;
 	}
 
 	if (!SDL_LockSurface(sf->surface)) {
-		SDL_DestroySurface(sf->surface);
-		sdlpdr_close_file((Image_file**)&sf);
+		free(buf);
 		return Err_no_lock;
 	}
 
 	uint8_t* surface_buf = (uint8_t*)sf->surface->pixels;
+	const int pitch = sf->surface->pitch; /* rows may be padded past w */
 
 	for (y = 0; y < h; y += 1) {
 		pj_get_hseg(screen, buf, 0, y, w);
 		for (int x = 0; x < w; x += 1) {
-			surface_buf[y * w + x] = buf[x];
+			surface_buf[y * pitch + x] = buf[x];
 		}
 	}
 
 	SDL_UnlockSurface(sf->surface);
+	free(buf);
 
 	/*
 	 * Write Image
@@ -352,7 +353,6 @@ Errcode sdlpdr_save_frames(Image_file* ifile, Rcel* screen, int num_frames,
 	 * the rest of the code to be more generic.
 	 */
 	if (!sf->sdl_save_image(sf->surface, sf->path)) {
-		sdlpdr_close_file((Image_file**)&sf);
 		soft_continu_box("!%s", "sdl_cant_write", sf->path);
 		return Err_file_access;
 	}

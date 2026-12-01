@@ -7,6 +7,8 @@
  * - op_fixture_bmp: w x h, 8-bit indexed with 16 palette entries; texel
  *   (x, y) is index op_fixture_bmp_index(x, y), entry i is
  *   op_fixture_bmp_pal(i).
+ * - op_fixture_png: w x h, 8-bit indexed PNG with the BMP's 16 entries and
+ *   indices (op_fixture_bmp_index, op_fixture_bmp_pal), stored uncompressed.
  * - op_fixture_model: a unit quad of two triangles with UVs over all of
  *   0..1; the first uses material A, the second B; the MTL maps A's and B's
  *   map_Kd to the files named (no map line for a NULL name). */
@@ -112,6 +114,107 @@ static inline int op_fixture_bmp(const char* path, int w, int h)
 			fputc(x < w ? op_fixture_bmp_index(x, y) : 0, f);
 		}
 	}
+	return fclose(f) == 0 ? 0 : -1;
+}
+
+static inline unsigned long op_fixture_crc(unsigned long crc, const unsigned char* p, size_t n)
+{
+	size_t i;
+	int k;
+
+	crc ^= 0xfffffffful;
+	for (i = 0; i < n; i++) {
+		crc ^= p[i];
+		for (k = 0; k < 8; k++) {
+			crc = (crc >> 1) ^ (0xedb88320ul & (0ul - (crc & 1ul)));
+		}
+	}
+	return crc ^ 0xfffffffful;
+}
+
+static inline void op_fixture_be32(unsigned char* p, unsigned long v)
+{
+	p[0] = (unsigned char)((v >> 24) & 0xff);
+	p[1] = (unsigned char)((v >> 16) & 0xff);
+	p[2] = (unsigned char)((v >> 8) & 0xff);
+	p[3] = (unsigned char)(v & 0xff);
+}
+
+/* One PNG chunk: length, type, data, CRC over type and data. */
+static inline void op_fixture_chunk(FILE* f, const char* type, const unsigned char* data,
+									size_t n)
+{
+	unsigned char b[4];
+	unsigned long crc = op_fixture_crc(0, (const unsigned char*)type, 4);
+
+	crc = op_fixture_crc(crc, data, n);
+	op_fixture_be32(b, (unsigned long)n);
+	fwrite(b, 1, 4, f);
+	fwrite(type, 1, 4, f);
+	if (n > 0) {
+		fwrite(data, 1, n, f);
+	}
+	op_fixture_be32(b, crc);
+	fwrite(b, 1, 4, f);
+}
+
+static inline int op_fixture_png(const char* path, int w, int h)
+{
+	static const unsigned char sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+	unsigned char ihdr[13];
+	unsigned char plte[16 * 3];
+	unsigned char idat[2 + 5 + 4096 + 4];
+	size_t raw = (size_t)(w + 1) * (size_t)h;
+	size_t o = 0;
+	unsigned long a = 1, b = 0;
+	FILE* f;
+	int i, x, y;
+
+	if (raw > 4096) {
+		return -1;
+	}
+	f = fopen(path, "wb");
+	if (f == NULL) {
+		return -1;
+	}
+	fwrite(sig, 1, 8, f);
+	op_fixture_be32(ihdr, (unsigned long)w);
+	op_fixture_be32(ihdr + 4, (unsigned long)h);
+	ihdr[8] = 8;  /* bit depth */
+	ihdr[9] = 3;  /* indexed */
+	ihdr[10] = 0;
+	ihdr[11] = 0;
+	ihdr[12] = 0;
+	op_fixture_chunk(f, "IHDR", ihdr, 13);
+	for (i = 0; i < 16; i++) {
+		unsigned long c = op_fixture_bmp_pal(i);
+
+		plte[i * 3] = (unsigned char)((c >> 16) & 0xff);
+		plte[i * 3 + 1] = (unsigned char)((c >> 8) & 0xff);
+		plte[i * 3 + 2] = (unsigned char)(c & 0xff);
+	}
+	op_fixture_chunk(f, "PLTE", plte, sizeof(plte));
+	/* zlib: one stored block */
+	idat[o++] = 0x78;
+	idat[o++] = 0x01;
+	idat[o++] = 0x01;
+	idat[o++] = (unsigned char)(raw & 0xff);
+	idat[o++] = (unsigned char)((raw >> 8) & 0xff);
+	idat[o++] = (unsigned char)(~raw & 0xff);
+	idat[o++] = (unsigned char)((~raw >> 8) & 0xff);
+	for (y = 0; y < h; y++) {
+		for (x = -1; x < w; x++) {
+			unsigned char v = (unsigned char)(x < 0 ? 0 : op_fixture_bmp_index(x, y));
+
+			idat[o++] = v;
+			a = (a + v) % 65521ul;
+			b = (b + a) % 65521ul;
+		}
+	}
+	op_fixture_be32(idat + o, (b << 16) | a);
+	o += 4;
+	op_fixture_chunk(f, "IDAT", idat, o);
+	op_fixture_chunk(f, "IEND", NULL, 0);
 	return fclose(f) == 0 ? 0 : -1;
 }
 

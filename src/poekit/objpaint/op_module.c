@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "errcodes.h"
+#include "op_file.h"
 #include "op_model.h"
 #include "op_view.h"
 #include "rastcall.h"
@@ -510,6 +511,109 @@ static void obj_texture_set_alpha(int ix, int on)
 	}
 }
 
+/*----------------------------------------------------------------------------
+ * Export builtins
+ *
+ * The script writes each frame with the host's PicSave to a temporary name
+ * beside the target and puts it in place with ObjFileReplace, so a failed
+ * write never leaves a target half written; then it records the file with
+ * ObjTextureSetExportPath and has the MTLs rewritten (op_export.c).  The
+ * file builtins take UTF-8 paths on every platform.
+ *--------------------------------------------------------------------------*/
+
+/* Copy a path into buf, or nothing (buf "") with Err_too_big when it does
+ * not fit: a path is never cut short. */
+static Errcode copy_path_out(const char* s, char* buf, int size)
+{
+	if (buf == NULL || size < 1) {
+		return Err_bad_input;
+	}
+	if (strlen(s) > (size_t)size - 1) {
+		buf[0] = '\0';
+		return Err_too_big;
+	}
+	memcpy(buf, s, strlen(s) + 1);
+	return Success;
+}
+
+/* ErrCode ObjTextureExportName(int ix, char *dir, char *buf, int size);
+ * Where export writes texture ix: dir "" beside its file, else into dir;
+ * its own name and format when a writer exists for it, else PNG; never a
+ * name another texture uses. */
+static int obj_texture_export_name(int ix, char* dir, char* buf, int size)
+{
+	char* path = NULL;
+	Errcode err;
+
+	if (buf == NULL || size < 1) {
+		return Err_bad_input;
+	}
+	buf[0] = '\0';
+	err = op_model_export_name(model(), ix, dir, &path);
+	if (err >= Success) {
+		err = copy_path_out(path, buf, size);
+	}
+	free(path);
+	return err;
+}
+
+/* ErrCode ObjTextureSetExportPath(int ix, char *path);  Where export wrote
+ * texture ix; the next ObjMtlRewrite names it. */
+static int obj_texture_set_export_path(int ix, char* path)
+{
+	return op_model_set_export_path(model(), ix, path);
+}
+
+/* int ObjMtlTargets(char *dest, char *buf, int size);  The files
+ * ObjMtlRewrite(dest) would write, one per line, for the confirmation; how
+ * many, or an error. */
+static int obj_mtl_targets(char* dest, char* buf, int size)
+{
+	char* list = NULL;
+	Errcode err;
+
+	if (buf == NULL || size < 1) {
+		return Err_bad_input;
+	}
+	buf[0] = '\0';
+	err = op_mtl_targets(model(), dest, &list);
+	if (err >= Success) {
+		Errcode copied = copy_path_out(list, buf, size);
+
+		if (copied < Success) {
+			err = copied;
+		}
+	}
+	free(list);
+	return err;
+}
+
+/* int ObjMtlRewrite(char *dest);  "" in place, a directory, or an MTL path
+ * (op_mtl_rewrite); replaces files with no backup.  How many files were
+ * written, or an error. */
+static int obj_mtl_rewrite(char* dest)
+{
+	return op_mtl_rewrite(model(), dest);
+}
+
+/* ErrCode ObjFileReplace(char *from, char *to);  Rename, replacing to. */
+static int obj_file_replace(char* from, char* to)
+{
+	return op_file_replace(from, to);
+}
+
+/* ErrCode ObjFileRemove(char *path); */
+static int obj_file_remove(char* path)
+{
+	return op_file_remove(path);
+}
+
+/* Boolean ObjFileExists(char *path);  A file (not a directory) is there. */
+static int obj_file_exists(char* path)
+{
+	return op_file_exists(path) ? 1 : 0;
+}
+
 /* void ObjSetOption(int option, double value);  OBJ_OPT_* (op_view.h);
  * an unknown option or a bad value changes nothing.  The script redraws
  * (ModeInvalidate). */
@@ -554,6 +658,26 @@ static const PocoBindingPointerContract plan_spans[] = {
 	{0, WRITE, 1, BYTES, sizeof(int), NO_PARAM, NO_PARAM, NO_PARAM},
 	{1, WRITE, 1, BYTES, sizeof(int), NO_PARAM, NO_PARAM, NO_PARAM},
 };
+static const PocoBindingPointerContract ix_path_spans[] = {
+	{1, POCO_POINTER_PERMISSION_READ, 1, POCO_BINDING_SPAN_C_STRING, 0, NO_PARAM, NO_PARAM,
+	 NO_PARAM},
+};
+static const PocoBindingPointerContract two_path_spans[] = {
+	{0, POCO_POINTER_PERMISSION_READ, 1, POCO_BINDING_SPAN_C_STRING, 0, NO_PARAM, NO_PARAM,
+	 NO_PARAM},
+	{1, POCO_POINTER_PERMISSION_READ, 1, POCO_BINDING_SPAN_C_STRING, 0, NO_PARAM, NO_PARAM,
+	 NO_PARAM},
+};
+static const PocoBindingPointerContract export_name_spans[] = {
+	{1, POCO_POINTER_PERMISSION_READ, 1, POCO_BINDING_SPAN_C_STRING, 0, NO_PARAM, NO_PARAM,
+	 NO_PARAM},
+	{2, WRITE, 1, BYTES, 1, 3, NO_PARAM, NO_PARAM},
+};
+static const PocoBindingPointerContract targets_spans[] = {
+	{0, POCO_POINTER_PERMISSION_READ, 1, POCO_BINDING_SPAN_C_STRING, 0, NO_PARAM, NO_PARAM,
+	 NO_PARAM},
+	{1, WRITE, 1, BYTES, 1, 2, NO_PARAM, NO_PARAM},
+};
 static const PocoBindingPointerContract import_spans[] = {
 	{2, WRITE, 1, BYTES, 768 * sizeof(int), NO_PARAM, NO_PARAM, NO_PARAM},
 };
@@ -566,6 +690,10 @@ static const PocoBindingContract part_name_contract = {SPANS(part_name_spans), {
 static const PocoBindingContract info_contract = {SPANS(info_spans), {0}};
 static const PocoBindingContract plan_contract = {SPANS(plan_spans), {0}};
 static const PocoBindingContract import_contract = {SPANS(import_spans), {0}};
+static const PocoBindingContract ix_path_contract = {SPANS(ix_path_spans), {0}};
+static const PocoBindingContract two_path_contract = {SPANS(two_path_spans), {0}};
+static const PocoBindingContract export_name_contract = {SPANS(export_name_spans), {0}};
+static const PocoBindingContract targets_contract = {SPANS(targets_spans), {0}};
 
 static const PocoBinding op_bindings[] = {
 	{"int     ObjModuleVersion(void);", (PocoNativeFunction)obj_module_version},
@@ -595,6 +723,18 @@ static const PocoBinding op_bindings[] = {
 	{"ErrCode ObjTextureSync(int ix, Screen *src);", (PocoNativeFunction)obj_texture_sync},
 	{"Boolean ObjTextureGetAlpha(int ix);", (PocoNativeFunction)obj_texture_get_alpha},
 	{"void    ObjTextureSetAlpha(int ix, Boolean on);", (PocoNativeFunction)obj_texture_set_alpha},
+	/* export */
+	{"ErrCode ObjTextureExportName(int ix, char *dir, char *buf, int size);",
+	 (PocoNativeFunction)obj_texture_export_name, &export_name_contract},
+	{"ErrCode ObjTextureSetExportPath(int ix, char *path);",
+	 (PocoNativeFunction)obj_texture_set_export_path, &ix_path_contract},
+	{"int     ObjMtlTargets(char *dest, char *buf, int size);", (PocoNativeFunction)obj_mtl_targets,
+	 &targets_contract},
+	{"int     ObjMtlRewrite(char *dest);", (PocoNativeFunction)obj_mtl_rewrite, &path_contract},
+	{"ErrCode ObjFileReplace(char *from, char *to);", (PocoNativeFunction)obj_file_replace,
+	 &two_path_contract},
+	{"ErrCode ObjFileRemove(char *path);", (PocoNativeFunction)obj_file_remove, &path_contract},
+	{"Boolean ObjFileExists(char *path);", (PocoNativeFunction)obj_file_exists, &path_contract},
 	/* view */
 	{"void    ObjSetOption(int option, double value);", (PocoNativeFunction)obj_set_option},
 	{"double  ObjGetOption(int option);", (PocoNativeFunction)obj_get_option},

@@ -49,6 +49,7 @@ static void drop_texture(OpModel* m, int ix)
 
 	free(m->textures[ix].path);
 	free(m->textures[ix].pixels);
+	free(m->textures[ix].export_path);
 	memmove(&m->textures[ix], &m->textures[ix + 1],
 			(size_t)(m->texture_count - ix - 1) * sizeof(OpTexture));
 	m->texture_count--;

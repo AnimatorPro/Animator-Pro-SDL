@@ -61,6 +61,7 @@ static void free_content(OpModel* m)
 	for (i = 0; i < m->texture_count; i++) {
 		free(m->textures[i].path);
 		free(m->textures[i].pixels);
+		free(m->textures[i].export_path);
 	}
 	for (i = 0; i < m->mtl_count; i++) {
 		free(m->mtl_paths[i]);

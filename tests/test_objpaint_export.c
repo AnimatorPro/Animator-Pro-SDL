@@ -1,0 +1,604 @@
+/* test_objpaint_export.c - objpaint_export.poc in the headless Animator
+ * fixture: the real objpaint.poe loads a fixture model, the script turns its
+ * textures into frames and exports them through the host's picture drivers
+ * (objpaint_export_run.poc).  The tests then read what was written: the
+ * PNGs' palette and indices, the BMP's size, the tRNS chunk, the MTL.
+ *
+ * The undo test runs the same script twice, without and with the export,
+ * and compares how many undo steps each left. */
+#include "minunit.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
+
+#include "cmap.h"
+#include "flx.h"
+#include "jfile.h"
+#include "miniz.h"
+#include "op_fixture.h"
+#include "picdrive.h"
+#include "qpoco.h"
+#include "undo_fixture.h"
+#include "undo_redo/undo_redo.h"
+
+static void* quiet_token;
+
+static void test_setup(void)
+{
+}
+
+static void finish(void)
+{
+	undo_fixture_errors_to_stderr(false, quiet_token);
+	quiet_token = NULL;
+	undo_cleanup();
+	undo_fixture_cleanup();
+}
+
+static void test_teardown(void)
+{
+	finish();
+}
+
+static int start(void)
+{
+	if (undo_fixture_init(3) < Success) {
+		return -1;
+	}
+	quiet_token = undo_fixture_errors_to_stderr(true, NULL);
+	return undo_init() >= Success ? 0 : -1;
+}
+
+static const char* at(const char* rel)
+{
+	static char buf[8][1024];
+	static int next;
+	char* b = buf[next];
+
+	next = (next + 1) % 8;
+	snprintf(b, sizeof(buf[0]), "%s/%s", undo_fixture_dir(), rel);
+	return b;
+}
+
+static int copy_file(const char* from, const char* to, const char* prefix)
+{
+	char buf[8192];
+	size_t n;
+	int err = 0;
+	FILE* in = fopen(from, "rb");
+	FILE* out;
+
+	if (in == NULL) {
+		return -1;
+	}
+	out = fopen(to, "wb");
+	if (out == NULL) {
+		fclose(in);
+		return -1;
+	}
+	if (prefix != NULL) {
+		fputs(prefix, out);
+	}
+	while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+		if (fwrite(buf, 1, n, out) != n) {
+			err = -1;
+			break;
+		}
+	}
+	if (ferror(in)) {
+		err = -1;
+	}
+	fclose(in);
+	if (fclose(out) != 0) {
+		err = -1;
+	}
+	return err;
+}
+
+/* The whole of a file, malloc'd and NUL-terminated; NULL if unreadable. */
+static unsigned char* slurp(const char* path, size_t* size)
+{
+	FILE* f = fopen(path, "rb");
+	unsigned char* data;
+	long n;
+
+	*size = 0;
+	if (f == NULL) {
+		return NULL;
+	}
+	fseek(f, 0, SEEK_END);
+	n = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	data = (unsigned char*)malloc((size_t)n + 1);
+	if (data != NULL) {
+		*size = fread(data, 1, (size_t)n, f);
+		data[*size] = '\0';
+	}
+	fclose(f);
+	return data;
+}
+
+/*----------------------------------------------------------------------------
+ * Running the script
+ *--------------------------------------------------------------------------*/
+
+typedef struct {
+	const char* model;
+	const char* dest; /* "" or a directory */
+	int start_frame;
+	int alpha0, alpha1;
+	int do_export;
+	int user_alpha; /* -1 leaves it */
+} RunSpec;
+
+/* The picture drivers the app registers at start-up (main.c); the fixture
+ * does not. */
+static void add_picture_drivers(void)
+{
+	extern Local_pdr BMP_local_pdr;
+	extern Local_pdr GIF_local_pdr;
+	extern Local_pdr PCX_local_pdr;
+	extern Local_pdr PNG_local_pdr;
+
+	add_local_pdr(&BMP_local_pdr);
+	add_local_pdr(&GIF_local_pdr);
+	add_local_pdr(&PCX_local_pdr);
+	add_local_pdr(&PNG_local_pdr);
+}
+
+/* Stage the module, the include and the script, run it; the script's
+ * failure count (-1 if it reported none), its report in report. */
+static int run(const RunSpec* spec, char* report, size_t size)
+{
+	char script[1024];
+	char define[4096];
+	unsigned char* text;
+	size_t n;
+	const char* p;
+	int errors = -1;
+
+	report[0] = '\0';
+	if (copy_file(OBJPAINT_POE, at("objpaint.poe"), NULL) < 0 ||
+		copy_file(OBJPAINT_EXPORT_POC, at("objpaint_export.poc"), NULL) < 0) {
+		return -1;
+	}
+	snprintf(define, sizeof(define),
+			 "#define SMOKE_DIR \"%s\"\n#define MODEL \"%s\"\n#define DEST \"%s\"\n"
+			 "#define START_FRAME %d\n#define ALPHA0 %d\n#define ALPHA1 %d\n"
+			 "#define DO_EXPORT %d\n#define USER_ALPHA %d\n",
+			 undo_fixture_dir(), spec->model, spec->dest, spec->start_frame, spec->alpha0,
+			 spec->alpha1, spec->do_export, spec->user_alpha);
+	snprintf(script, sizeof(script), "%s", at("objpaint_export_run.poc"));
+	if (copy_file(OBJPAINT_EXPORT_RUN_POC, script, define) < 0) {
+		return -1;
+	}
+	add_picture_drivers();
+	if (qrun_pocofile(script, false) < Success) {
+		fprintf(stderr, "objpaint_export_run.poc did not run\n");
+	}
+	text = slurp(at("export.out"), &n);
+	if (text == NULL) {
+		return -1;
+	}
+	snprintf(report, size, "%s", (const char*)text);
+	free(text);
+	p = strstr(report, "errors ");
+	if (p != NULL) {
+		errors = atoi(p + 7);
+	}
+	if (errors != 0) {
+		fprintf(stderr, "objpaint_export_run.poc:\n%s\n", report);
+	}
+	return errors;
+}
+
+/*----------------------------------------------------------------------------
+ * Reading what was written
+ *--------------------------------------------------------------------------*/
+
+typedef struct {
+	int w, h, depth, ctype;
+	int colors;
+	unsigned char pal[256][3];
+	bool trns;
+	unsigned char* pixels; /* w * h indices, malloc'd */
+} Png;
+
+static unsigned long be32(const unsigned char* p)
+{
+	return ((unsigned long)p[0] << 24) | ((unsigned long)p[1] << 16) |
+		   ((unsigned long)p[2] << 8) | (unsigned long)p[3];
+}
+
+/* An 8-bit indexed PNG with unfiltered rows, as the host writes them. */
+static int read_png(const char* path, Png* png)
+{
+	size_t size, pos = 8, idat_n = 0, raw_n = 0;
+	unsigned char* data = slurp(path, &size);
+	unsigned char* idat = NULL;
+	unsigned char* raw;
+	int y;
+
+	memset(png, 0, sizeof(*png));
+	if (data == NULL || size < 8 || memcmp(data, "\x89PNG\r\n\x1a\n", 8) != 0) {
+		free(data);
+		return -1;
+	}
+	idat = (unsigned char*)malloc(size);
+	while (idat != NULL && pos + 12 <= size) {
+		unsigned long len = be32(data + pos);
+		const unsigned char* type = data + pos + 4;
+		const unsigned char* body = data + pos + 8;
+
+		if (pos + 12 + len > size) {
+			break;
+		}
+		if (memcmp(type, "IHDR", 4) == 0) {
+			png->w = (int)be32(body);
+			png->h = (int)be32(body + 4);
+			png->depth = body[8];
+			png->ctype = body[9];
+		} else if (memcmp(type, "PLTE", 4) == 0) {
+			png->colors = (int)(len / 3);
+			memcpy(png->pal, body, len <= 768 ? len : 768);
+		} else if (memcmp(type, "tRNS", 4) == 0) {
+			png->trns = true;
+		} else if (memcmp(type, "IDAT", 4) == 0) {
+			memcpy(idat + idat_n, body, len);
+			idat_n += len;
+		}
+		pos += 12 + len;
+	}
+	free(data);
+	if (idat == NULL || png->w <= 0 || png->h <= 0) {
+		free(idat);
+		return -1;
+	}
+	raw = (unsigned char*)tinfl_decompress_mem_to_heap(idat, idat_n, &raw_n,
+													   TINFL_FLAG_PARSE_ZLIB_HEADER);
+	free(idat);
+	if (raw == NULL || raw_n != (size_t)(png->w + 1) * (size_t)png->h) {
+		mz_free(raw);
+		return -2;
+	}
+	png->pixels = (unsigned char*)malloc((size_t)png->w * (size_t)png->h);
+	for (y = 0; y < png->h && png->pixels != NULL; y++) {
+		if (raw[(size_t)y * (size_t)(png->w + 1)] != 0) {
+			mz_free(raw);
+			return -3; /* a filter this reader does not undo */
+		}
+		memcpy(png->pixels + (size_t)y * (size_t)png->w, raw + (size_t)y * (size_t)(png->w + 1) + 1,
+			   (size_t)png->w);
+	}
+	mz_free(raw);
+	return png->pixels != NULL ? 0 : -1;
+}
+
+/* A BMP's width and height. */
+static int bmp_size(const char* path, int* w, int* h)
+{
+	size_t size;
+	unsigned char* d = slurp(path, &size);
+	int ok = d != NULL && size >= 26 && d[0] == 'B' && d[1] == 'M';
+
+	if (ok) {
+		*w = (int)(d[18] | (d[19] << 8) | (d[20] << 16) | ((unsigned)d[21] << 24));
+		*h = (int)(d[22] | (d[23] << 8) | (d[24] << 16) | ((unsigned)d[25] << 24));
+		if (*h < 0) {
+			*h = -*h;
+		}
+	}
+	free(d);
+	return ok ? 0 : -1;
+}
+
+/* No temporary export file left in dir. */
+static bool no_temporaries(const char* dir)
+{
+	char** names = NULL;
+	int n = undo_fixture_dir_names(dir, &names);
+	int i;
+	bool clean = n >= 0;
+
+	for (i = 0; i < n; i++) {
+		if (strstr(names[i], "objpaint-tmp") != NULL) {
+			clean = false;
+		}
+	}
+	if (n >= 0) {
+		undo_fixture_free_names(names, n);
+	}
+	return clean;
+}
+
+/*----------------------------------------------------------------------------
+ * Tests
+ *--------------------------------------------------------------------------*/
+
+MU_TEST(export_writes_indexed_png_with_the_frame_palette)
+{
+	RunSpec spec = {"quad.obj", "", 0, -1, -1, 1, -1};
+	char report[8192];
+	Png png;
+	int x, y, i, bad_ix = 0, bad_pal = 0, bad_frame_pal = 0;
+
+	mu_check(start() == 0);
+	mu_check(op_fixture_png(at("a.png"), 6, 7) == 0);
+	mu_check(op_fixture_bmp(at("b.bmp"), 6, 9) == 0);
+	mu_check(op_fixture_model(undo_fixture_dir(), "a.png", "b.bmp") == 0);
+	mu_assert_int_eq(0, run(&spec, report, sizeof(report)));
+	mu_check(strstr(report, "export 0\n") != NULL);
+
+	mu_assert_int_eq(0, read_png(at("a.png"), &png));
+	mu_assert_int_eq(6, png.w);
+	mu_assert_int_eq(7, png.h);
+	mu_assert_int_eq(8, png.depth);
+	mu_assert_int_eq(3, png.ctype);
+	for (y = 0; y < 7; y++) {
+		for (x = 0; x < 6; x++) {
+			bad_ix += png.pixels[y * 6 + x] != op_fixture_bmp_index(x, y);
+		}
+	}
+	for (i = 0; i < 16; i++) {
+		unsigned long c = ((unsigned long)png.pal[i][0] << 16) |
+						  ((unsigned long)png.pal[i][1] << 8) | png.pal[i][2];
+
+		bad_pal += c != op_fixture_bmp_pal(i);
+	}
+	/* the whole palette is the frame's */
+	undo_fixture_seek(0);
+	mu_assert_int_eq(vb.pencel->cmap->num_colors, png.colors);
+	for (i = 0; i < png.colors; i++) {
+		bad_frame_pal += png.pal[i][0] != vb.pencel->cmap->ctab[i].r ||
+						 png.pal[i][1] != vb.pencel->cmap->ctab[i].g ||
+						 png.pal[i][2] != vb.pencel->cmap->ctab[i].b;
+	}
+	free(png.pixels);
+	mu_assert_int_eq(0, bad_ix);
+	mu_assert_int_eq(0, bad_pal);
+	mu_assert_int_eq(0, bad_frame_pal);
+	mu_check(no_temporaries(undo_fixture_dir()));
+}
+
+#define QUAD_MTL "newmtl A\nKd 1 0 0\n%snewmtl B\nKd 0 1 0\n%s"
+
+MU_TEST(export_of_tga_source_writes_png_and_mtl_names_it)
+{
+	RunSpec spec = {"quad.obj", "", 0, -1, -1, 1, -1};
+	char report[8192];
+	unsigned long tga_sum;
+	unsigned char* mtl;
+	size_t n;
+	Png png;
+
+	mu_check(start() == 0);
+	mu_check(op_fixture_tga(at("a.tga"), 8, 7) == 0);
+	mu_check(op_fixture_bmp(at("b.bmp"), 6, 9) == 0);
+	mu_check(op_fixture_model(undo_fixture_dir(), "a.tga", "b.bmp") == 0);
+	tga_sum = undo_fixture_file_sum(at("a.tga"));
+	mu_assert_int_eq(0, run(&spec, report, sizeof(report)));
+	mu_check(strstr(report, "export 0\n") != NULL);
+	/* the plan named the PNG and the MTL */
+	mu_check(strstr(report, "/a.png") != NULL);
+	mu_check(strstr(report, "/quad.mtl") != NULL);
+
+	mu_assert_int_eq(0, read_png(at("a.png"), &png));
+	free(png.pixels);
+	mu_check(undo_fixture_file_sum(at("a.tga")) == tga_sum);
+	mtl = slurp(at("quad.mtl"), &n);
+	mu_check(mtl != NULL);
+	if (mtl != NULL) {
+		mu_assert_string_eq("newmtl A\nKd 1 0 0\nmap_Kd a.png\nnewmtl B\nKd 0 1 0\nmap_Kd b.bmp\n",
+							(const char*)mtl);
+	}
+	free(mtl);
+	mu_check(no_temporaries(undo_fixture_dir()));
+}
+
+MU_TEST(export_writes_cropped_texture_at_cropped_size)
+{
+	RunSpec spec = {"quad.obj", "", 0, -1, -1, 1, -1};
+	char report[8192];
+	Png png;
+	int w = 0, h = 0;
+
+	mu_check(start() == 0);
+	mu_check(op_fixture_tga(at("a.tga"), 8, 7) == 0);
+	mu_check(op_fixture_bmp(at("b.bmp"), 6, 9) == 0);
+	mu_check(op_fixture_model(undo_fixture_dir(), "a.tga", "b.bmp") == 0);
+	mu_assert_int_eq(0, run(&spec, report, sizeof(report)));
+	/* the confirmation's list says so */
+	mu_check(strstr(report, "/a.png (cropped from 8x7)\n") != NULL);
+	mu_check(strstr(report, "/b.bmp (cropped from 6x9)\n") != NULL);
+	mu_assert_int_eq(0, read_png(at("a.png"), &png));
+	free(png.pixels);
+	mu_assert_int_eq(6, png.w);
+	mu_assert_int_eq(7, png.h);
+	mu_assert_int_eq(0, bmp_size(at("b.bmp"), &w, &h));
+	mu_assert_int_eq(6, w);
+	mu_assert_int_eq(7, h);
+}
+
+MU_TEST(export_follows_per_texture_alpha_and_restores_user_setting)
+{
+	RunSpec spec = {"quad.obj", "", 0, 0, 1, 1, 1};
+	char report[8192];
+	Png a, c;
+
+	/* the user writes alpha (set by the script: ResizeReset resets the
+	 * settings); texture 0 does not, texture 1 does */
+	mu_check(start() == 0);
+	mu_check(op_fixture_tga(at("a.tga"), 8, 7) == 0);
+	mu_check(op_fixture_tga(at("c.tga"), 8, 7) == 0);
+	mu_check(op_fixture_model(undo_fixture_dir(), "a.tga", "c.tga") == 0);
+	mu_assert_int_eq(0, run(&spec, report, sizeof(report)));
+
+	mu_assert_int_eq(PIC_IO_WRITE_ALPHA, vs.pic_write_alpha);
+	mu_assert_int_eq(0, read_png(at("a.png"), &a));
+	mu_assert_int_eq(0, read_png(at("c.png"), &c));
+	free(a.pixels);
+	free(c.pixels);
+	mu_check(!a.trns);
+	mu_check(c.trns);
+	finish();
+
+	/* and the other way round */
+	spec.alpha0 = 1;
+	spec.alpha1 = 0;
+	spec.user_alpha = 0;
+	mu_check(start() == 0);
+	mu_check(op_fixture_tga(at("a.tga"), 8, 7) == 0);
+	mu_check(op_fixture_tga(at("c.tga"), 8, 7) == 0);
+	mu_check(op_fixture_model(undo_fixture_dir(), "a.tga", "c.tga") == 0);
+	mu_assert_int_eq(0, run(&spec, report, sizeof(report)));
+	mu_assert_int_eq(PIC_IO_NO_ALPHA, vs.pic_write_alpha);
+	mu_assert_int_eq(0, read_png(at("a.png"), &a));
+	mu_assert_int_eq(0, read_png(at("c.png"), &c));
+	free(a.pixels);
+	free(c.pixels);
+	mu_check(a.trns);
+	mu_check(!c.trns);
+}
+
+MU_TEST(export_restores_active_frame_and_adds_no_undo_step)
+{
+	RunSpec spec = {"quad.obj", "", 1, -1, -1, 0, -1};
+	char report[8192];
+	uint64_t before, without, with;
+
+	/* the same run without the export, for the steps the rest takes */
+	mu_check(start() == 0);
+	mu_check(op_fixture_tga(at("a.tga"), 8, 7) == 0);
+	mu_check(op_fixture_bmp(at("b.bmp"), 6, 9) == 0);
+	mu_check(op_fixture_model(undo_fixture_dir(), "a.tga", "b.bmp") == 0);
+	before = undo_stack_count();
+	mu_assert_int_eq(0, run(&spec, report, sizeof(report)));
+	without = undo_stack_count() - before;
+	finish();
+
+	spec.do_export = 1;
+	mu_check(start() == 0);
+	mu_check(op_fixture_tga(at("a.tga"), 8, 7) == 0);
+	mu_check(op_fixture_bmp(at("b.bmp"), 6, 9) == 0);
+	mu_check(op_fixture_model(undo_fixture_dir(), "a.tga", "b.bmp") == 0);
+	before = undo_stack_count();
+	/* the script checks the frame right after the export, and the frames */
+	mu_assert_int_eq(0, run(&spec, report, sizeof(report)));
+	mu_check(strstr(report, "export 0\n") != NULL);
+	with = undo_stack_count() - before;
+	mu_check(with == without);
+	mu_assert_int_eq(1, vs.frame_ix);
+}
+
+MU_TEST(export_to_a_directory_with_a_non_ascii_name_leaves_the_originals)
+{
+	RunSpec spec = {"quad.obj", "", 0, -1, -1, 1, -1};
+	char report[8192];
+	char dest[1024];
+	unsigned long mtl_sum, obj_sum, bmp_sum;
+	unsigned char* mtl;
+	size_t n;
+	Png png;
+	int w = 0, h = 0;
+
+	mu_check(start() == 0);
+	mu_check(op_fixture_tga(at("a.tga"), 8, 7) == 0);
+	mu_check(op_fixture_bmp(at("b.bmp"), 6, 9) == 0);
+	mu_check(op_fixture_model(undo_fixture_dir(), "a.tga", "b.bmp") == 0);
+	snprintf(dest, sizeof(dest), "%s", at("out \xc3\xa9"));
+	mu_check(pj_make_dir(dest) >= Success);
+	mtl_sum = undo_fixture_file_sum(at("quad.mtl"));
+	obj_sum = undo_fixture_file_sum(at("quad.obj"));
+	bmp_sum = undo_fixture_file_sum(at("b.bmp"));
+	spec.dest = dest;
+	mu_assert_int_eq(0, run(&spec, report, sizeof(report)));
+	mu_check(strstr(report, "export 0\n") != NULL);
+
+	/* textures, MTL and OBJ are there */
+	mu_assert_int_eq(0, read_png(at("out \xc3\xa9/a.png"), &png));
+	free(png.pixels);
+	mu_assert_int_eq(0, bmp_size(at("out \xc3\xa9/b.bmp"), &w, &h));
+	mu_assert_int_eq(7, h);
+	mtl = slurp(at("out \xc3\xa9/quad.mtl"), &n);
+	mu_check(mtl != NULL);
+	if (mtl != NULL) {
+		mu_assert_string_eq("newmtl A\nKd 1 0 0\nmap_Kd a.png\nnewmtl B\nKd 0 1 0\nmap_Kd b.bmp\n",
+							(const char*)mtl);
+	}
+	free(mtl);
+	mu_check(undo_fixture_file_sum(at("out \xc3\xa9/quad.obj")) == obj_sum);
+	/* the originals are untouched */
+	mu_check(undo_fixture_file_sum(at("quad.mtl")) == mtl_sum);
+	mu_check(undo_fixture_file_sum(at("quad.obj")) == obj_sum);
+	mu_check(undo_fixture_file_sum(at("b.bmp")) == bmp_sum);
+	mu_check(no_temporaries(dest));
+}
+
+MU_TEST(export_into_an_unwritable_directory_fails_and_writes_nothing)
+{
+#ifdef _WIN32
+	/* no portable read-only directory on Windows; the POSIX runs cover it */
+#else
+	RunSpec spec = {"quad.obj", "", 0, -1, -1, 1, -1};
+	char report[8192];
+	char dest[1024];
+	char probe_path[1100];
+	unsigned long mtl_sum;
+	char** names = NULL;
+	int n;
+	FILE* probe;
+
+	mu_check(start() == 0);
+	mu_check(op_fixture_tga(at("a.tga"), 8, 7) == 0);
+	mu_check(op_fixture_bmp(at("b.bmp"), 6, 9) == 0);
+	mu_check(op_fixture_model(undo_fixture_dir(), "a.tga", "b.bmp") == 0);
+	mtl_sum = undo_fixture_file_sum(at("quad.mtl"));
+	snprintf(dest, sizeof(dest), "%s", at("locked"));
+	mu_check(pj_make_dir(dest) >= Success);
+	chmod(dest, 0555);
+	snprintf(probe_path, sizeof(probe_path), "%s/probe", dest);
+	probe = fopen(probe_path, "wb");
+	if (probe != NULL) { /* running as root: permissions do not bind */
+		fclose(probe);
+		remove(probe_path);
+		chmod(dest, 0777);
+		return;
+	}
+	spec.dest = dest;
+	/* the script reports the failed export as a failed check */
+	mu_assert_int_eq(1, run(&spec, report, sizeof(report)));
+	mu_check(strstr(report, "FAIL export_textures\n") != NULL);
+	mu_check(strstr(report, "export 0\n") == NULL);
+	chmod(dest, 0777);
+	n = undo_fixture_dir_names(dest, &names);
+	mu_assert_int_eq(0, n);
+	if (n > 0) {
+		undo_fixture_free_names(names, n);
+	}
+	mu_check(undo_fixture_file_sum(at("quad.mtl")) == mtl_sum);
+#endif
+}
+
+MU_TEST_SUITE(objpaint_export_suite)
+{
+	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
+	MU_RUN_TEST(export_writes_indexed_png_with_the_frame_palette);
+	MU_RUN_TEST(export_of_tga_source_writes_png_and_mtl_names_it);
+	MU_RUN_TEST(export_writes_cropped_texture_at_cropped_size);
+	MU_RUN_TEST(export_follows_per_texture_alpha_and_restores_user_setting);
+	MU_RUN_TEST(export_restores_active_frame_and_adds_no_undo_step);
+	MU_RUN_TEST(export_to_a_directory_with_a_non_ascii_name_leaves_the_originals);
+	MU_RUN_TEST(export_into_an_unwritable_directory_fails_and_writes_nothing);
+}
+
+int main(void)
+{
+	MU_RUN_SUITE(objpaint_export_suite);
+	MU_REPORT();
+	undo_fixture_shutdown();
+	return MU_EXIT_CODE;
+}

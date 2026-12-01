@@ -8,6 +8,7 @@ add_executable(objpaint_unit
     test_quant.c
     test_frames.c
     test_view.c
+    test_export.c
     ../op_module.c
     ../op_file.c
     ../op_text.c
@@ -18,6 +19,7 @@ add_executable(objpaint_unit
     ../op_stb.c
     ../op_texture.c
     ../op_view.c
+    ../op_export.c
 )
 if(NOT MSVC)
     set_source_files_properties(../op_stb.c PROPERTIES COMPILE_OPTIONS "-fwrapv")

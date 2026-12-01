@@ -861,6 +861,32 @@ if (TARGET vpcore AND WITH_POCO AND TARGET objpaint)
 endif()
 
 ###############################################################################
+# objpaint.poe: objpaint_export.poc writes a fixture model's frames as texture
+# files through the host's picture drivers and rewrites the MTL.
+###############################################################################
+if (TARGET vpcore AND WITH_POCO AND TARGET objpaint)
+	add_executable(test_objpaint_export
+		test_objpaint_export.c
+		undo_fixture.c
+	)
+	target_include_directories(test_objpaint_export PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+		${CMAKE_SOURCE_DIR}/src/poekit/objpaint/test
+	)
+	target_compile_definitions(test_objpaint_export PRIVATE CLIB_MEMORY
+		OBJPAINT_POE="$<TARGET_FILE:objpaint>"
+		OBJPAINT_EXPORT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint_export.poc"
+		OBJPAINT_EXPORT_RUN_POC="${CMAKE_SOURCE_DIR}/src/poekit/objpaint/test/objpaint_export_run.poc")
+	target_link_libraries(test_objpaint_export PRIVATE vpcore ani_poco_adapter miniz)
+	add_dependencies(test_objpaint_export objpaint)
+	add_test(NAME poco_objpaint_export COMMAND test_objpaint_export
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(poco_objpaint_export PROPERTIES TIMEOUT 120)
+endif()
+
+###############################################################################
 # Script modes: the true-colour view layer in the presentation loop.
 ###############################################################################
 if (TARGET vpcore AND WITH_POCO)
