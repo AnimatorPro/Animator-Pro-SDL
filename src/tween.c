@@ -118,6 +118,7 @@ static void see_links(Dlheader* llist, Poly* p0, Poly* p1)
 
 	color = PTCOL;
 	cinit_marqihdr(&mh, color, color, true);
+	mh.dotclass = PJ_CLASS_UI;
 	cl0 = p0->clipped_list;
 	cl1 = p1->clipped_list;
 	for (link = (Tween_link*)(llist->tails_prev); NULL != (next = (Tween_link*)(link->node.prev));
@@ -564,7 +565,7 @@ static void tti_shape(void)
 
 	p = sel_poly();
 	color = get_pcolor(p);
-	get_rub_shape(p, color, color);
+	get_rub_shape(p, color, color, PJ_CLASS_PIC);
 	softerr(force_other(p), NULL);
 	redraw_both_ends();
 }
@@ -759,7 +760,7 @@ static void tti_link(void)
 	int startix, endix;
 
 	if (closest_in_tween(&spoly, &ps, &distance, icb.mx, icb.my, vs.tween_end)) {
-		if ((err = rubba_vertex((Short_xy*)(&ps->x), &pt, (Short_xy*)(&ps->x), NULL, PTCOL)) >=
+		if ((err = rubba_vertex((Short_xy*)(&ps->x), &pt, (Short_xy*)(&ps->x), NULL, PTCOL, PJ_CLASS_UI)) >=
 			Success) {
 			if (closest_in_tween(&epoly, &pe, &distance, icb.mx, icb.my, contrary_mode(spoly))) {
 				/* Figure out which point is the start and which the end. */

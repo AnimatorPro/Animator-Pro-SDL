@@ -26,6 +26,9 @@ extern void mb_toggle_mask(struct button* b);
 extern void qmask(void);
 extern void qcreate_mask(void);
 extern bool mask_grab_picture(void);
+/* Show the mask over the picture, in menu grey, until a click that is not
+ * a pen click; a pen click toggles the picture around it to white. */
+extern void qshow_mask(void);
 extern void mask_invert(void);
 extern void qdelete_mask(void);
 extern void qmask_keep_undo(void);

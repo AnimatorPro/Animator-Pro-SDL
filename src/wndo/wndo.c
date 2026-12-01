@@ -396,6 +396,7 @@ bool marqmove_wndo(Wndo* w, Rectangle* bclip)
 
 	copy_rectfields(w, &newpos);
 	init_marqihdr(&md, (Wndo*)ws->viscel, NULL, ws->SWHITE, ws->SBLACK);
+	md.dotclass = PJ_CLASS_UI;
 	if (marqmove_rect(&md, &newpos, bclip) < 0) {
 		ret = 0;
 	} else {

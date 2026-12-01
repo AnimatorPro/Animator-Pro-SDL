@@ -12,8 +12,20 @@
 #include "memory.h"
 #include "ptrmacro.h"
 #include "rastlib.h"
+#include "tagrast.h"
 #include "wndo.h"
 
+static void classed_dot(Marqihdr* mh, Pixel color, SHORT x, SHORT y)
+/* putdot in a UI scope when the marqi colours are menu colours */
+{
+	if (mh->dotclass == PJ_CLASS_UI) {
+		pj_class_push(PJ_CLASS_UI);
+		(*(mh->putdot))((Raster*)mh->w, color, x, y);
+		pj_class_pop();
+	} else {
+		(*(mh->putdot))((Raster*)mh->w, color, x, y);
+	}
+}
 static void marqidot(SHORT x, SHORT y, void* data)
 /* dotout for creepy marqi users */
 {
@@ -21,13 +33,13 @@ static void marqidot(SHORT x, SHORT y, void* data)
 	Pixel color;
 
 	color = ((--(mh->dmod) & 7) < 4 ? mh->oncolor : mh->offcolor);
-	(*(mh->putdot))((Raster*)mh->w, color, x, y);
+	classed_dot(mh, color, x, y);
 }
 static void oncolordot(SHORT x, SHORT y, void* data)
 /* set dot to oncolor */
 {
 	Marqihdr* mh = data;
-	(*(mh->putdot))((Raster*)mh->w, mh->oncolor, x, y);
+	classed_dot(mh, mh->oncolor, x, y);
 }
 
 void init_marqihdr(Marqihdr* mh, Wndo* w, Rectangle* port, Pixel oncolor, Pixel offcolor)
@@ -340,6 +352,7 @@ Errcode screen_cut_rect(Wscreen* s, Rectangle* rect, Rectangle* sclip)
 	set_mouse_oset(0, 0);
 
 	init_marqihdr(&mh, (Wndo*)(s->viscel), NULL, s->SWHITE, s->SBLACK);
+	mh.dotclass = PJ_CLASS_UI;
 	err = mh_cut_rect(&mh, rect, sclip);
 	rest_wiostate(&wio);
 	return (err);

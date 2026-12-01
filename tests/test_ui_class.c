@@ -17,7 +17,15 @@
  * cluster bars, palette editor cells, colour grid, browse thumbnails, the
  * zoom window's picture area) are drawn in a PIC scope, so they present
  * the picture's colours, 250-255 included; their frames and marks stay UI.
+ *
+ * Menu colours drawn over the picture (rubber bands, marquees, the cut
+ * cursor, the cel outline, the flic border, the mask display, the image of
+ * a cursor that draws itself) are drawn in a UI scope, so they present the
+ * configured menu colours whatever the palette; erasing them puts the
+ * picture's pixels back in PIC class.
  */
+
+#define INPUT_INTERNALS
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -28,9 +36,14 @@
 
 #include "browse.h"
 #include "cmap.h"
+#include "errcodes.h"
 #include "fli.h"
+#include "flicel.h"
+#include "idriver.h"
 #include "input.h"
 #include "jimk.h"
+#include "marqi.h"
+#include "mask.h"
 #include "menus.h"
 #include "palmenu.h"
 #include "pjbasics.h"
@@ -38,10 +51,13 @@
 #include "rastcall.h"
 #include "rastcurs.h"
 #include "rastext.h"
+#include "rcel.h"
 #include "tagrast.h"
 #include "vpsubs.h"
 #include "wndo.h"
 #include "zoom.h"
+
+#include "composit.h" /* after jimk.h: it needs its types */
 
 #include "golden_frame.h"
 #include "undo_fixture.h"
@@ -284,6 +300,8 @@ static Menuhdr grid_test_menu = MENU_INIT0(70, 70, 10, 10, 0, PANELMENU, &t_grid
 static Menuhdr thumb_test_menu = MENU_INIT0(80, 60, 10, 10, 0, PANELMENU, NULL, NULL, NULL,
 											seebg_white, NULL, NULL, 0, 0, NULL, NULL, NULL);
 
+static void remove_driver(void);
+
 /* Runs after every test, also one that failed part way, so that a failure
  * leaves no window open and no scope pushed for the tests after it. */
 static void teardown(void)
@@ -292,8 +310,15 @@ static void teardown(void)
 						 &pal_test_menu, &grid_test_menu, &thumb_test_menu};
 	int i;
 
+	remove_driver();
 	for (i = 0; i < PJ_CLASS_STACK_MAX; i++) {
 		pj_class_pop();
+	}
+	if (thecel != NULL) {
+		free_the_cel();
+	}
+	if (mask_rast != NULL) {
+		free_the_mask();
 	}
 	if (vb.screen != NULL) {
 		cleanup_wait_wndo(vb.screen);
@@ -1409,6 +1434,567 @@ MU_TEST(class_push_default_keeps_a_callers_scope)
 	mu_check(pj_class_current() == PJ_CLASS_PIC);
 }
 
+/*--------------------------------------------------------------*/
+/* Menu colours over the picture.                               */
+/*--------------------------------------------------------------*/
+
+/* Scripted input, in pencel coordinates.  Each step is fed by one call of
+ * the input driver; its probe (when not NULL) runs first, so it sees the
+ * screen as the previous steps left it. */
+typedef struct {
+	SHORT x, y;
+	LONG buttons;
+	void (*probe)(void);
+} Input_step;
+
+static const Input_step *script, *script_end;
+static LONG drv_pos[3], drv_min[3], drv_max[3], drv_clipmax[3];
+static UBYTE drv_flags[3];
+static Idriver script_drv;
+static Idriver* saved_drv;
+static LONG saved_p[2], saved_q[2];
+static Mouset saved_mset;
+static procmouse_func saved_procmouse;
+static bool driver_installed;
+
+static Errcode script_input(Idriver* idr)
+{
+	if (script < script_end) {
+		const Input_step* s = script++;
+
+		if (s->probe != NULL) {
+			s->probe();
+		}
+		idr->pos[0] = PENWNDO->x + s->x;
+		idr->pos[1] = PENWNDO->y + s->y;
+		idr->buttons = s->buttons;
+	}
+	return Success;
+}
+
+static Idr_library script_lib = {NULL, NULL, script_input, NULL};
+
+/* Replace the input driver with one that plays steps, starting held at
+ * x,y with no buttons, mouse coordinates relative to the pencel. */
+static void install_driver(SHORT x, SHORT y, const Input_step* steps, int count)
+{
+	int i;
+
+	memset(&script_drv, 0, sizeof(script_drv));
+	script_drv.lib = &script_lib;
+	script_drv.channel_count = 2;
+	script_drv.does_keys = 1;
+	script_drv.pos = drv_pos;
+	script_drv.min = drv_min;
+	script_drv.max = drv_max;
+	script_drv.clipmax = drv_clipmax;
+	script_drv.flags = drv_flags;
+	for (i = 0; i < 2; i++) {
+		drv_min[i] = 0;
+		drv_max[i] = drv_clipmax[i] = 4000;
+		saved_p[i] = icb.p[i];
+		saved_q[i] = icb.q[i];
+		icb.p[i] = icb.q[i] = 1;
+	}
+	drv_pos[0] = PENWNDO->x + x;
+	drv_pos[1] = PENWNDO->y + y;
+	saved_drv = icb.idriver;
+	saved_mset = icb.mset;
+	saved_procmouse = icb.procmouse;
+	icb.idriver = &script_drv;
+	icb.procmouse = NULL;
+	icb.mset.oset.x = PENWNDO->x;
+	icb.mset.oset.y = PENWNDO->y;
+	driver_installed = true;
+	script = NULL;
+	script_end = NULL;
+	check_input(ANY_INPUT);
+	script = steps;
+	script_end = steps + count;
+}
+
+static void remove_driver(void)
+{
+	int i;
+
+	if (!driver_installed) {
+		return;
+	}
+	icb.idriver = saved_drv;
+	icb.mset = saved_mset;
+	icb.procmouse = saved_procmouse;
+	for (i = 0; i < 2; i++) {
+		icb.p[i] = saved_p[i];
+		icb.q[i] = saved_q[i];
+	}
+	driver_installed = false;
+}
+
+/* Picture stripes 248-255 over the whole pencel, so a menu colour index
+ * is also a picture colour under the band. */
+static void stripe_pencel(void)
+{
+	Wndo* pen = PENWNDO;
+	int y;
+
+	for (y = 0; y < pen->height; y++) {
+		pj_set_hline(pen, (Pixel)(248 + (y & 7)), 0, y, pen->width);
+	}
+	save_undo();
+}
+
+/* Screen pixels of the pencel-relative row segment that are UI class
+ * with a menu-colour index. */
+static long ui_menu_in(int x, int y, int w, int h)
+{
+	long n = 0;
+	int i, j;
+
+	x += PENWNDO->x;
+	y += PENWNDO->y;
+	for (j = y; j < y + h; j++) {
+		for (i = x; i < x + w; i++) {
+			if (cls_at(i, j) == PJ_CLASS_UI && is_menu_index(idx_at(i, j))) {
+				n++;
+			}
+		}
+	}
+	return n;
+}
+
+static long probe_ui;      /* ui_menu_in of the band's edges at the probe */
+static long probe_white;   /* presented menu-white pixels on the band */
+static long probe_bad;     /* UI pixels with a picture index at the probe */
+static int probe_runs;
+
+/* Rubber box from (5,5) to (40,30): its top and left edges. */
+static void probe_box(void)
+{
+	Rectangle top;
+	GoldenFrame f;
+
+	probe_runs++;
+	probe_ui = ui_menu_in(5, 5, 30, 1) + ui_menu_in(5, 5, 1, 20);
+	top.x = PENWNDO->x + 5;
+	top.y = PENWNDO->y + 5;
+	top.width = 30;
+	top.height = 1;
+	probe_bad = ui_non_menu(&top);
+	memset(&f, 0, sizeof(f));
+	if (golden_capture_screen(&f) == 0) {
+		probe_white = count_rgb(&f, &top, &vb.screen->mc_ideals[MC_WHITE]);
+		golden_frame_free(&f);
+	}
+}
+
+static const Input_step box_steps[] = {
+	{40, 30, 0, NULL},     {40, 30, 0, NULL},     {40, 30, 0, NULL},
+	{40, 30, 0, probe_box}, {40, 30, MBPEN, NULL},
+};
+
+static void reset_probe(void)
+{
+	probe_ui = probe_white = probe_bad = 0;
+	probe_runs = 0;
+}
+
+MU_TEST(rubber_band_is_visible_over_a_palette_with_no_light_colours)
+{
+	Rectangle r;
+	Errcode err;
+
+	mu_check(begin());
+	black_palette();
+	pj_set_rast(PENWNDO, 0);
+	save_undo();
+	reset_probe();
+	install_driver(5, 5, box_steps, (int)(sizeof(box_steps) / sizeof(box_steps[0])));
+	err = get_rub_rect(&r);
+	remove_driver();
+	mu_check(err >= Success);
+	mu_check(probe_runs == 1);
+	mu_check(probe_ui > 0);
+	mu_check(probe_bad == 0);
+	/* Black picture, black palette: menu white can only come from the
+	 * UI table. */
+	mu_check(probe_white > 0);
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+}
+
+MU_TEST(rubber_band_erase_restores_pic_class_and_index)
+{
+	static const Input_step abort_steps[] = {
+		{40, 30, 0, NULL},     {40, 30, 0, NULL},       {40, 30, 0, NULL},
+		{40, 30, 0, probe_box}, {40, 30, MBRIGHT, NULL},
+	};
+	Rectangle r;
+	Snap before;
+	Errcode err;
+
+	mu_check(begin());
+	stripe_pencel();
+	snap_take(&before);
+	reset_probe();
+	install_driver(5, 5, box_steps, (int)(sizeof(box_steps) / sizeof(box_steps[0])));
+	err = get_rub_rect(&r);
+	remove_driver();
+	mu_check(err >= Success);
+	mu_check(probe_runs == 1);
+	mu_check(probe_ui > 0);
+	mu_check(snap_diff(&before, NULL) == 0);
+
+	/* Aborted, and a solid band in the current colour: PIC. */
+	reset_probe();
+	install_driver(5, 5, abort_steps, (int)(sizeof(abort_steps) / sizeof(abort_steps[0])));
+	err = get_rub_rect(&r);
+	remove_driver();
+	mu_check(err == Err_abort);
+	mu_check(probe_ui > 0);
+	mu_check(snap_diff(&before, NULL) == 0);
+
+	vs.ccolor = 7;
+	reset_probe();
+	install_driver(5, 5, box_steps, (int)(sizeof(box_steps) / sizeof(box_steps[0])));
+	err = get_srub_rect(&r);
+	remove_driver();
+	mu_check(err >= Success);
+	mu_check(probe_ui == 0);
+	mu_check(snap_diff(&before, NULL) == 0);
+	snap_free(&before);
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+}
+
+MU_TEST(marquee_in_zoom_window_is_ui_class_over_pic_pixels)
+{
+	Wndo* zw;
+	Rectangle* box;
+	Rectangle band;
+	Marqihdr mh;
+	int s, x, zx, zy;
+	long zoom_ui = 0, zoom_pic = 0;
+
+	mu_check(begin());
+	mu_check(distinct_palette());
+	stripe_pencel();
+	vs.zoom_open = 1;
+	init_zoom();
+	mu_check(vl.zoomwndo != NULL);
+	if (vl.zoomwndo == NULL) {
+		return;
+	}
+	zw = vl.zoomwndo;
+	box = zoom_box_rect_for_test();
+	s = vs.zoomscale;
+	vl.zrect.x = vl.zrect.y = 0;
+	zoom_it();
+	zx = zw->x + box->x;
+	zy = zw->y + box->y;
+	mu_check(wrong_class(zx, zy, 8 * s, 8 * s, PJ_CLASS_PIC) == 0);
+
+	/* A marquee drawn into both windows. */
+	vinit_marqihdr(&mh, 1, 1);
+	mu_check(mh.putdot == both_put_dot);
+	band.x = 1;
+	band.y = 2;
+	band.width = 6;
+	band.height = 4;
+	marqi_rect(&mh, &band);
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+	for (x = 1; x < 7; x++) {
+		if (cls_at(zx + x * s, zy + 2 * s) == PJ_CLASS_UI && is_menu_index(idx_at(zx + x * s, zy + 2 * s))) {
+			zoom_ui++;
+		}
+	}
+	mu_check(zoom_ui == 6);
+	mu_check(ui_menu_in(1, 2, 6, 1) == 6);
+	/* Off the band the zoom window is still picture. */
+	mu_check(wrong_class(zx, zy, 8 * s, 2 * s, PJ_CLASS_PIC) == 0);
+
+	/* Erased from the undo buffer: PIC in both windows again. */
+	cline_frame(band.x, band.y, band.x + band.width - 1, band.y + band.height - 1, undo_marqidot,
+				&mh);
+	mu_check(ui_menu_in(band.x, band.y, band.width, band.height) == 0);
+	mu_check(wrong_class(zx, zy, 8 * s, 8 * s, PJ_CLASS_PIC) == 0);
+
+	/* A marquee in the current colour stays PIC. */
+	vs.ccolor = 9;
+	vinit_marqihdr(&mh, 0, 1);
+	marqi_rect(&mh, &band);
+	for (x = 1; x < 7; x++) {
+		if (cls_at(zx + x * s, zy + 2 * s) == PJ_CLASS_PIC && idx_at(zx + x * s, zy + 2 * s) == 9) {
+			zoom_pic++;
+		}
+	}
+	mu_check(zoom_pic == 6);
+	mu_check(ui_menu_in(band.x, band.y, band.width, band.height) == 0);
+	close_zwinmenu();
+}
+
+static int make_test_cel(int w, int h, Pixel color)
+{
+	Rcel* rc = NULL;
+	int x, y;
+
+	if (valloc_ramcel(&rc, w, h) < 0) {
+		return 0;
+	}
+	pj_cmap_copy(vb.pencel->cmap, rc->cmap);
+	for (y = 0; y < h; y++) {
+		for (x = 0; x < w; x++) {
+			pj_put_dot(rc, (Pixel)(color + ((x + y) & 3)), x, y);
+		}
+	}
+	rc->x = 10;
+	rc->y = 12;
+	free_the_cel();
+	if (make1_flicel(cel_name, cel_fli_name, &thecel, rc) < 0) {
+		return 0;
+	}
+	return thecel != NULL;
+}
+
+MU_TEST(cel_outline_is_ui_class_and_erases_clean)
+{
+	Snap before;
+	Pixel* save;
+	Short_xy* p;
+	int x0, y0, x1, y1, i;
+
+	mu_check(begin());
+	stripe_pencel();
+	mu_check(make_test_cel(20, 16, 40));
+	if (thecel == NULL) {
+		return;
+	}
+	p = thecel->xf.bpoly;
+	x0 = x1 = p[0].x;
+	y0 = y1 = p[0].y;
+	for (i = 1; i < 4; i++) {
+		x0 = p[i].x < x0 ? p[i].x : x0;
+		x1 = p[i].x > x1 ? p[i].x : x1;
+		y0 = p[i].y < y0 ? p[i].y : y0;
+		y1 = p[i].y > y1 ? p[i].y : y1;
+	}
+	mu_check(x1 - x0 == 19 && y1 - y0 == 15);
+	snap_take(&before);
+	save = malloc((size_t)(PENWNDO->width * PENWNDO->height + 4) * sizeof(Pixel));
+	mu_check(save != NULL);
+
+	/* With a save buffer (moving the cel). */
+	marqi_flicel(thecel, 0, save);
+	mu_check(ui_menu_in(x0, y0, x1 - x0 + 1, 1) == x1 - x0 + 1);
+	mu_check(ui_menu_in(x0, y0, 1, y1 - y0 + 1) == y1 - y0 + 1);
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+	undo_flicel_marqi(thecel, save);
+	mu_check(snap_diff(&before, NULL) == 0);
+
+	/* Without one: erased from the undo buffer. */
+	marqi_flicel(thecel, 0, NULL);
+	mu_check(ui_menu_in(x0, y1, x1 - x0 + 1, 1) == x1 - x0 + 1);
+	undo_flicel_marqi(thecel, NULL);
+	mu_check(snap_diff(&before, NULL) == 0);
+	free(save);
+	snap_free(&before);
+	free_the_cel();
+}
+
+MU_TEST(flic_border_is_ui_class)
+{
+	Wndo* pen = PENWNDO;
+	int x0, y0, w, h;
+	long n = 0;
+	int x;
+
+	mu_check(begin());
+	mu_check(pen != &vb.screen->wndo);
+	mu_check(pen->x > 0 && pen->y > 0);
+	x0 = pen->x - 1;
+	y0 = pen->y - 1;
+	w = pen->width + 2;
+	h = pen->height + 2;
+	draw_flibord();
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+	mu_check(wrong_class(x0, y0, w, 1, PJ_CLASS_UI) == 0);
+	mu_check(wrong_class(x0, y0 + h - 1, w, 1, PJ_CLASS_UI) == 0);
+	mu_check(wrong_class(x0, y0, 1, h, PJ_CLASS_UI) == 0);
+	mu_check(wrong_class(x0 + w - 1, y0, 1, h, PJ_CLASS_UI) == 0);
+	for (x = x0; x < x0 + w; x++) {
+		n += idx_at(x, y0) == vb.screen->SGREY;
+	}
+	mu_check(n == w);
+	/* Inside it, the picture. */
+	mu_check(wrong_class(pen->x, pen->y, pen->width, pen->height, PJ_CLASS_PIC) == 0);
+	/* Erased to the backdrop colour 0, a picture pixel. */
+	erase_flibord();
+	mu_check(wrong_class(x0, y0, w, 1, PJ_CLASS_PIC) == 0);
+	mu_check(wrong_class(x0, y0, 1, h, PJ_CLASS_PIC) == 0);
+	mu_check(idx_at(x0, y0) == 0);
+}
+
+static long cut_row_ui, cut_col_ui;
+
+/* Cut cursor at (20,15): the whole row and column of the pencel. */
+static void probe_cut(void)
+{
+	probe_runs++;
+	cut_row_ui = ui_menu_in(0, 15, PENWNDO->width, 1);
+	cut_col_ui = ui_menu_in(20, 0, 1, PENWNDO->height);
+}
+
+MU_TEST(cut_cursor_lines_are_ui_class_and_erase_clean)
+{
+	static const Input_step cut_steps[] = {
+		{20, 15, 0, NULL},     {20, 15, 0, NULL},       {20, 15, 0, NULL},
+		{20, 15, 0, probe_cut}, {20, 15, MBRIGHT, NULL},
+	};
+	Snap before;
+	Errcode err;
+
+	mu_check(begin());
+	stripe_pencel();
+	snap_take(&before);
+	reset_probe();
+	cut_row_ui = cut_col_ui = 0;
+	install_driver(20, 15, cut_steps, (int)(sizeof(cut_steps) / sizeof(cut_steps[0])));
+	err = marqi_cut_xy();
+	remove_driver();
+	mu_check(err == Err_abort);
+	mu_check(probe_runs == 1);
+	mu_check(cut_row_ui == PENWNDO->width);
+	mu_check(cut_col_ui == PENWNDO->height);
+	mu_check(snap_diff(&before, NULL) == 0);
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+	snap_free(&before);
+}
+
+static long mask_ui_grey, mask_pic;
+static Rgb3 mask_probe_252;
+
+/* Mask of the left half of the pencel. */
+static void probe_mask(void)
+{
+	probe_runs++;
+	mask_ui_grey = 0;
+	mask_pic = 0;
+	{
+		int x, y;
+
+		for (y = 0; y < PENWNDO->height; y++) {
+			for (x = 0; x < PENWNDO->width / 2; x++) {
+				int sx = PENWNDO->x + x, sy = PENWNDO->y + y;
+
+				if (cls_at(sx, sy) == PJ_CLASS_UI && idx_at(sx, sy) == vb.screen->SGREY) {
+					mask_ui_grey++;
+				}
+			}
+			for (x = PENWNDO->width / 2; x < PENWNDO->width; x++) {
+				mask_pic += cls_at(PENWNDO->x + x, PENWNDO->y + y) == PJ_CLASS_PIC;
+			}
+		}
+	}
+	mask_probe_252 = vb.pencel->cmap->ctab[252];
+}
+
+MU_TEST(mask_display_does_not_modify_the_picture_cmap)
+{
+	static const Input_step mask_steps[] = {
+		{1, 1, 0, NULL}, {1, 1, 0, probe_mask}, {1, 1, MBRIGHT, NULL},
+	};
+	Rgb3 before[COLORS];
+	Snap pic;
+
+	mu_check(begin());
+	mu_check(distinct_palette());
+	pj_set_rast(PENWNDO, 0);
+	pj_set_rect(PENWNDO, 5, 0, 0, PENWNDO->width / 2, PENWNDO->height);
+	save_undo();
+	mu_check(mask_grab_picture());
+	pj_set_rast(PENWNDO, 0);
+	save_undo();
+	memcpy(before, vb.pencel->cmap->ctab, sizeof(before));
+	snap_take(&pic);
+	reset_probe();
+	install_driver(1, 1, mask_steps, (int)(sizeof(mask_steps) / sizeof(mask_steps[0])));
+	qshow_mask();
+	remove_driver();
+	mu_check(probe_runs == 1);
+	mu_check(mask_ui_grey == (long)(PENWNDO->width / 2) * PENWNDO->height);
+	mu_check(mask_pic == (long)(PENWNDO->width - PENWNDO->width / 2) * PENWNDO->height);
+	mu_check(memcmp(&mask_probe_252, &before[252], sizeof(Rgb3)) == 0);
+	mu_check(memcmp(before, vb.pencel->cmap->ctab, sizeof(before)) == 0);
+	mu_check(snap_diff(&pic, NULL) == 0);
+	snap_free(&pic);
+	free_the_mask();
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+}
+
+MU_TEST(brush_cursor_image_is_ui_class_and_its_dot_pic)
+{
+	Rastcursor* rc = &pen_cursor;
+	Snap before;
+	int cx, cy, x, y;
+	long ui = 0, bad = 0;
+	Cursorcel* cel;
+
+	mu_check(begin());
+	stripe_pencel();
+	if (rc->cel == NULL) {
+		mu_check(init_cursors() >= Success);
+	}
+	mu_check(rc->cel != NULL);
+	if (rc->cel == NULL) {
+		return;
+	}
+	cel = rc->cel;
+	vs.use_brush = 0;
+	vs.ccolor = 9;
+	vl.hide_brush = 0;
+	vs.zoom_open = 0;
+	cx = PENWNDO->x + 30;
+	cy = PENWNDO->y + 20;
+	icb.cx = (SHORT)cx;
+	icb.cy = (SHORT)cy;
+	snap_take(&before);
+	rc->hdr.showit(&rc->hdr);
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+	for (y = 0; y < cel->height; y++) {
+		for (x = 0; x < cel->width; x++) {
+			int sx = cx - cel->x + x, sy = cy - cel->y + y;
+
+			if (pj_get_dot((Raster*)cel, x, y) == 0) {
+				continue;
+			}
+			if (pj_get_dot((Raster*)cel, x, y) == CURS_CCOLOR) {
+				continue;
+			}
+			if (cls_at(sx, sy) == PJ_CLASS_UI && is_menu_index(idx_at(sx, sy))) {
+				ui++;
+			} else {
+				bad++;
+			}
+		}
+	}
+	mu_check(ui > 0);
+	mu_check(bad == 0);
+	rc->hdr.hideit(&rc->hdr);
+	mu_check(snap_diff(&before, NULL) == 0);
+	snap_free(&before);
+}
+
+MU_TEST(slat_mask_preview_is_ui_class)
+{
+	bool vertical = true;
+
+	mu_check(begin());
+	stripe_pencel();
+	mu_check(draw_slatmask(&vertical, 4) >= Success);
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+	/* Every pixel of the visible pencel rows is grey or white, UI. */
+	mu_check(ui_menu_in(0, 0, 10, 4) == 40);
+	zoom_unundo();
+	mu_check(ui_menu_in(0, 0, 10, 4) == 0);
+}
+
 MU_TEST_SUITE(ui_class_suite)
 {
 	MU_SUITE_CONFIGURE(NULL, &teardown);
@@ -1438,6 +2024,15 @@ MU_TEST_SUITE(ui_class_suite)
 	MU_RUN_TEST(browse_thumbnails_are_pic_class);
 	MU_RUN_TEST(zoom_window_picture_area_is_pic_class_and_its_title_ui_class);
 	MU_RUN_TEST(class_push_default_keeps_a_callers_scope);
+	MU_RUN_TEST(rubber_band_is_visible_over_a_palette_with_no_light_colours);
+	MU_RUN_TEST(rubber_band_erase_restores_pic_class_and_index);
+	MU_RUN_TEST(marquee_in_zoom_window_is_ui_class_over_pic_pixels);
+	MU_RUN_TEST(cel_outline_is_ui_class_and_erases_clean);
+	MU_RUN_TEST(flic_border_is_ui_class);
+	MU_RUN_TEST(cut_cursor_lines_are_ui_class_and_erase_clean);
+	MU_RUN_TEST(mask_display_does_not_modify_the_picture_cmap);
+	MU_RUN_TEST(brush_cursor_image_is_ui_class_and_its_dot_pic);
+	MU_RUN_TEST(slat_mask_preview_is_ui_class);
 }
 
 int main(void)

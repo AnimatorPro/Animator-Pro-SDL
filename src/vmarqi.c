@@ -64,6 +64,9 @@ void vinit_marqihdr(Marqihdr* mh, int marqi_it, bool bothwins)
 		oncolor = offcolor = vs.ccolor;
 	}
 	cinit_marqihdr(mh, oncolor, offcolor, bothwins);
+	if (marqi_it) {
+		mh->dotclass = PJ_CLASS_UI;
+	}
 }
 
 
@@ -178,7 +181,7 @@ static int anim_rubpoly(Marqihdr* mh)
  *  dispfunc - function to display info.
  */
 Errcode rubba_vertex(Short_xy* p0, Short_xy* p1, Short_xy* p2, void (*dispfunc)(Short_xy* v),
-					 Pixel color)
+					 Pixel color, int dotclass)
 {
 	Marqihdr mh;
 	Vecdat vd;
@@ -186,6 +189,7 @@ Errcode rubba_vertex(Short_xy* p0, Short_xy* p1, Short_xy* p2, void (*dispfunc)(
 	UBYTE* saves[3];
 
 	cinit_marqihdr(&mh, color, color, true);
+	mh.dotclass = (SHORT)dotclass;
 	if (p0->x == p2->x && p0->y == p2->y) { /* if same only one */
 		vd.count = 1;
 	} else {
@@ -219,7 +223,7 @@ Errcode rubba_vertex(Short_xy* p0, Short_xy* p1, Short_xy* p2, void (*dispfunc)(
 Errcode get_rub_vertex(Short_xy* p0, Short_xy* p1, /* the moved vertex */
 					   Short_xy* p2, Pixel color)
 {
-	return (rubba_vertex(p0, p1, p2, NULL, color));
+	return (rubba_vertex(p0, p1, p2, NULL, color, PJ_CLASS_PIC));
 }
 
 void disp_line_alot(Short_xy* v)
@@ -237,7 +241,7 @@ Errcode get_rub_line(Short_xy* xys)
 
 	p0.x = icb.mx;
 	p0.y = icb.my;
-	if ((ret = rubba_vertex(&p0, &xys[1], &p0, disp_line_alot, vs.ccolor)) >= 0) {
+	if ((ret = rubba_vertex(&p0, &xys[1], &p0, disp_line_alot, vs.ccolor, PJ_CLASS_PIC)) >= 0) {
 		xys[0] = p0;
 	}
 	cleanup_toptext();
@@ -296,12 +300,13 @@ static int anim_axis(Rlinedat* rd)
 	return (0);
 }
 
-Errcode get_rub_axis(Short_xy* ends, Pixel oncol, Pixel offcol)
+Errcode get_rub_axis(Short_xy* ends, Pixel oncol, Pixel offcol, int dotclass)
 {
 	Rlinedat rd;
 
 	clear_struct(&rd);
 	cinit_marqihdr(&rd.mh, oncol, offcol, true);
+	rd.mh.dotclass = (SHORT)dotclass;
 	if ((rd.save = pj_malloc(vb.pencel->width + vb.pencel->height)) == NULL) {
 		return (Err_no_memory);
 	}
@@ -859,9 +864,10 @@ out:
 	return (0);
 }
 
-Errcode init_circdat(Marqi_circdat* cd, Pixel color)
+Errcode init_circdat(Marqi_circdat* cd, Pixel color, int dotclass)
 {
 	cinit_marqihdr(&cd->mh, color, color, true);
+	cd->mh.dotclass = (SHORT)dotclass;
 
 	if (NULL == (cd->save = pj_malloc((vb.pencel->width + vb.pencel->height) * 3))) {
 		return (Err_no_memory);
@@ -871,7 +877,7 @@ Errcode init_circdat(Marqi_circdat* cd, Pixel color)
 }
 
 
-static Errcode rubcirc(Pixel color, Short_xy* cent, SHORT* diam, int movecent)
+static Errcode rubcirc(Pixel color, int dotclass, Short_xy* cent, SHORT* diam, int movecent)
 
 /* Display a circle from click at x0,y0 to cursor until next click
  * does not alter data in cent or rad if aborted if movecent is true it will
@@ -880,7 +886,7 @@ static Errcode rubcirc(Pixel color, Short_xy* cent, SHORT* diam, int movecent)
 	Marqi_circdat cd;
 	Errcode err;
 
-	if ((err = init_circdat(&cd, color)) < Success) {
+	if ((err = init_circdat(&cd, color, dotclass)) < Success) {
 		return (err);
 	}
 	cd.pos.x = icb.mx;
@@ -900,14 +906,14 @@ static Errcode rubcirc(Pixel color, Short_xy* cent, SHORT* diam, int movecent)
 	return (Err_abort);
 }
 
-Errcode get_rub_circle(Short_xy* cent, SHORT* diam, Pixel color)
+Errcode get_rub_circle(Short_xy* cent, SHORT* diam, Pixel color, int dotclass)
 {
-	return (rubcirc(color, cent, diam, 0));
+	return (rubcirc(color, dotclass, cent, diam, 0));
 }
 
 Errcode rub_circle_diagonal(Short_xy* cent, SHORT* diam, Pixel color)
 {
-	return (rubcirc(color, cent, diam, 1));
+	return (rubcirc(color, PJ_CLASS_PIC, cent, diam, 1));
 }
 
 /***** vector list things used in a3d.c celfli.c and tweenpul.c *********/

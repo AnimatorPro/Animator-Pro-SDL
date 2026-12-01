@@ -1,5 +1,6 @@
 #include "errcodes.h"
 #include "pjbasics.h"
+#include "tagrast.h"
 
 void clip_penwinrect(Rectangle* r)
 /* dont let edge go past middle for big windows little ones dont let go over
@@ -93,7 +94,14 @@ static void do_fliborder(Wndo* w, bool drawit)
 		c1 = 0;
 	}
 
+	/* The border is menu grey; erased to the backdrop's picture colour 0. */
+	if (drawit) {
+		pj_class_push(PJ_CLASS_UI);
+	}
 	draw_quad((Raster*)&vb.screen->wndo, c1, w->x - 1, w->y - 1, w->width + 2, w->height + 2);
+	if (drawit) {
+		pj_class_pop();
+	}
 }
 
 void draw_flibord(void)

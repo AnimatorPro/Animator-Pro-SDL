@@ -8,6 +8,7 @@
 #include "imath.h"
 #include "memory.h"
 #include "rastrans.h"
+#include "tagrast.h"
 #include "undo_redo/undo_redo.h"
 #include "util.h"
 
@@ -1024,7 +1025,10 @@ Errcode draw_slatmask(void* data, SHORT size)
 
 	clear_struct(&pfd);
 	pfd.dest = vb.pencel;
+	/* A preview in menu colours over the picture, erased by the caller. */
+	pj_class_push(PJ_CLASS_UI);
 	make_blind_mask(SCALE_ONE / 2, &pfd, *pvertical, sgrey, swhite, size);
+	pj_class_pop();
 	return (Success);
 }
 

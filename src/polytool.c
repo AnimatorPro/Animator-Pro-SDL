@@ -453,7 +453,7 @@ Errcode shapef_tool(Pentool* pt, Wndo* w)
 		return Err_no_memory;
 	}
 
-	get_rub_shape(&working_poly, vs.ccolor, vs.ccolor);
+	get_rub_shape(&working_poly, vs.ccolor, vs.ccolor, PJ_CLASS_PIC);
 	return finish_polyt(vs.fillp, vs.closed_curve);
 }
 

@@ -624,7 +624,7 @@ Errcode circle_tool(Pentool* pt, Wndo* w)
 	if (!pti_input()) {
 		return Success;
 	}
-	if ((err = get_rub_circle(&circp.center, &circp.diam, vs.ccolor)) < 0) {
+	if ((err = get_rub_circle(&circp.center, &circp.diam, vs.ccolor, PJ_CLASS_PIC)) < 0) {
 		goto error;
 	}
 	circle_apply(&circp);

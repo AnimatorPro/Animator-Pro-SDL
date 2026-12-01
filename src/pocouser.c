@@ -278,6 +278,7 @@ static bool po_physical_rub_move_box(int* x, int* y, int* w, int* h, bool clip_t
 		pclip_rect = &clip_rect;
 	}
 	init_marqihdr(&md, ws->viscel, NULL, ws->SWHITE, ws->SBLACK);
+	md.dotclass = PJ_CLASS_UI;
 	if (marqmove_rect(&md, &rect, pclip_rect) < 0) {
 		return false;
 	}
@@ -326,7 +327,7 @@ static bool po_rub_line(int x1, int y1, int* x2, int* y2)
 	}
 	xys[0].x = x1;
 	xys[0].y = y1;
-	ret = rubba_vertex(&xys[0], &xys[1], &xys[0], disp_line_alot, vs.ccolor);
+	ret = rubba_vertex(&xys[0], &xys[1], &xys[0], disp_line_alot, vs.ccolor, PJ_CLASS_PIC);
 	cleanup_toptext();
 	if (ret < 0) {
 		return (false);
@@ -352,7 +353,7 @@ static bool po_rub_circle(int* x, int* y, int* rad)
 	if (!ISDOWN(MBPEN)) {
 		return (false);
 	}
-	if (get_rub_circle(&circp.center, &circp.diam, vs.ccolor) < 0) {
+	if (get_rub_circle(&circp.center, &circp.diam, vs.ccolor, PJ_CLASS_PIC) < 0) {
 		return (false);
 	}
 	*x = circp.center.x;

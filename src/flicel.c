@@ -848,8 +848,10 @@ static Errcode lasso_line(SHORT y, SHORT xmin, SHORT xmax, void* data)
 	Pixel* lbuf;
 
 	lbuf = ld->lbuf;
+	pj_class_push(PJ_CLASS_UI);
 	pj_put_dot(vb.pencel, swhite, xmin, y);
 	pj_put_dot(vb.pencel, swhite, xmax, y);
+	pj_class_pop();
 	width = xmax - xmin + 1;
 	xmin += ld->xoff;
 	xmax += ld->xoff;
@@ -975,7 +977,7 @@ Errcode lasso_cel(void)
 	}
 
 	clear_struct(&shape);
-	if ((err = get_rub_shape(&shape, swhite, sblack)) < 0) {
+	if ((err = get_rub_shape(&shape, swhite, sblack, PJ_CLASS_UI)) < 0) {
 		free_polypoints(&shape);
 		zoom_unundo();
 		if (undosave) {
