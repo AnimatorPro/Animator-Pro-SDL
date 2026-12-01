@@ -311,7 +311,7 @@ void po_lookup_freshtoken(Poco_cb* pcb)
 
 	PO_CHECK_ABORT_VOID(pcb);
 
-	if (((char*)&pcb) < pcb->stack_bottom) {
+	if (PO_STACK_POSITION() < pcb->stack_bottom) {
 		po_say_fatal(pcb, "stack overflow (statements too deeply nested)");
 	}
 	PO_CHECK_ABORT_VOID(pcb);

@@ -73,6 +73,19 @@
 #ifndef MAX_STACK
 #define MAX_STACK 14336
 #endif
+
+/* Where the calling function's machine stack frame is, for the nesting
+ * check.  Not the address of a local: under ASan with
+ * detect_stack_use_after_return, locals live on a heap "fake stack". */
+#if defined(__GNUC__) || defined(__clang__) /* includes clang-cl */
+#define PO_STACK_POSITION() ((char*)__builtin_frame_address(0))
+#elif defined(_MSC_VER)
+#include <intrin.h>
+#define PO_STACK_POSITION() ((char*)_AddressOfReturnAddress())
+#else
+#error "PO_STACK_POSITION: unsupported compiler"
+#endif
+
 #define HASH_SIZE 256           /* hash table size, must change pocoutil.asm if this changes!!! */
 #define SZTOKE 512              /* max line length, token length */
 #define MAX_SYM_LEN 40          /* max significant chars in sym name */
