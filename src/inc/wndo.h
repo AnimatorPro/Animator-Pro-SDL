@@ -257,6 +257,20 @@ typedef struct wscreen {
  * the closest with each forced to a different index. */
 void mc_legacy_indices(const Cmap* cmap, const Rgb3* ideals, Pixel out[NUM_MUCOLORS]);
 
+/* wndolib.c: the classes of width pixels of w's row y from x, as w's reads
+ * see them (from the screen or a window's backing store); PJ_CLASS_PIC
+ * where the raster read carries none.  Unclipped. */
+void wndo_get_class_hseg(Wndo* w, UBYTE* cls, Coor x, Coor y, Ucoor width);
+
+/* What a legacy reader (a script reading the physical screen, a picture
+ * file) gets: buf holds width pixels just read from r's row y starting at x;
+ * each that is UI class becomes the palette index it was drawn in before the
+ * UI table: a menu colour the closest index (mc_legacy_indices, for the
+ * presented screen's palette now), 250 the current colour.  Other pixels,
+ * and the parts of the row off r, are left alone.  r is a window, a tagged
+ * raster or any other raster (which has no UI pixels). */
+void mc_flatten_read(Raster* r, Pixel* buf, Coor x, Coor y, Ucoor width);
+
 /* Can the five colours be told apart (menu red excepted)? */
 bool mc_rgbs_visible(const Rgb3* rgbs);
 

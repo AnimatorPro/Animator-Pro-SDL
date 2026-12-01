@@ -2,6 +2,7 @@
 #include "memory.h"
 #include "present.h"
 #include "rastcurs.h"
+#include "tagrast.h"
 #include "wndo.h"
 
 /* min difference color threshold */
@@ -123,6 +124,76 @@ void mc_detach_ui_table(Wscreen* s)
 	pj_present_set_ui_refresh(NULL);
 	pj_present_set_ui_table(NULL);
 	ui_screen = NULL;
+}
+
+/**** reads for legacy readers ****/
+
+#define FLATTEN_CHUNK 256
+
+/* Classes of width pixels of r's row y from x (in bounds).  False when r
+ * carries none. */
+static bool rast_classes(Raster* r, UBYTE* cls, Coor x, Coor y, Ucoor width)
+{
+	UBYTE* plane;
+
+	if (r->type == RT_WINDOW || r->type == RT_ROOTWNDO) {
+		wndo_get_class_hseg((Wndo*)r, cls, x, y, width);
+		return true;
+	}
+	if ((plane = pj_tagrast_class_plane(r)) == NULL) {
+		return false;
+	}
+	memcpy(cls, plane + (size_t)y * r->hw.bm.bpr + x, width);
+	return true;
+}
+
+void mc_flatten_read(Raster* r, Pixel* buf, Coor x, Coor y, Ucoor width)
+{
+	UBYTE cls[FLATTEN_CHUNK];
+	Pixel legacy[NUM_MUCOLORS];
+	bool have_legacy = false;
+	Ucoor n, i;
+
+	if (r == NULL || ui_screen == NULL || ui_screen->mc_ideals == NULL ||
+		(Ucoor)y >= r->height || x >= (Coor)r->width) {
+		return;
+	}
+	if (x < 0) {
+		if ((Coor)width <= -x) {
+			return;
+		}
+		buf -= x;
+		width += x;
+		x = 0;
+	}
+	if (x + width > r->width) {
+		width = r->width - x;
+	}
+	while (width > 0) {
+		n = width < FLATTEN_CHUNK ? width : FLATTEN_CHUNK;
+		if (!rast_classes(r, cls, x, y, n)) {
+			return;
+		}
+		for (i = 0; i < n; ++i) {
+			Pixel p = buf[i];
+
+			if (cls[i] != PJ_CLASS_UI) {
+				continue;
+			}
+			if (p >= FIRST_MUCOLOR && p < FIRST_MUCOLOR + NUM_MUCOLORS) {
+				if (!have_legacy) {
+					mc_legacy_indices(ui_screen->viscel->cmap, ui_screen->mc_ideals, legacy);
+					have_legacy = true;
+				}
+				buf[i] = legacy[p - FIRST_MUCOLOR];
+			} else if (p == CURS_CCOLOR && ui_ccolor != NULL) {
+				buf[i] = *ui_ccolor;
+			}
+		}
+		buf += n;
+		x += n;
+		width -= n;
+	}
 }
 
 void set_new_mucolors(Rgb3* new_ideals, Wscreen* s)

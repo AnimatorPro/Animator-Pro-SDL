@@ -49,6 +49,7 @@
 #include "mask.h"
 #include "menus.h"
 #include "palmenu.h"
+#include "picfile.h"
 #include "pjbasics.h"
 #include "present.h"
 #include "rastcall.h"
@@ -2493,6 +2494,118 @@ MU_TEST(physical_screen_read_never_contains_the_cursor)
 	tcurs_end();
 }
 
+/* The index a legacy reader gets for a screen pixel: a UI-class menu colour
+ * becomes the closest palette index it had before the UI table, UI 250 the
+ * current colour, anything else its own index. */
+static UBYTE legacy_read(UBYTE ix, UBYTE cls, const Pixel* legacy)
+{
+	if (cls != PJ_CLASS_UI) {
+		return ix;
+	}
+	if (ix >= FIRST_MUCOLOR && (int)ix < FIRST_MUCOLOR + NUM_MUCOLORS) {
+		return (UBYTE)legacy[ix - FIRST_MUCOLOR];
+	}
+	if (ix == CURS_CCOLOR) {
+		return (UBYTE)vs.ccolor;
+	}
+	return ix;
+}
+
+/* save_pic() r without a colour map and read back its pixels (the last
+ * w * h bytes of the file). */
+static UBYTE* saved_pixels(Rcel* r)
+{
+	char path[1024];
+	size_t n = (size_t)r->width * r->height;
+	UBYTE* px;
+	FILE* f;
+	long len;
+
+	snprintf(path, sizeof(path), "%s/flatten.pic", undo_fixture_dir());
+	if (Bytemap_bpr(r->width) != r->width || save_pic(path, r, 0, false) < Success) {
+		return NULL;
+	}
+	if ((f = fopen(path, "rb")) == NULL) {
+		return NULL;
+	}
+	px = malloc(n);
+	if (px == NULL || fseek(f, 0, SEEK_END) != 0 || (len = ftell(f)) < (long)n ||
+		fseek(f, len - (long)n, SEEK_SET) != 0 || fread(px, 1, n, f) != n) {
+		free(px);
+		px = NULL;
+	}
+	fclose(f);
+	remove(path);
+	return px;
+}
+
+MU_TEST(screen_save_with_menu_up_flattens_to_legacy_indices)
+{
+	Raster* vis;
+	Pixel legacy[NUM_MUCOLORS];
+	UBYTE* px;
+	Rectangle r;
+	SHORT occolor = vs.ccolor;
+	long wrong = 0, changed = 0;
+	int x, y;
+
+	mu_check(begin());
+	vis = scr();
+	/* A palette whose closest menu colours are not 251-255. */
+	for (x = 0; x < COLORS; x++) {
+		pal[x].r = (UBYTE)x;
+		pal[x].g = (UBYTE)(x * 3);
+		pal[x].b = (UBYTE)(255 - x);
+	}
+	use_palette(pal);
+	vs.ccolor = 77;
+	mc_legacy_indices(vb.screen->viscel->cmap, vb.screen->mc_ideals, legacy);
+	with_swatch = 1;
+	draw_picture();
+	/* Picture pixels in 250-255 stay as they are: no by-value rule. */
+	pj_set_rect(&vb.screen->wndo, 253, 0, 0, 8, 4);
+	pj_set_rect(&vb.screen->wndo, CURS_CCOLOR, 8, 0, 8, 4);
+	/* UI 250 drawn into the root (as a cursor's current-colour part would
+	 * be) reads as the current colour. */
+	pj_class_push(PJ_CLASS_UI);
+	pj_set_rect(&vb.screen->wndo, CURS_CCOLOR, 16, 0, 8, 4);
+	pj_class_pop();
+	mu_check(open_menu(vb.screen, &menu_a, NULL, NULL) >= 0);
+	r = rect_of(&menu_a);
+
+	/* The visible screen, menu included. */
+	px = saved_pixels(vb.screen->viscel);
+	mu_check(px != NULL);
+	for (y = 0; y < vis->height; y++) {
+		for (x = 0; x < vis->width; x++) {
+			UBYTE want = legacy_read(idx_at(x, y), cls_at(x, y), legacy);
+
+			wrong += px[(size_t)y * vis->width + x] != want;
+			changed += want != idx_at(x, y) && in_rect(x, y, &r);
+		}
+	}
+	mu_check(wrong == 0);
+	mu_check(changed > 0); /* the menu's own pixels were flattened */
+	mu_check(px[(size_t)r.y * vis->width + r.x] == legacy[MC_WHITE]);
+	mu_check(px[0] == 253);
+	mu_check(px[8] == CURS_CCOLOR);
+	mu_check(px[16] == 77);
+	free(px);
+
+	/* The root window (the picture when the flic fills the screen) does not
+	 * see the menu; its UI band reads as the legacy black. */
+	px = saved_pixels((Rcel*)&vb.screen->wndo);
+	mu_check(px != NULL);
+	mu_check(px[(size_t)31 * vis->width + 2] == legacy[MC_BLACK]);
+	mu_check(px[(size_t)(r.y + 3) * vis->width + r.x + 3] == (UBYTE)((r.y + 3) & 0x7f));
+	mu_check(px[0] == 253);
+	mu_check(px[16] == 77);
+	free(px);
+
+	close_menu(&menu_a);
+	vs.ccolor = occolor;
+}
+
 MU_TEST_SUITE(ui_class_suite)
 {
 	MU_SUITE_CONFIGURE(NULL, &teardown);
@@ -2537,6 +2650,7 @@ MU_TEST_SUITE(ui_class_suite)
 	MU_RUN_TEST(cursor_current_colour_pixels_follow_ccolor);
 	MU_RUN_TEST(hide_and_show_counts_nest_as_before);
 	MU_RUN_TEST(physical_screen_read_never_contains_the_cursor);
+	MU_RUN_TEST(screen_save_with_menu_up_flattens_to_legacy_indices);
 }
 
 int main(void)

@@ -47,6 +47,9 @@ golden_frame_free(&f);
   instead of comparing, and return 0. Example:
   `GOLDEN_UPDATE=1 ctest --test-dir _build -R <test>`. Review the new frames
   (`golden_dump_png()`) before committing them.
+- `golden_compare_where(f, name, where)` (and `_ex`) compares only the
+  pixels where `where[y * width + x]` is non-zero; the legacy-script suite
+  passes the picture-class pixels of the screen.
 - `golden_dump_png(f, path)` writes a PNG through `stb_image_write.h` for a
   person to look at.
 - `golden_set_dir()` points names at another directory (the harness's own

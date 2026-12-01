@@ -2,7 +2,9 @@
 #include "memory.h"
 #include "palchunk.h"
 #include "picfile.h"
+#include "tagrast.h"
 #include "vmagics.h"
+#include "wndo.h"
 
 Errcode save_pic(char* name, Rcel* screen, LONG id, bool save_colors)
 /* if save_colors is FALSE it may save a raster without a cmap */
@@ -17,6 +19,7 @@ Errcode save_pic(char* name, Rcel* screen, LONG id, bool save_colors)
 	long lct;
 	long bufsize;
 	long bpr;
+	long i;
 
 	err = xffopen(name, &xf, XWRITEONLY);
 	if (err < Success) {
@@ -64,7 +67,8 @@ Errcode save_pic(char* name, Rcel* screen, LONG id, bool save_colors)
 		goto error;
 	}
 
-	if ((screen->type == RT_BYTEMAP || screen->type == RT_BITMAP) && bpr == screen->u.hw.bm.bpr) {
+	if ((screen->type == RT_BYTEMAP || screen->type == RT_BITMAP) && bpr == screen->u.hw.bm.bpr &&
+		pj_tagrast_class_plane((Raster*)screen) == NULL) {
 		err = xffwrite(xf, screen->u.hw.bm.bp[0], bpr * pic.height);
 		if (err < Success) {
 			goto error;
@@ -87,6 +91,12 @@ Errcode save_pic(char* name, Rcel* screen, LONG id, bool save_colors)
 			}
 			pj_get_rectpix(screen, lbuf, 0, y, screen->width, lct);
 			bufsize = lct * screen->width;
+			/* Animator's own (UI-class) pixels are saved in the palette
+			 * indices they were drawn in before the UI table. */
+			for (i = 0; i < lct; i++) {
+				mc_flatten_read((Raster*)screen, lbuf + i * screen->width, 0, y + i,
+								screen->width);
+			}
 
 			err = xffwrite(xf, lbuf, bufsize);
 			if (err < Success) {

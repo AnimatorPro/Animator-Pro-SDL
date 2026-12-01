@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <string.h>
 #include "rastlib.h"
 #include "memory.h"
 #define WNDO_INTERNALS
@@ -602,6 +603,57 @@ static void c_win_mask2blit(UBYTE* mbytes, unsigned int mbpr, Coor mx, Coor my, 
 }
 
 #undef W_
+
+/* Classes of width pixels of r's row y from x (r's own coordinates, in
+ * bounds); PJ_CLASS_PIC where r carries none. */
+static void rast_class_hseg(Raster* r, UBYTE* cls, Coor x, Coor y, Ucoor width)
+{
+	UBYTE* plane = pj_tagrast_class_plane(r);
+
+	if (plane == NULL) {
+		memset(cls, PJ_CLASS_PIC, width);
+	} else {
+		memcpy(cls, plane + (size_t)y * r->hw.bm.bpr + x, width);
+	}
+}
+
+void wndo_get_class_hseg(Wndo* w, UBYTE* cls, Coor x, Coor y, Ucoor width)
+{
+	SHORT rastid;
+	UBYTE* ydots;
+	SHORT nextx;
+	SHORT xmax;
+	SHORT osy;
+	Raster* rast;
+
+	if (w->lib != get_window_lib()) { /* one raster, offset or not */
+		rast = w->rasts[w->onerast];
+		rast_class_hseg(rast, cls, x + w->behind.x - rast->x, y + w->behind.y - rast->y, width);
+		return;
+	}
+	/* as _win_get_hseg */
+	xmax = width + x;
+	osy = y + w->behind.y;
+	ydots = w->ydots[x];
+	rastid = ydots[y];
+	for (;;) {
+		nextx = NEXTX(ydots);
+		if (nextx >= xmax) {
+			rast = w->rasts[rastid];
+			rast_class_hseg(rast, cls, x + w->behind.x - rast->x, osy - rast->y, xmax - x);
+			return;
+		}
+		ydots = w->ydots[nextx];
+		if (rastid == ydots[y]) {
+			continue;
+		}
+		rast = w->rasts[rastid];
+		rastid = ydots[y];
+		rast_class_hseg(rast, cls, x + w->behind.x - rast->x, osy - rast->y, nextx - x);
+		cls += nextx - x;
+		x = nextx;
+	}
+}
 
 Rastlib* get_window_lib(void)
 {

@@ -206,6 +206,12 @@ static bool update_requested(void)
 
 int golden_compare_ex(const GoldenFrame* f, const char* name, GoldenDiff* diff)
 {
+	return golden_compare_where_ex(f, name, NULL, diff);
+}
+
+int golden_compare_where_ex(const GoldenFrame* f, const char* name, const unsigned char* where,
+							GoldenDiff* diff)
+{
 	char path[1100];
 	GoldenFrame g;
 	GoldenDiff local;
@@ -228,6 +234,9 @@ int golden_compare_ex(const GoldenFrame* f, const char* name, GoldenDiff* diff)
 	}
 	n = (size_t)f->width * (size_t)f->height * 3;
 	for (i = 0; i < n; i += 3) {
+		if (where != NULL && where[i / 3] == 0) {
+			continue;
+		}
 		if (memcmp(g.rgb + i, f->rgb + i, 3) != 0) {
 			size_t px = i / 3;
 
@@ -245,8 +254,13 @@ int golden_compare_ex(const GoldenFrame* f, const char* name, GoldenDiff* diff)
 
 int golden_compare(const GoldenFrame* f, const char* name)
 {
+	return golden_compare_where(f, name, NULL);
+}
+
+int golden_compare_where(const GoldenFrame* f, const char* name, const unsigned char* where)
+{
 	GoldenDiff d;
-	int result = golden_compare_ex(f, name, &d);
+	int result = golden_compare_where_ex(f, name, where, &d);
 
 	if (result != 0) {
 		if (d.size_mismatch) {

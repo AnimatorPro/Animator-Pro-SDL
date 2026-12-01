@@ -101,10 +101,17 @@ void po_a_dot(void* pscreen, int color, int x, int y)
  ****************************************************************************/
 int po_a_get_dot(void* pscreen, int x, int y)
 {
+	Pixel dot;
+
 	if (pscreen == NULL) {
 		return (builtin_err = Err_null_ref);
 	}
-	return (pj_get_dot(pscreen, x, y));
+	dot = pj_get_dot(pscreen, x, y);
+	if (pscreen == (void*)vb.screen) {
+		/* the physical screen reads as it did before the UI table */
+		mc_flatten_read(pscreen, &dot, x, y, 1);
+	}
+	return dot;
 }
 
 /*****************************************************************************
@@ -207,6 +214,14 @@ static void po_get_rectpix(void* r, char* pixbuf, int x, int y, int width, int h
 		return;
 	}
 	pj_get_rectpix(r, pixbuf, x, y, width, height);
+	if (r == (void*)vb.screen) {
+		/* the physical screen reads as it did before the UI table */
+		while (--height >= 0) {
+			mc_flatten_read(r, (Pixel*)pixbuf, x, y, width);
+			pixbuf += width;
+			y += 1;
+		}
+	}
 }
 
 /*****************************************************************************
