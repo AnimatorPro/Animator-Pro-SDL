@@ -1086,13 +1086,22 @@ bool refresh_flicel_pos(Flicel* cel)
 	return (maybe_ref_flicel_pos(cel));
 }
 
-static void zundraw_line(Coor x, Coor y, Ucoor width, Pixel* lbuf)
+/* raster_transform's undraw callbacks: edat is the line buffer. */
+static void zundraw_line(Coor x, Coor y, Ucoor width, void* edat)
 {
+	Pixel* lbuf = edat;
+
 	pj_get_hseg(undof, lbuf, x, y, width);
 	pj_put_hseg(vb.pencel, lbuf, x, y, width);
 	if (vs.zoom_open) {
 		zoom_put_hseg((Raster*)vb.pencel, lbuf, x, y, width);
 	}
+}
+
+static void zundraw_rect(Coor x, Coor y, Ucoor width, Ucoor height, void* edat)
+{
+	(void)edat;
+	zoom_undo_rect(x, y, (Coor)width, (Coor)height);
 }
 
 typedef struct plinedat {
@@ -1175,7 +1184,7 @@ src_set:
 					goto done;
 				}
 				err = raster_transform(rc, vb.pencel, &fc->xf, fcel_putline, &pld,
-									   drawmode == DRAW_DELTA, zundraw_line, zoom_undo_rect,
+									   drawmode == DRAW_DELTA, zundraw_line, zundraw_rect,
 									   pld.lbuf);
 				pj_free(pld.lbuf);
 				goto done;
