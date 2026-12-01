@@ -38,7 +38,7 @@ static void po_say_err(Poco_cb* pcb, char* s)
 	if (pcb->global_err == Err_syntax) {
 		strcpy(errtxtbuf, "Error");
 	} else {
-		get_errtext(pcb->global_err, errtxtbuf);
+		po_errtext(pcb->global_err, errtxtbuf);
 	}
 
 	if (fs == NULL) {
