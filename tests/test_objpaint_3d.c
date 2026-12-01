@@ -29,7 +29,9 @@
  * requesters are answered by the requester hook, its drags read scripted
  * input.  With OBJPAINT_PNG_DIR set those tests also write
  * objpaint_poc_3d.png, objpaint_poc_2d.png and objpaint_poc_mixed.png: the
- * three layouts with the wireframe on and the left part active. */
+ * three layouts with the wireframe on and the left part active, and
+ * objpaint_poc_refit_mixed.png: the Mixed layout after the 3D one, the
+ * script's framing fitted to the narrower view. */
 
 #define INPUT_INTERNALS
 #include "minunit.h"
@@ -1516,6 +1518,98 @@ MU_TEST(objpaint_plain_alt_drag_does_nothing_in_the_2d_view)
 	mu_check(sp.ok[4]);
 }
 
+/*------------------------------------------- the framing across layouts */
+
+/* Is every pixel of column x of the proxy view background (each row's
+ * gradient colour, as in the view's last column)? */
+static bool sp_column_clear(int x)
+{
+	Wndo* p = smode_view_wndo(SMODE_VIEW_PROXY);
+	int y;
+
+	if (p == NULL) {
+		return false;
+	}
+	for (y = 0; y < p->height; y++) {
+		if (proxy_px(x, y) != proxy_px(p->width - 1, y)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/* The whole model in the picture: both edge columns of the rendered
+ * rectangle (right of the divider in Mixed) are background. */
+static bool sp_model_inside(void)
+{
+	Wndo* p = smode_view_wndo(SMODE_VIEW_PROXY);
+	int x0 = smode_layout() == SMODE_LAYOUT_SPLIT ? 2 : 0;
+
+	return p != NULL && sp_column_clear(x0) && sp_column_clear(p->width - 2);
+}
+
+static void body_refit(PocoActivation* activation, int session)
+{
+	Wndo* p;
+
+	if (!sp_open(activation, session)) {
+		return;
+	}
+	/* the script's framing, 3D then Mixed then 3D */
+	smode_dispatch_menu(ITEM_3D);
+	smode_drain();
+	sp.cam[0] = sp_camera();
+	sp.ok[0] = sp_model_inside();
+	smode_dispatch_menu(ITEM_MIXED);
+	smode_drain();
+	sp.cam[1] = sp_camera();
+	sp.ok[1] = sp_model_inside();
+	dump_png("objpaint_poc_refit_mixed");
+	smode_dispatch_menu(ITEM_3D);
+	smode_drain();
+	sp.cam[2] = sp_camera();
+	/* an orbit makes it the user's: kept */
+	if ((p = smode_view_wndo(SMODE_VIEW_PROXY)) == NULL) {
+		return;
+	}
+	sp_drag(SMODE_VIEW_PROXY, p->width / 2, p->height / 2, 10, 0, SMODE_ALT);
+	sp.cam[3] = sp_camera();
+	smode_dispatch_menu(ITEM_MIXED);
+	smode_drain();
+	sp.cam[4] = sp_camera();
+	/* so is the user's own framing: Shift+F in Mixed, then 3D */
+	sp_key('F', SMODE_SHIFT);
+	sp.cam[5] = sp_camera();
+	smode_dispatch_menu(ITEM_3D);
+	smode_drain();
+	sp.cam[6] = sp_camera();
+	sp_quit();
+}
+
+MU_TEST(objpaint_layout_switch_refits_the_scripts_framing_and_keeps_the_users_camera)
+{
+	const Sp_camera* c;
+
+	mu_check(sp_begin());
+	memset(&sp, 0, sizeof(sp));
+	sp_run(body_refit);
+	mu_check(sp_fresh_ok());
+	mu_assert_int_eq(Success, sp.begin[0]);
+	c = sp.cam;
+	mu_check(c[0].ok && c[1].ok && c[2].ok);
+	mu_check(sp.ok[0]);
+	/* the narrower view: farther, the target and the angles kept */
+	mu_check(c[1].dist > c[0].dist * 1.2);
+	mu_check(near(c[1].tx, c[0].tx) && near(c[1].ty, c[0].ty) && near(c[1].tz, c[0].tz) &&
+			 near(c[1].az, c[0].az) && near(c[1].el, c[0].el));
+	mu_check(sp.ok[1]);
+	mu_check(same_camera(&c[2], &c[0]));
+	mu_check(!same_camera(&c[3], &c[2]));
+	mu_check(same_camera(&c[4], &c[3]));
+	mu_check(c[5].ok && !same_camera(&c[5], &c[4]));
+	mu_check(same_camera(&c[6], &c[5]));
+}
+
 /*------------------------------------------------------- framing and parts */
 
 static void body_frame(PocoActivation* activation, int session)
@@ -1943,6 +2037,7 @@ MU_TEST_SUITE(objpaint_3d_suite)
 	MU_RUN_TEST(objpaint_view_menu_switches_layout_and_radio_checkmarks);
 	MU_RUN_TEST(objpaint_alt_drag_orbits_shift_pans_ctrl_dollies_with_boomer_precedence);
 	MU_RUN_TEST(objpaint_plain_alt_drag_does_nothing_in_the_2d_view);
+	MU_RUN_TEST(objpaint_layout_switch_refits_the_scripts_framing_and_keeps_the_users_camera);
 	MU_RUN_TEST(objpaint_f_frames_active_part_and_shift_f_frames_all);
 	MU_RUN_TEST(objpaint_f_over_the_2d_view_returns_to_100_percent);
 	MU_RUN_TEST(objpaint_ctrl_click_selects_the_part_under_the_cursor);

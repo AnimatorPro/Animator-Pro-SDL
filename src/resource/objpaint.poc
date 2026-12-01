@@ -141,6 +141,11 @@ char status[TEXT_SIZE];
  * whatever camera was saved. */
 Boolean fresh_load = FALSE;
 
+/* The camera is the whole model framed by the script itself, not yet
+ * moved or framed by the user: a layout change frames it again, so it fits
+ * the new view's shape (the Mixed layout's 3D view is half as wide). */
+Boolean auto_framed = FALSE;
+
 /* The active part: its kind and index, index -1 for none (All). */
 int part_kind = OBJ_PART_GROUP;
 int part_ix = -1;
@@ -925,11 +930,15 @@ void toggle_option(int option)
 
 void frame_part(int ix);
 
-/* Up Axis Y turns the model: frame the whole of it again. */
+/* Up Axis Y turns the model: frame the whole of it again, the script's
+ * framing still the script's. */
 void toggle_up_y(void)
 {
+	Boolean was_auto = auto_framed;
+
 	toggle_option(OBJ_OPT_UP_Y);
 	frame_part(-1);
+	auto_framed = was_auto;
 }
 
 /* View > View Colours...: pick an element, then a colour of the palette
@@ -1001,9 +1010,10 @@ void show_layout(void)
  * placed (no saved camera, a new model). */
 void frame_if_unplaced(void)
 {
-	if (proxy_open() && !option_on(OBJ_OPT_CAMERA_PLACED)) {
+	if (proxy_open() && (auto_framed || !option_on(OBJ_OPT_CAMERA_PLACED))) {
 		ObjFrame(MODE_VIEW_PROXY, OBJ_PART_GROUP, -1);
 		ModeRedraw(MODE_VIEW_PROXY);
+		auto_framed = TRUE;
 	}
 }
 
@@ -1016,13 +1026,15 @@ void set_layout(int layout)
 	show_layout();
 }
 
-/* Frame part ix of the active kind in the 3D view; -1: the whole model. */
+/* Frame part ix of the active kind in the 3D view; -1: the whole model.
+ * The camera is then the user's. */
 void frame_part(int ix)
 {
 	if (!proxy_open())
 		return;
 	ObjFrame(MODE_VIEW_PROXY, part_kind, ix);
 	ModeRedraw(MODE_VIEW_PROXY);
+	auto_framed = FALSE;
 }
 
 /* A navigation drag in the 3D view from screen point (x, y): the camera
@@ -1034,6 +1046,7 @@ void nav_drag(int nav, int start_x, int start_y)
 	int last_y = start_y;
 
 	ObjNavBegin(MODE_VIEW_PROXY, nav, start_x, start_y);
+	auto_framed = FALSE;
 	for (;;) {
 		PhysicalPollInput(&x, &y, &left, &right, &key);
 		if (!left)
@@ -1302,6 +1315,7 @@ void mode_enter(void)
 	if (fresh_load && proxy_open()) {
 		ObjFrame(MODE_VIEW_PROXY, OBJ_PART_GROUP, -1);
 		ModeRedraw(MODE_VIEW_PROXY);
+		auto_framed = TRUE;
 	}
 	fresh_load = FALSE;
 	frame_if_unplaced();
