@@ -944,6 +944,19 @@ MU_TEST(plain_main_runtime_error_reports_its_reason_file_and_line)
 	mu_check(strstr(error_file, "Stack trace") != NULL);
 }
 
+/* Test binaries report errors in Animator's words (src/pjhigh/errtext.c),
+ * not libpoco's standalone fallback. */
+MU_TEST(error_text_is_animators_not_libpocos)
+{
+	char buf[ERRTEXT_SIZE];
+
+	mu_check(begin());
+	mu_check(get_errtext(Err_abort, buf) == 0); /* an abort says nothing */
+	mu_check(buf[0] == '\0');
+	mu_check(get_errtext(Err_bad_magic, buf) > 0);
+	mu_check(strcmp(buf, "File is not correct type") == 0);
+}
+
 MU_TEST_SUITE(smode_session_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -969,6 +982,7 @@ MU_TEST_SUITE(smode_session_suite)
 	MU_RUN_TEST(argv_main_runtime_error_reports_its_reason_file_and_line);
 	MU_RUN_TEST(restarted_main_runtime_error_reports_its_reason_file_and_line);
 	MU_RUN_TEST(plain_main_runtime_error_reports_its_reason_file_and_line);
+	MU_RUN_TEST(error_text_is_animators_not_libpocos);
 }
 
 int main(void)

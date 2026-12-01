@@ -252,6 +252,18 @@ if (WITH_ANI)
 		target_link_libraries(vpcore PUBLIC Poco::poco)
 		# smode.c runs script callbacks: it needs the builtin_err slot.
 		target_include_directories(vpcore PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ani_poco)
+		# libpoco carries a weak get_errtext for standalone use.  Whichever
+		# archive member the linker happens to load first wins, and a test
+		# binary could end up with Poco's text instead of Animator's.  Asking
+		# for the symbol up front makes the search follow link order, where
+		# pjhigh (errtext.c) comes before libpoco.
+		if (APPLE)
+			target_link_options(vpcore INTERFACE "LINKER:-u,_get_errtext")
+		elseif (MSVC)
+			target_link_options(vpcore INTERFACE "LINKER:/INCLUDE:get_errtext")
+		else()
+			target_link_options(vpcore INTERFACE "LINKER:-u,get_errtext")
+		endif()
 	endif()
 
 	add_executable(
