@@ -27,12 +27,6 @@ option(WITH_ANI  "Build Animator Pro." ON)
 option(WITH_POCO "Build with the Poco scripting language." OFF)
 option(USE_ASAN  "Use Clang Memory Address Sanitizer"      OFF)
 option(USE_TSAN  "Use Clang Thread Sanitizer"              OFF)
-# Spike n-01-01: class plane on the screen (docs: obj-painter section 3A.3).
-# Builds a separate tree; never part of the gate.
-option(UI_CLASS_SPIKE "Build the class-plane spike." OFF)
-if (UI_CLASS_SPIKE)
-	add_compile_definitions(UI_CLASS_SPIKE=1)
-endif()
 
 # The address and thread sanitizers instrument memory in incompatible ways and
 # cannot share a build.  Reject the combination up front so a misconfigured

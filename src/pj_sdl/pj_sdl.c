@@ -21,9 +21,6 @@ SDL_Surface* s_window_surface = NULL;
 SDL_Renderer* renderer = NULL;
 SDL_Texture* render_target = NULL;
 SDL_Palette* vga_palette = NULL;
-#ifdef UI_CLASS_SPIKE
-pj_sdl_convert_func pj_sdl_convert = NULL;
-#endif
 
 /*--------------------------------------------------------------*/
 int pj_sdl_get_video_size(LONG* width, LONG* height)
@@ -133,14 +130,7 @@ void pj_sdl_flip_window_surface(pj_sdl_compose_func compose)
 		SDL_Quit();
 	}
 
-#ifdef UI_CLASS_SPIKE
-	if (pj_sdl_convert != NULL) {
-		pj_sdl_convert(pixels, pitch);
-	} else
-#endif
-	{
-		compose(pixels, pitch);
-	}
+	compose(pixels, pitch);
 
 	// Unlock the texture-- commit changes
 	SDL_UnlockTexture(render_target);

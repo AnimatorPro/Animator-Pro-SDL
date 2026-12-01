@@ -15,7 +15,6 @@
 #include "vdevcall.h"
 #include "present.h"
 #include "tagrast.h"
-#include "uiclass.h"
 
 // shared space for all the SDL structures and queries
 #include "pj_sdl.h"
@@ -34,9 +33,6 @@ static Rastlib* get_sdl_lib(void);
 
 /* The screen's index plane and class plane, in one buffer the driver owns. */
 static void* s_planes = NULL;
-#ifdef UI_CLASS_SPIKE
-static void sdl_convert_classes(void* pixels, int pitch);
-#endif
 
 static struct vdevice_lib sdl_device_library = {
 	sdl_detect,
@@ -223,10 +219,6 @@ static Errcode sdl_open_graphics(Vdevice* vd, Raster* r, LONG w, LONG h, USHORT 
 	r->hw.bm.bpr = s_surface->pitch;
 	r->type = vd->first_rtype;
 	r->hw.bm.psize = (ULONG)s_surface->pitch * h;
-#ifdef UI_CLASS_SPIKE
-	pj_uiclass_set_screen(r);
-	pj_sdl_convert = sdl_convert_classes;
-#endif
 
 	return Success;
 }
@@ -251,9 +243,6 @@ static Errcode sdl_close_graphics(Vdevice* vd)
 	}
 	SDL_free(s_planes);
 	s_planes = NULL;
-#ifdef UI_CLASS_SPIKE
-	pj_uiclass_set_screen(NULL);
-#endif
 
 	if (renderer) {
 		SDL_DestroyRenderer(renderer);
@@ -302,20 +291,6 @@ static void sdl_set_colors(Raster* r, LONG start, LONG count, void* cbuf)
 	pj_present_set_palette((int)start, (int)count, cmap);
 }
 
-#ifdef UI_CLASS_SPIKE
-static void sdl_convert_classes(void* pixels, int pitch)
-{
-	uint32_t pic[256];
-	int i;
-
-	for (i = 0; i < 256; i++) {
-		const SDL_Color* c = &vga_palette->colors[i];
-		pic[i] = ((uint32_t)c->r << 16) | ((uint32_t)c->g << 8) | c->b;
-	}
-	pj_uiclass_present(s_surface->pixels, (const UBYTE*)s_surface->pixels + (size_t)s_surface->pitch * s_surface->h,
-					   s_surface->pitch, s_surface->w, s_surface->h, pic, pixels, pitch / 4);
-}
-#endif
 
 static Raster* vsync_raster;
 
@@ -355,12 +330,8 @@ static Rastlib* get_sdl_lib(void)
 		loaded = true;
 	}
 
-#ifdef UI_CLASS_SPIKE
-	return pj_uiclass_screen_lib(&sdl_lib);
-#else
 	/* The screen is a tagged raster: every write also writes its class. */
 	return pj_get_tagged_screen_lib(&sdl_lib);
-#endif
 }
 
 /*--------------------------------------------------------------*/

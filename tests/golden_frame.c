@@ -17,42 +17,6 @@
 #include "present.h"
 #include "tagrast.h"
 
-#ifdef UI_CLASS_SPIKE
-#include <stdint.h>
-
-#include "uiclass.h"
-
-/* Spike build: the presented frame is the class-aware conversion plus the
- * cursor sprite, as pj_sdl_flip_window_surface() draws it. */
-static int capture_presented(Rcel* vis, GoldenFrame* out)
-{
-	uint32_t pic[256];
-	uint32_t* px;
-	const UBYTE* index = ((Raster*)vis)->hw.bm.bp[0];
-	int i;
-
-	for (i = 0; i < 256; i++) {
-		const Rgb3* c = &vis->cmap->ctab[i];
-		pic[i] = ((uint32_t)c->r << 16) | ((uint32_t)c->g << 8) | c->b;
-	}
-	if ((px = (uint32_t*)malloc((size_t)vis->width * vis->height * sizeof(*px))) == NULL) {
-		return -1;
-	}
-	if (!golden_frame_alloc(out, vis->width, vis->height)) {
-		free(px);
-		return -1;
-	}
-	pj_uiclass_present(index, pj_uiclass_plane((Raster*)vis), (int)((Raster*)vis)->hw.bm.bpr, vis->width,
-					   vis->height, pic, px, vis->width);
-	for (i = 0; i < vis->width * vis->height; i++) {
-		out->rgb[3 * i + 0] = (unsigned char)(px[i] >> 16);
-		out->rgb[3 * i + 1] = (unsigned char)(px[i] >> 8);
-		out->rgb[3 * i + 2] = (unsigned char)px[i];
-	}
-	free(px);
-	return 0;
-}
-#endif
 
 #ifndef GOLDEN_DIR
 #define GOLDEN_DIR "tests/golden"
@@ -99,11 +63,6 @@ int golden_capture_screen(GoldenFrame* out)
 	if (vb.screen == NULL || (vis = vb.screen->viscel) == NULL || vis->cmap == NULL) {
 		return -1;
 	}
-#ifdef UI_CLASS_SPIKE
-	if (pj_uiclass_plane((Raster*)vis) != NULL) {
-		return capture_presented(vis, out);
-	}
-#endif
 	n = (size_t)vis->width * (size_t)vis->height;
 	index = (uint8_t*)malloc(n);
 	px = (uint32_t*)malloc(n * sizeof(*px));

@@ -3,7 +3,6 @@ set(WNDOLIB_SRC_FILES
 	mucolors.c
 	rast1lib.c
 	textbox.c
-	uiwndo.c
 	waitwndo.c
 	wndo.c
 	wndoclip.c

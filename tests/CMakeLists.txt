@@ -672,30 +672,3 @@ if (TARGET vpcore AND WITH_POCO AND TARGET colorutl)
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(test_ui_legacy_scripts PROPERTIES TIMEOUT 120)
 endif()
-
-###############################################################################
-# Spike n-01-01: class plane, two-table presentation, sprite cursor.  Only in
-# a build configured with -DUI_CLASS_SPIKE=ON; never part of the gate.
-###############################################################################
-if (TARGET vpcore AND UI_CLASS_SPIKE)
-	add_executable(test_ui_class_spike
-		test_ui_class_spike.c
-		golden_frame.c
-		undo_fixture.c
-	)
-	target_include_directories(test_ui_class_spike PRIVATE
-		${CMAKE_SOURCE_DIR}/thirdparty/minunit
-		${CMAKE_SOURCE_DIR}/thirdparty/stb
-		${CMAKE_SOURCE_DIR}/src/inc
-		${CMAKE_SOURCE_DIR}/src
-	)
-	target_compile_definitions(test_ui_class_spike PRIVATE CLIB_MEMORY
-		GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tests/golden")
-	target_link_libraries(test_ui_class_spike PRIVATE vpcore)
-	if (WITH_POCO)
-		target_link_libraries(test_ui_class_spike PRIVATE ani_poco_adapter)
-	endif()
-	add_test(NAME test_ui_class_spike COMMAND test_ui_class_spike
-		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
-	set_tests_properties(test_ui_class_spike PROPERTIES TIMEOUT 120)
-endif()

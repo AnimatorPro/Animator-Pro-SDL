@@ -137,10 +137,6 @@ STATIC_ASSERT(wndo, OFFSET(Wndo, cmap) == OFFSET(Rcel, cmap));
 #define WNDO_MUCOLORS 0x0001 /* this window wants to use the menucolors */
 #define WNDO_HIDDEN 0x0002   /* window is in "hidden state" */
 #define WNDO_UICLASS 0x0010  /* drawing in this window writes UI-class pixels */
-#ifdef UI_CLASS_SPIKE
-/* uiwndo.c: route a UI-class window's library through class scopes */
-void uiwndo_wrap_lib(Wndo* w);
-#endif
 #define WNDO_BACKDROP                                     \
 	0x0004 /* window is a backdrop window that does not   \
 			* save screen behind it and may not be opened \

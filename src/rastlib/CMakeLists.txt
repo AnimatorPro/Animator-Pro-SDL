@@ -21,7 +21,6 @@ set(BYMRAST_SRC_FILES
 	bymrast.c
 	present.c
 	tagrast.c
-	uiclass.c
 	)
 
 ## independent bytemap raster utilities

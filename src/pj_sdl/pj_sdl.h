@@ -37,12 +37,6 @@ struct SDL_FRect pj_sdl_fit_surface(const struct SDL_Surface* source, int target
 typedef void (*pj_sdl_compose_func)(void* pixels, int pitch);
 void pj_sdl_flip_window_surface(pj_sdl_compose_func compose);
 
-#ifdef UI_CLASS_SPIKE
-/* Converts the screen into XRGB8888 pixels (pitch in bytes) in place of
- * SDL_BlitSurface; set by the video driver. */
-typedef void (*pj_sdl_convert_func)(void* pixels, int pitch);
-extern pj_sdl_convert_func pj_sdl_convert;
-#endif
 
 const char* pj_sdl_resources_path();
 const char* pj_sdl_preferences_path();
