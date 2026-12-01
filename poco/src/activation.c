@@ -927,6 +927,8 @@ PocoStatus poco_activation_run_main(PocoActivation* activation, int argc, char**
 	Popot marshaled_argv = {NULL, NULL, NULL};
 	long error_line = 0;
 	int returns_int;
+	bool (*previous_check_abort)(void*);
+	void* previous_check_abort_data;
 
 	if (activation == NULL) {
 		return POCO_STATUS_NULL_REFERENCE;
@@ -949,7 +951,12 @@ PocoStatus poco_activation_run_main(PocoActivation* activation, int argc, char**
 		po_clear_fault(activation);
 		activation->err_line = &error_line;
 		activation->needs_reset = 1;
+		/* The installed cancel callback is asked while main runs, as
+		 * poco_activation_run and poco_call do. */
+		po_activation_push_cancel_hook(activation, &previous_check_abort,
+									   &previous_check_abort_data);
 		status = (PocoStatus)po_activation_run_entry_values(activation, "main", NULL, 0, &result);
+		po_activation_pop_cancel_hook(activation, previous_check_abort, previous_check_abort_data);
 	} else {
 		parameter = main_frame->parameters;
 		if (main_frame->pcount != 2 || parameter == NULL ||
@@ -972,8 +979,11 @@ PocoStatus poco_activation_run_main(PocoActivation* activation, int argc, char**
 		po_clear_fault(activation);
 		activation->err_line = &error_line;
 		activation->needs_reset = 1;
+		po_activation_push_cancel_hook(activation, &previous_check_abort,
+									   &previous_check_abort_data);
 		status =
 			(PocoStatus)po_activation_run_entry_values(activation, "main", arguments, 2, &result);
+		po_activation_pop_cancel_hook(activation, previous_check_abort, previous_check_abort_data);
 	}
 	activation->err_line = NULL;
 	poco_activation_release_main_argv(activation);

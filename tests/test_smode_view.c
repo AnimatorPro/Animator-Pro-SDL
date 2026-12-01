@@ -3060,6 +3060,50 @@ MU_TEST(a_pen_down_during_a_callback_that_rezooms_does_not_paint)
 	mu_assert_int_eq(0, ab.clicks);
 }
 
+/* poco_activation_run_main asks the cancel callback too: a restarted
+ * main(argc, argv) that never returns (ModeRestart("spin")) is cancelled
+ * by Escape and Yes. */
+static void body_restart_endless(PocoActivation* activation)
+{
+	int x, y;
+
+	(void)activation;
+	ab.sessions++;
+	if (ab.sessions > 1) {
+		return;
+	}
+	if (begin_texture_session(2) < Success || texview() == NULL) {
+		return;
+	}
+	texel_point(5, 3, 1, &x, &y);
+	add_idle(x, y, 1);                              /* smode_end's discard */
+	add_step(x, y, 0, ESCKEY, SDL_KMOD_NONE, NULL); /* main's abort poll */
+	add_idle(x, y, 2);
+	add_step(x, y, 0, 'y', SDL_KMOD_NONE, NULL);    /* Yes */
+	add_idle(x, y, 1);
+	add_step(x, y, 0, 'y', SDL_KMOD_NONE, NULL);
+	set_global_int("spin_ms", 0);
+	install_driver(x, y);
+	smode_dispatch_menu(15);
+	ab.ok[0] = smode_closing();
+}
+
+MU_TEST(a_restarted_main_that_never_returns_is_cancelled_by_escape)
+{
+	Errcode err;
+
+	mu_check(begin());
+	memset(&ab, 0, sizeof(ab));
+	err = run_view_script(body_restart_endless);
+	ab.ok[1] = step_ix >= 4; /* the Escape and a Yes were read */
+	remove_driver();
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(ab.ok[0]);
+	mu_check(ab.ok[1]);
+	mu_assert_int_eq(1, ab.sessions); /* main never got to EnterMode */
+	mu_check(err < Success);
+}
+
 MU_TEST_SUITE(smode_view_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -3102,6 +3146,7 @@ MU_TEST_SUITE(smode_view_suite)
 	MU_RUN_TEST(a_key_during_mode_exit_does_not_outlive_the_session);
 	MU_RUN_TEST(a_key_before_exitmode_or_moderestart_reaches_no_later_reader);
 	MU_RUN_TEST(a_pen_down_during_a_callback_that_rezooms_does_not_paint);
+	MU_RUN_TEST(a_restarted_main_that_never_returns_is_cancelled_by_escape);
 }
 
 int main(void)
