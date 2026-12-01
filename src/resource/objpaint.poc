@@ -29,6 +29,9 @@
 /* EnterMode()'s undo flags, the dirty bits and the layouts. */
 #include <mode.h>
 
+/* Err_abort, Err_format, Err_wrong_type. */
+#include <errcodes.h>
+
 /* export_plan() and export_textures(). */
 #include "objpaint_export.poc"
 
@@ -56,11 +59,6 @@
 
 /* ObjSetOption's wireframe option (op_view.h). */
 #define OBJ_OPT_WIRE 0
-
-/* Error codes (errcodes.h cannot be included by a script). */
-#define ERR_ABORT (-12)
-#define ERR_FORMAT (-4)
-#define ERR_WRONG_TYPE (-19)
 
 /* What main was asked to do by ModeRestart() from inside the mode, rather
  * than a model's path.  '|' is in no path a user picks. */
@@ -453,7 +451,7 @@ Boolean crop_ok(int w, int h)
 
 /* Load the model at path, then, unless the user cancels, make the flic its
  * textures: one frame each, at the texture size.  confirm: ask before
- * replacing the flic.  0 when the flic holds the textures; ERR_ABORT if the
+ * replacing the flic.  0 when the flic holds the textures; Err_abort if the
  * user cancelled before the flic was touched; another error if the load
  * failed. */
 int load_model(char *path, Boolean confirm)
@@ -470,11 +468,11 @@ int load_model(char *path, Boolean confirm)
 	strcpy(obj_path, tex);
 	path = obj_path;
 	err = ObjLoad(path);
-	if (err == ERR_WRONG_TYPE) {
+	if (err == Err_wrong_type) {
 		report("no_uvs", base_name(path), err);
 		return err;
 	}
-	if (err == ERR_FORMAT) {
+	if (err == Err_format) {
 		report("no_faces", base_name(path), err);
 		return err;
 	}
@@ -485,7 +483,7 @@ int load_model(char *path, Boolean confirm)
 	show_warnings();
 	if (ObjTextureCount() == 0 && !add_first_texture()) {
 		ObjFree();
-		return ERR_ABORT;
+		return Err_abort;
 	}
 	n = ObjTextureCount();
 	cropped = ObjTexturePlanSizes(&w, &h);
@@ -496,14 +494,14 @@ int load_model(char *path, Boolean confirm)
 	}
 	if (cropped > 0 && !crop_ok(w, h)) {
 		ObjFree();
-		return ERR_ABORT;
+		return Err_abort;
 	}
 	if (confirm) {
 		text("replace", fmt);
 		sprintf(msg, fmt, n, base_name(path), w, h);
 		if (!Qquestion("%s", msg)) {
 			ObjFree();
-			return ERR_ABORT;
+			return Err_abort;
 		}
 	}
 
@@ -599,7 +597,7 @@ int resume(Boolean ask)
 	return RESUMED;
 }
 
-/* Ask for a model and load it.  0, or an error / ERR_ABORT. */
+/* Ask for a model and load it.  0, or an error / Err_abort. */
 int pick_and_load(void)
 {
 	char prompt[TEXT_SIZE];
@@ -608,7 +606,7 @@ int pick_and_load(void)
 	text("pick_model", prompt);
 	set_button(0, "open");
 	if (!Qfile(".obj", buttons[0], obj_path, path, FALSE, prompt))
-		return ERR_ABORT;
+		return Err_abort;
 	return load_model(path, TRUE);
 }
 
@@ -628,7 +626,7 @@ void save_flic(void)
 
 int main(int argc, char **argv)
 {
-	int err = ERR_ABORT;
+	int err = Err_abort;
 	int r;
 
 	strcpy(script_path, argv[0]);
@@ -643,7 +641,7 @@ int main(int argc, char **argv)
 	} else if (argc == 2) {
 		err = load_model(argv[1], TRUE);
 		/* cancelled before the flic changed: back to the model it holds */
-		if (err == ERR_ABORT && resume(FALSE) == RESUMED)
+		if (err == Err_abort && resume(FALSE) == RESUMED)
 			err = 0;
 	} else {
 		r = resume(TRUE);

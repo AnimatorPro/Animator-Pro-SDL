@@ -19,9 +19,10 @@
  * with the same base name.  A cropped texture is written at the cropped size,
  * the size of its frame. */
 
+#include <errcodes.h>
+
 #define EXPORT_PATH_SIZE 1024
 #define EXPORT_TMP_TAG ".objpaint-tmp"
-#define EXPORT_ERR_TOO_BIG (-15) /* Err_too_big */
 
 /* Index of the '.' starting path's extension, -1 if it has none. */
 int export_ext_at(char *path)
@@ -127,7 +128,7 @@ int export_plan(char *dir, int only, char *cropped_note, char *replaced_note, ch
 		}
 		if (!export_append(list, size, line)) {
 			export_forget();
-			return EXPORT_ERR_TOO_BIG;
+			return Err_too_big;
 		}
 		count += 1;
 		/* so the MTL plan sees the names the export will use */
@@ -139,7 +140,7 @@ int export_plan(char *dir, int only, char *cropped_note, char *replaced_note, ch
 		return n;
 	}
 	if (n > 0 && !export_append(list, size, mtls)) {
-		return EXPORT_ERR_TOO_BIG;
+		return Err_too_big;
 	}
 	return count + n;
 }
