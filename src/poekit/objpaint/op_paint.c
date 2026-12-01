@@ -396,14 +396,192 @@ static bool keep_mask(OpView* v, int w, int h)
 	return true;
 }
 
-bool op_paint_stroke_begin(OpView* v, const OpModel* m, int x, int y, Bitmap* mask)
+/* The limit test of one stroke (design 7.3).  T0 passes every mode. */
+typedef struct Limit {
+	int mode;       /* OP_LIMIT_*; OFF with no first touch */
+	bool connected; /* flood from T0 */
+	uint32_t t0;    /* T0's index */
+	const OpTri* tri0;
+	double n0[3], p0[3]; /* T0's unit normal and the hit point */
+	double cos_cone;     /* the cone's angle's cosine */
+	double dist;         /* the plane's distance, model units */
+	uint8_t* marks;      /* per triangle: LIM_* bits */
+	OpPlane* fit;        /* per triangle, plane mode: (p - p0) . n0 times 1/w */
+} Limit;
+
+#define LIM_OPEN 1u    /* shows an open pixel */
+#define LIM_FIT 2u     /* fit[] is set */
+#define LIM_REACHED 4u /* the flood got to it */
+
+/* Plane mode: the plane of the pixel centres' (p - p0) . n0 / w on
+ * triangle it - 1 (normal n), from three centres from (x, y); 1/w is
+ * affine on the screen and so is p / w, so the quotient by the inv_w
+ * plane gives (p - p0) . n0 at any pixel. */
+static void limit_fit(Limit* l, const Rays* s, const OpRaster* r, const OpModel* m, uint32_t it,
+					  const double n[3], int x, int y)
+{
+	const OpRasterPlane* p = &r->planes[it - 1];
+	const OpTri* t = &m->tris[it - 1];
+	double g[3], pt[3], d[3];
+	int k, c;
+
+	for (k = 0; k < 3; k++) {
+		int fx = x + (k == 1), fy = y + (k == 2);
+
+		hit_point(s, m, t, fx, fy, n, pt);
+		for (c = 0; c < 3; c++) {
+			d[c] = pt[c] - l->p0[c];
+		}
+		g[k] = dot3(l->n0, d) * op_plane_at(&p->inv_w, fx, fy);
+	}
+	l->fit[it - 1].a = g[1] - g[0];
+	l->fit[it - 1].b = g[2] - g[0];
+	l->fit[it - 1].c =
+		g[0] - l->fit[it - 1].a * ((double)x + 0.5) - l->fit[it - 1].b * ((double)y + 0.5);
+	l->marks[it - 1] |= LIM_FIT;
+}
+
+/* Triangle it - 1 (normal n) passes the limit test as a whole: every mode
+ * but the plane. */
+static bool limit_tri(const Limit* l, const OpModel* m, uint32_t it, const double n[3])
+{
+	const OpTri* t = &m->tris[it - 1];
+
+	if (it - 1 == l->t0) {
+		return true;
+	}
+	switch (l->mode) {
+		case OP_LIMIT_PART:
+			return t->part == l->tri0->part;
+		case OP_LIMIT_MATERIAL:
+			return t->material == l->tri0->material;
+		case OP_LIMIT_ISLAND:
+			return t->island == l->tri0->island;
+		case OP_LIMIT_CONE:
+			return dot3(n, l->n0) >= l->cos_cone;
+		default:
+			return true;
+	}
+}
+
+/* The flood from T0 across the shared edges of the triangles that show an
+ * open pixel (marks LIM_OPEN): marks LIM_REACHED.  An edge joins the first
+ * two triangles that use it (op_model_build_edges). */
+static bool limit_flood(Limit* l, const OpModel* m)
+{
+	uint32_t* queue = (uint32_t*)malloc((size_t)m->tri_count * sizeof(uint32_t));
+	size_t head = 0, tail = 0;
+
+	if (queue == NULL) {
+		return false;
+	}
+	l->marks[l->t0] |= LIM_REACHED;
+	queue[tail++] = l->t0;
+	while (head < tail) {
+		uint32_t t = queue[head++];
+		int k, j;
+
+		for (k = 0; k < 3; k++) {
+			uint32_t e = m->tri_edges[(size_t)t * 3 + (size_t)k];
+
+			if (e == UINT32_MAX) {
+				continue;
+			}
+			for (j = 0; j < 2; j++) {
+				uint32_t u = m->edge_tris[(size_t)e * 2 + (size_t)j];
+
+				if (u < m->tri_count && (l->marks[u] & (LIM_OPEN | LIM_REACHED)) == LIM_OPEN) {
+					l->marks[u] |= LIM_REACHED;
+					queue[tail++] = u;
+				}
+			}
+		}
+	}
+	free(queue);
+	return true;
+}
+
+/* The limit for a stroke from triangle it0 - 1 (v->hit set); false when
+ * out of memory. */
+static bool limit_init(Limit* l, const OpView* v, OpModel* m, uint32_t it0)
+{
+	memset(l, 0, sizeof(*l));
+	l->mode = v->limit_mode;
+	if (l->mode <= OP_LIMIT_OFF || l->mode >= OP_LIMIT_COUNT) {
+		l->mode = OP_LIMIT_OFF;
+		return true;
+	}
+	l->connected =
+		v->limit_connected == 1 ||
+		(v->limit_connected == -1 && (l->mode == OP_LIMIT_CONE || l->mode == OP_LIMIT_PLANE));
+	l->t0 = it0 - 1;
+	l->tri0 = &m->tris[it0 - 1];
+	memcpy(l->n0, v->hit.normal, sizeof(l->n0));
+	memcpy(l->p0, v->hit.point, sizeof(l->p0));
+	l->cos_cone = cos(v->limit_angle * (3.14159265358979323846 / 180.0));
+	if (l->mode == OP_LIMIT_PLANE) {
+		double d[3];
+
+		d[0] = (double)m->bmax.x - m->bmin.x;
+		d[1] = (double)m->bmax.y - m->bmin.y;
+		d[2] = (double)m->bmax.z - m->bmin.z;
+		l->dist = sqrt(dot3(d, d)) * v->limit_distance / 100.0;
+		l->fit = (OpPlane*)malloc((size_t)m->tri_count * sizeof(OpPlane));
+		if (l->fit == NULL) {
+			return false;
+		}
+	}
+	if (l->connected || l->mode == OP_LIMIT_PLANE) {
+		l->marks = (uint8_t*)calloc((size_t)m->tri_count, 1);
+		if (l->marks == NULL) {
+			free(l->fit);
+			l->fit = NULL;
+			return false;
+		}
+	}
+	if (l->connected && op_model_build_edges(m) < Success) {
+		free(l->fit);
+		free(l->marks);
+		l->fit = NULL;
+		l->marks = NULL;
+		return false;
+	}
+	return true;
+}
+
+static void limit_free(Limit* l)
+{
+	free(l->fit);
+	free(l->marks);
+}
+
+/* The pen-down pixel's triangle + 1 when it is paintable (normal into n),
+ * else 0. */
+static uint32_t first_touch(const OpView* v, const OpModel* m, const Rays* s, int x, int y, int mw,
+							int mh, double n[3])
+{
+	const OpRaster* r = v->raster;
+	uint32_t it;
+
+	if (x < 0 || y < 0 || x >= mw || y >= mh || x >= r->w || y >= r->h) {
+		return 0;
+	}
+	it = r->item[(size_t)y * (size_t)r->w + (size_t)x];
+	if (it == 0 || it > m->tri_count || !tri_paintable(v, m, it, n) || !not_glancing(s, x, y, n)) {
+		return 0;
+	}
+	return it;
+}
+
+bool op_paint_stroke_begin(OpView* v, OpModel* m, int x, int y, Bitmap* mask)
 {
 	const OpRaster* r;
 	Rays s;
+	Limit l;
 	uint8_t* bits;
 	long bpr;
-	uint32_t last = 0;
-	bool last_ok = false, here = false;
+	uint32_t last = 0, it0;
+	bool last_ok = false, last_lim = false;
 	double n[3] = {0.0, 0.0, 0.0};
 	int px, py, mw, mh;
 
@@ -424,6 +602,23 @@ bool op_paint_stroke_begin(OpView* v, const OpModel* m, int x, int y, Bitmap* ma
 	if (!keep_mask(v, mw, mh)) {
 		return false;
 	}
+	it0 = first_touch(v, m, &s, x, y, mw, mh, n);
+	if (it0 != 0) {
+		const OpTri* t = &m->tris[it0 - 1];
+
+		memcpy(v->hit.normal, n, sizeof(n));
+		hit_point(&s, m, t, x, y, v->hit.normal, v->hit.point);
+		v->hit.tri = it0 - 1;
+		v->hit.x = x;
+		v->hit.y = y;
+		v->hit.valid = true;
+		if (!limit_init(&l, v, m, it0)) {
+			memset(&v->hit, 0, sizeof(v->hit));
+			return false;
+		}
+	} else {
+		memset(&l, 0, sizeof(l));
+	}
 	for (py = 0; py < mh; py++) {
 		uint8_t* row = bits + (size_t)py * (size_t)bpr;
 
@@ -437,30 +632,53 @@ bool op_paint_stroke_begin(OpView* v, const OpModel* m, int x, int y, Bitmap* ma
 					if (it != last) {
 						last = it;
 						last_ok = tri_paintable(v, m, it, n);
+						last_lim = l.mode == OP_LIMIT_OFF || (last_ok && limit_tri(&l, m, it, n));
+						if (last_ok && l.mode == OP_LIMIT_PLANE && it - 1 != l.t0 &&
+							(l.marks[it - 1] & LIM_FIT) == 0) {
+							limit_fit(&l, &s, r, m, it, n, px, py);
+						}
 					}
-					ok = last_ok && not_glancing(&s, px, py, n);
+					ok = last_ok && last_lim && not_glancing(&s, px, py, n);
+					if (ok && l.mode == OP_LIMIT_PLANE && it - 1 != l.t0) {
+						const OpRasterPlane* p = &r->planes[it - 1];
+
+						ok = fabs(op_plane_at(&l.fit[it - 1], px, py) /
+								  op_plane_at(&p->inv_w, px, py)) <= l.dist;
+					}
+					if (ok && l.connected) {
+						l.marks[it - 1] |= LIM_OPEN;
+					}
 				}
 			}
 			v->stroke_mask[(size_t)py * (size_t)mw + (size_t)px] = (uint8_t)!ok;
 			if (!ok) {
 				row[px >> 3] |= (uint8_t)(0x80 >> (px & 7));
-			} else if (px == x && py == y) {
-				here = true;
 			}
 		}
 	}
-	if (here) {
-		uint32_t it = r->item[(size_t)y * (size_t)r->w + (size_t)x];
-		const OpTri* t = &m->tris[it - 1];
+	if (l.connected) {
+		int w = mw < r->w ? mw : r->w, h = mh < r->h ? mh : r->h;
 
-		tri_normal(m, t, v->hit.normal);
-		hit_point(&s, m, t, x, y, v->hit.normal, v->hit.point);
-		v->hit.tri = it - 1;
-		v->hit.x = x;
-		v->hit.y = y;
-		v->hit.valid = true;
+		if (!limit_flood(&l, m)) {
+			limit_free(&l);
+			memset(&v->hit, 0, sizeof(v->hit));
+			return false;
+		}
+		for (py = 0; py < h; py++) {
+			uint8_t* row = bits + (size_t)py * (size_t)bpr;
+			uint8_t* keep = v->stroke_mask + (size_t)py * (size_t)mw;
+			const uint32_t* items = r->item + (size_t)py * (size_t)r->w;
+
+			for (px = 0; px < w; px++) {
+				if (keep[px] == 0 && (l.marks[items[px] - 1] & LIM_REACHED) == 0) {
+					keep[px] = 1;
+					row[px >> 3] |= (uint8_t)(0x80 >> (px & 7));
+				}
+			}
+		}
 	}
-	return here;
+	limit_free(&l);
+	return it0 != 0;
 }
 
 /*----------------------------------------------------------------------------

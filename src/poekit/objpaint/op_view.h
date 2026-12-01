@@ -49,6 +49,26 @@
 /* 3D painting: a bake may write this many texels (0 .. 4, whole) past a
  * triangle's UV edge into texels no triangle covers (design 7.5). */
 #define OBJ_OPT_SEAM_PADDING 14
+/* 3D painting, "paint only the surface first touched" (design 7.3): the
+ * limit mode (OP_LIMIT_*), the normal cone's angle (degrees, 0 .. 180),
+ * the plane's distance (percent of the model's box diagonal, 0 .. 100),
+ * and connected only: 1 on, 0 off, -1 the mode's default (on for the cone
+ * and the plane, off for the others). */
+#define OBJ_OPT_LIMIT_MODE 15
+#define OBJ_OPT_LIMIT_ANGLE 16
+#define OBJ_OPT_LIMIT_DISTANCE 17
+#define OBJ_OPT_LIMIT_CONNECTED 18
+
+/* Limit modes.  T0 is the triangle under the pen-down pixel, n0 its
+ * normal and p0 the hit point; a pixel on triangle T at point p is
+ * paintable when: */
+#define OP_LIMIT_OFF 0      /* (no extra test) */
+#define OP_LIMIT_PART 1     /* T.part == T0.part */
+#define OP_LIMIT_MATERIAL 2 /* T.material == T0.material */
+#define OP_LIMIT_ISLAND 3   /* T.island == T0.island */
+#define OP_LIMIT_CONE 4     /* angle(T.normal, n0) <= the angle */
+#define OP_LIMIT_PLANE 5    /* |(p - p0) . n0| <= the distance */
+#define OP_LIMIT_COUNT 6
 
 /* ObjPartCount, ObjSetActivePart, ObjPick kinds. */
 #define OBJ_PART_GROUP OP_PART_GROUP
@@ -66,6 +86,11 @@
 /* The seam padding's default and largest value (design 7.5), texels. */
 #define OP_SEAM_PADDING 1
 #define OP_SEAM_PADDING_MAX 4
+
+/* The limit options' defaults (design 7.3): degrees, and percent of the
+ * model's box diagonal. */
+#define OP_LIMIT_ANGLE 45.0
+#define OP_LIMIT_DISTANCE 2.0
 
 /* Vertex dots are drawn from this zoom up; they are 3 x 3. */
 #define OP_DOT_MIN_SCALE 4
@@ -97,6 +122,10 @@ typedef struct OpView {
 	bool paint_backfaces;
 	double glancing_cutoff; /* degrees */
 	int seam_padding;       /* texels, 0 .. OP_SEAM_PADDING_MAX */
+	int limit_mode;         /* OP_LIMIT_* */
+	double limit_angle;     /* degrees, 0 .. 180 */
+	double limit_distance;  /* percent of the box diagonal, 0 .. 100 */
+	int limit_connected;    /* 1, 0, or -1 for the mode's default */
 	OpStrokeHit hit;        /* the current 3D stroke's first touch */
 	/* the current 3D stroke's paint mask, as op_paint_stroke_begin set it:
 	 * one byte per pixel, 1 = protected; the bake re-tests it */
@@ -153,8 +182,10 @@ int op_view_brush_footprint(const OpView* v, const OpModel* m, int x, int y, con
 /* ObjGetState / ObjSetState: the view options and the camera as one line
  * of "key=value" words, "wire=1 wire_rgb=dcdcdc dot_rgb=ff0000
  * surround_rgb=303030 backfaces=0 affine=0 grad_top=87ceeb
- * grad_bottom=0047ab up_y=0 isolate=0 active_wire_rgb=ffffff" (colours in
- * hex) and, once the camera is
+ * grad_bottom=0047ab up_y=0 isolate=0 active_wire_rgb=ffffff
+ * paint_backfaces=0 glancing=80 seam_padding=1 limit=0 limit_angle=45
+ * limit_dist=2 limit_connected=-1" (colours in hex, glancing and the
+ * limit's angle and distance as %.17g) and, once the camera is
  * placed, its words (op_camera_state), for the script to keep between runs.
  * Setting takes the words it knows and skips the others, so a state written
  * by a later version still loads; a known word with a bad value is

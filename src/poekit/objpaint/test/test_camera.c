@@ -453,7 +453,9 @@ MU_TEST(camera_state_string_round_trips)
 	mu_assert_int_eq(Success, op_view_get_state(&v, buf, sizeof(buf)));
 	mu_assert_string_eq(
 		"wire=1 wire_rgb=dcdcdc dot_rgb=ff0000 surround_rgb=303030 backfaces=0 "
-		"affine=0 grad_top=87ceeb grad_bottom=0047ab up_y=0 isolate=0 active_wire_rgb=ffffff",
+		"affine=0 grad_top=87ceeb grad_bottom=0047ab up_y=0 isolate=0 active_wire_rgb=ffffff "
+		"paint_backfaces=0 glancing=80 seam_padding=1 limit=0 limit_angle=45 limit_dist=2 "
+		"limit_connected=-1",
 		buf);
 	mu_check(op_view_get_option(&v, OBJ_OPT_CAMERA_PLACED) == 0.0);
 
@@ -471,7 +473,8 @@ MU_TEST(camera_state_string_round_trips)
 	snprintf(expect, sizeof(expect),
 			 "wire=1 wire_rgb=dcdcdc dot_rgb=ff0000 surround_rgb=303030 backfaces=0 "
 			 "affine=0 grad_top=87ceeb grad_bottom=0047ab up_y=1 isolate=0 "
-			 "active_wire_rgb=ffffff target=%.17g,%.17g,%.17g "
+			 "active_wire_rgb=ffffff paint_backfaces=0 glancing=80 seam_padding=1 limit=0 "
+			 "limit_angle=45 limit_dist=2 limit_connected=-1 target=%.17g,%.17g,%.17g "
 			 "dist=%.17g az=%.17g el=%.17g",
 			 0.1, -1.0 / 3.0, 12345.678901234567, 2.0 / 7.0, -123.456789, 88.99999999);
 	mu_assert_string_eq(expect, buf);

@@ -16,7 +16,7 @@ void check_int(int expected, int actual)
 
 void test_ObjModuleVersion()
 {
-	check_int(9, ObjModuleVersion());
+	check_int(10, ObjModuleVersion());
 }
 
 void test_ObjProbePixel()
@@ -31,7 +31,7 @@ void test_ObjViewAttach_without_a_session()
 	/* no session: no service, nothing registered, and the module goes on */
 	check_int(0, ObjViewAttach());
 	check_int(0, ObjViewAttach());
-	check_int(9, ObjModuleVersion());
+	check_int(10, ObjModuleVersion());
 }
 
 void test_camera_builtins_without_a_session()
@@ -77,6 +77,26 @@ void test_paint_options()
 	ObjSetOption(14, 4.0);
 	check_int(4, (int)ObjGetOption(14));
 	ObjSetOption(14, 1.0);
+	/* limit mode: off; cone 45 degrees, plane 2% of the box diagonal,
+	 * connected only by the mode's default (-1) */
+	check_int(0, (int)ObjGetOption(15));	/* OBJ_OPT_LIMIT_MODE */
+	check_int(45, (int)ObjGetOption(16));	/* OBJ_OPT_LIMIT_ANGLE */
+	check_int(2, (int)ObjGetOption(17));	/* OBJ_OPT_LIMIT_DISTANCE */
+	check_int(-1, (int)ObjGetOption(18));	/* OBJ_OPT_LIMIT_CONNECTED */
+	ObjSetOption(15, 6.0);	/* no such mode: unchanged */
+	check_int(0, (int)ObjGetOption(15));
+	ObjSetOption(15, 5.0);
+	check_int(5, (int)ObjGetOption(15));
+	ObjSetOption(15, 0.0);
+	ObjSetOption(16, 181.0);
+	check_int(45, (int)ObjGetOption(16));
+	ObjSetOption(17, 101.0);
+	check_int(2, (int)ObjGetOption(17));
+	ObjSetOption(18, 2.0);
+	check_int(-1, (int)ObjGetOption(18));
+	ObjSetOption(18, 1.0);
+	check_int(1, (int)ObjGetOption(18));
+	ObjSetOption(18, -1.0);
 }
 
 int main()

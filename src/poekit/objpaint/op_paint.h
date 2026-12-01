@@ -30,6 +30,26 @@
  * 90 turns the test off).  The view ray and the hit point come from the
  * render's own model-view-projection, so the test holds for any camera.
  *
+ * With a pen-down on a paintable pixel, the limit mode (design 7.3)
+ * protects more.  T0 is that pixel's triangle, n0 its unit normal and p0
+ * the hit point; a pixel on triangle T at point p stays open when T is T0,
+ * or:
+ *
+ * | Mode     | Test                                                     |
+ * |----------|----------------------------------------------------------|
+ * | Off      | (none)                                                   |
+ * | Part     | T.part == T0.part                                        |
+ * | Material | T.material == T0.material                                |
+ * | Island   | T.island == T0.island                                    |
+ * | Cone     | T.normal . n0 >= cos(limit_angle)                        |
+ * | Plane    | |(p - p0) . n0| <= limit_distance % of the box diagonal  |
+ *
+ * p is where the view ray through the pixel centre meets T's plane.  With
+ * connected only (on, or the default for the cone and the plane), a pixel
+ * also needs its triangle reached by a flood from T0 across shared edges
+ * (positions, not UVs) through triangles that show at least one pixel open
+ * by every test above; an edge joins the first two triangles that use it.
+ *
  * The bake (design 7.4, 7.5) moves a stroke's changed indices into the
  * active texture.  For each pixel where after differs from before, which
  * the stroke's paint mask leaves open and which shows a triangle T of the
@@ -81,8 +101,9 @@ void op_paint_render_index(const OpView* v, const OpModel* m, Rcel* target, Pixe
  * point in v->hit for the limit modes, and the mask in v->stroke_mask for
  * the bake.  false, and v->hit invalid, when
  * the pixel itself is protected, outside the render, or there is no mask,
- * render or active texture. */
-bool op_paint_stroke_begin(OpView* v, const OpModel* m, int x, int y, Bitmap* mask);
+ * render or active texture, or memory runs out.  Builds m's edge table
+ * (op_model_build_edges) the first time a stroke floods. */
+bool op_paint_stroke_begin(OpView* v, OpModel* m, int x, int y, Bitmap* mask);
 
 /* A footprint box beyond this many textures' worth of texels writes only
  * the sampled texel (it bounds the work for absurd UVs). */

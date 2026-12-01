@@ -37,6 +37,10 @@ void op_view_init(OpView* v)
 	v->part_ix = -1;
 	v->glancing_cutoff = OP_GLANCING_CUTOFF;
 	v->seam_padding = OP_SEAM_PADDING;
+	v->limit_mode = OP_LIMIT_OFF;
+	v->limit_angle = OP_LIMIT_ANGLE;
+	v->limit_distance = OP_LIMIT_DISTANCE;
+	v->limit_connected = -1;
 	op_camera_init(&v->camera);
 }
 
@@ -238,6 +242,30 @@ Errcode op_view_set_option(OpView* v, int option, double value)
 			}
 			v->seam_padding = (int)value;
 			return Success;
+		case OBJ_OPT_LIMIT_MODE:
+			if (!(value >= 0.0 && value < (double)OP_LIMIT_COUNT) || value != floor(value)) {
+				return Err_bad_input;
+			}
+			v->limit_mode = (int)value;
+			return Success;
+		case OBJ_OPT_LIMIT_ANGLE:
+			if (!(value >= 0.0 && value <= 180.0)) {
+				return Err_bad_input;
+			}
+			v->limit_angle = value;
+			return Success;
+		case OBJ_OPT_LIMIT_DISTANCE:
+			if (!(value >= 0.0 && value <= 100.0)) {
+				return Err_bad_input;
+			}
+			v->limit_distance = value;
+			return Success;
+		case OBJ_OPT_LIMIT_CONNECTED:
+			if (value != -1.0 && value != 0.0 && value != 1.0) {
+				return Err_bad_input;
+			}
+			v->limit_connected = (int)value;
+			return Success;
 		default: /* OBJ_OPT_CAMERA_PLACED is read only */
 			return Err_bad_input;
 	}
@@ -276,6 +304,14 @@ double op_view_get_option(const OpView* v, int option)
 			return v->glancing_cutoff;
 		case OBJ_OPT_SEAM_PADDING:
 			return (double)v->seam_padding;
+		case OBJ_OPT_LIMIT_MODE:
+			return (double)v->limit_mode;
+		case OBJ_OPT_LIMIT_ANGLE:
+			return v->limit_angle;
+		case OBJ_OPT_LIMIT_DISTANCE:
+			return v->limit_distance;
+		case OBJ_OPT_LIMIT_CONNECTED:
+			return (double)v->limit_connected;
 		default:
 			return -1.0;
 	}
@@ -297,11 +333,14 @@ Errcode op_view_get_state(const OpView* v, char* buf, int size)
 	n = snprintf(s, sizeof(s),
 				 "wire=%d wire_rgb=%06lx dot_rgb=%06lx surround_rgb=%06lx backfaces=%d "
 				 "affine=%d grad_top=%06lx grad_bottom=%06lx up_y=%d isolate=%d "
-				 "active_wire_rgb=%06lx",
+				 "active_wire_rgb=%06lx paint_backfaces=%d glancing=%.17g seam_padding=%d "
+				 "limit=%d limit_angle=%.17g limit_dist=%.17g limit_connected=%d",
 				 v->wire ? 1 : 0, (unsigned long)v->wire_rgb, (unsigned long)v->dot_rgb,
 				 (unsigned long)v->surround_rgb, v->backfaces ? 1 : 0, v->affine ? 1 : 0,
-				 (unsigned long)v->grad_top_rgb, (unsigned long)v->grad_bottom_rgb,
-				 v->up_y ? 1 : 0, v->isolate ? 1 : 0, (unsigned long)v->active_wire_rgb);
+				 (unsigned long)v->grad_top_rgb, (unsigned long)v->grad_bottom_rgb, v->up_y ? 1 : 0,
+				 v->isolate ? 1 : 0, (unsigned long)v->active_wire_rgb, v->paint_backfaces ? 1 : 0,
+				 v->glancing_cutoff, v->seam_padding, v->limit_mode, v->limit_angle,
+				 v->limit_distance, v->limit_connected);
 	if (n >= 0 && n < (int)sizeof(s) - 1 && v->camera.placed) {
 		int k;
 
@@ -334,23 +373,47 @@ static bool state_number(const char* s, size_t n, int base, unsigned long* out)
 	return *end == '\0';
 }
 
+/* One finite decimal number, all of the word (a sign allowed). */
+static bool state_double(const char* s, size_t n, double* out)
+{
+	char tmp[64];
+	char* end;
+
+	if (n == 0 || n >= sizeof(tmp)) {
+		return false;
+	}
+	memcpy(tmp, s, n);
+	tmp[n] = '\0';
+	*out = strtod(tmp, &end);
+	return end == tmp + n && isfinite(*out);
+}
+
 Errcode op_view_set_state(OpView* v, const char* state)
 {
+	enum { WORD_BOOL, WORD_HEX, WORD_WHOLE, WORD_REAL };
 	static const struct {
 		const char* key;
 		int option;
+		int kind;
 	} keys[] = {
-		{"wire", OBJ_OPT_WIRE},
-		{"wire_rgb", OBJ_OPT_WIRE_RGB},
-		{"dot_rgb", OBJ_OPT_DOT_RGB},
-		{"surround_rgb", OBJ_OPT_SURROUND_RGB},
-		{"backfaces", OBJ_OPT_BACKFACES},
-		{"affine", OBJ_OPT_AFFINE},
-		{"grad_top", OBJ_OPT_GRAD_TOP_RGB},
-		{"grad_bottom", OBJ_OPT_GRAD_BOTTOM_RGB},
-		{"up_y", OBJ_OPT_UP_Y},
-		{"isolate", OBJ_OPT_ISOLATE},
-		{"active_wire_rgb", OBJ_OPT_ACTIVE_WIRE_RGB},
+		{"wire", OBJ_OPT_WIRE, WORD_BOOL},
+		{"wire_rgb", OBJ_OPT_WIRE_RGB, WORD_HEX},
+		{"dot_rgb", OBJ_OPT_DOT_RGB, WORD_HEX},
+		{"surround_rgb", OBJ_OPT_SURROUND_RGB, WORD_HEX},
+		{"backfaces", OBJ_OPT_BACKFACES, WORD_BOOL},
+		{"affine", OBJ_OPT_AFFINE, WORD_BOOL},
+		{"grad_top", OBJ_OPT_GRAD_TOP_RGB, WORD_HEX},
+		{"grad_bottom", OBJ_OPT_GRAD_BOTTOM_RGB, WORD_HEX},
+		{"up_y", OBJ_OPT_UP_Y, WORD_BOOL},
+		{"isolate", OBJ_OPT_ISOLATE, WORD_BOOL},
+		{"active_wire_rgb", OBJ_OPT_ACTIVE_WIRE_RGB, WORD_HEX},
+		{"paint_backfaces", OBJ_OPT_PAINT_BACKFACES, WORD_BOOL},
+		{"glancing", OBJ_OPT_GLANCING_CUTOFF, WORD_REAL},
+		{"seam_padding", OBJ_OPT_SEAM_PADDING, WORD_WHOLE},
+		{"limit", OBJ_OPT_LIMIT_MODE, WORD_WHOLE},
+		{"limit_angle", OBJ_OPT_LIMIT_ANGLE, WORD_REAL},
+		{"limit_dist", OBJ_OPT_LIMIT_DISTANCE, WORD_REAL},
+		{"limit_connected", OBJ_OPT_LIMIT_CONNECTED, WORD_REAL},
 	};
 	OpView next;
 	const char* p = state;
@@ -389,21 +452,31 @@ Errcode op_view_set_state(OpView* v, const char* state)
 				break;
 		}
 		for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
-			unsigned long value;
+			unsigned long value = 0;
+			double real = 0.0;
+			bool ok;
 
 			if (strlen(keys[i].key) != klen || memcmp(keys[i].key, word, klen) != 0) {
 				continue;
 			}
-			if (keys[i].option == OBJ_OPT_WIRE || keys[i].option == OBJ_OPT_BACKFACES ||
-				keys[i].option == OBJ_OPT_AFFINE || keys[i].option == OBJ_OPT_UP_Y ||
-				keys[i].option == OBJ_OPT_ISOLATE) {
-				if (!state_number(eq + 1, vlen, 10, &value) || value > 1) {
-					return Err_bad_input;
-				}
-			} else if (!state_number(eq + 1, vlen, 16, &value)) {
-				return Err_bad_input;
+			switch (keys[i].kind) {
+				case WORD_BOOL:
+					ok = state_number(eq + 1, vlen, 10, &value) && value <= 1;
+					real = (double)value;
+					break;
+				case WORD_WHOLE:
+					ok = state_number(eq + 1, vlen, 10, &value);
+					real = (double)value;
+					break;
+				case WORD_HEX:
+					ok = state_number(eq + 1, vlen, 16, &value);
+					real = (double)value;
+					break;
+				default:
+					ok = state_double(eq + 1, vlen, &real);
+					break;
 			}
-			if (op_view_set_option(&next, keys[i].option, (double)value) < Success) {
+			if (!ok || op_view_set_option(&next, keys[i].option, real) < Success) {
 				return Err_bad_input;
 			}
 		}

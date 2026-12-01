@@ -1615,6 +1615,455 @@ MU_TEST(bake_unchanged_pixels_write_nothing_and_return_zero)
 	mu_assert_int_eq(1, changed_count());
 }
 
+/*----------------------------------------------------------------------------
+ * Limit modes
+ *--------------------------------------------------------------------------*/
+
+/* The position p, shared with an earlier one at the same place. */
+static uint32_t mb_pos_shared(OpVec3 p)
+{
+	int i;
+
+	for (i = 0; i < mb.np; i++) {
+		if (mb.pos[i].x == p.x && mb.pos[i].y == p.y && mb.pos[i].z == p.z) {
+			return (uint32_t)i;
+		}
+	}
+	return mb_pos(p);
+}
+
+/* A quad a b c d over UVs 0..1 whose corners are shared with earlier
+ * quads at the same places, so the two meet across an edge. */
+static void mb_quad_shared(OpVec3 a, OpVec3 b, OpVec3 c, OpVec3 d, int material)
+{
+	uint32_t pa = mb_pos_shared(a), pb = mb_pos_shared(b), pc = mb_pos_shared(c),
+			 pd = mb_pos_shared(d);
+	uint32_t ua = mb_uv(0, 0), ub = mb_uv(1, 0), uc = mb_uv(1, 1), ud = mb_uv(0, 1);
+
+	mb_tri(pa, pb, pc, ua, ub, uc, material);
+	mb_tri(pa, pc, pd, ua, uc, ud, material);
+}
+
+/* Under the pixel projection, pixels x0 .. x1-1, y0 .. y1-1 at depth z
+ * (model z; the projection ignores it), front-facing. */
+static void quad_pxz(int x0, int y0, int x1, int y1, float z, bool shared)
+{
+	OpVec3 a = op_v3((float)x0, (float)y1, z), b = op_v3((float)x1, (float)y1, z);
+	OpVec3 c = op_v3((float)x1, (float)y0, z), d = op_v3((float)x0, (float)y0, z);
+
+	if (shared) {
+		mb_quad_shared(a, b, c, d, 0);
+	} else {
+		mb_quad(a, b, c, d, 0, true);
+	}
+}
+
+/* The last quad built: its part and UV island. */
+static void mb_quad_is(int part, int island)
+{
+	mb.tri[mb.nt - 1].part = mb.tri[mb.nt - 2].part = (uint16_t)part;
+	mb.tri[mb.nt - 1].island = mb.tri[mb.nt - 2].island = (uint16_t)island;
+}
+
+/* The model's box from its positions, and parts enough for its
+ * triangles. */
+static void model_bounds_and_parts(int parts)
+{
+	uint32_t i;
+
+	model.bmin = model.bmax = model.pos[0];
+	for (i = 1; i < model.pos_count; i++) {
+		OpVec3 p = model.pos[i];
+
+		model.bmin =
+			op_v3(fminf(model.bmin.x, p.x), fminf(model.bmin.y, p.y), fminf(model.bmin.z, p.z));
+		model.bmax =
+			op_v3(fmaxf(model.bmax.x, p.x), fmaxf(model.bmax.y, p.y), fmaxf(model.bmax.z, p.z));
+	}
+	free(model.parts);
+	model.parts = (OpPart*)calloc((size_t)parts, sizeof(OpPart));
+	model.part_count = (uint16_t)parts;
+}
+
+/* The count of open pixels. */
+static int open_count(void)
+{
+	int x, y, n = 0;
+
+	for (y = 0; y < VH; y++) {
+		for (x = 0; x < VW; x++) {
+			n += !masked(x, y);
+		}
+	}
+	return n;
+}
+
+/* The pixel is open iff it shows one of quads (their triangles 2 q and
+ * 2 q + 1) in the bit set quads. */
+static bool open_on_quads(unsigned quads)
+{
+	int x, y;
+
+	for (y = 0; y < VH; y++) {
+		for (x = 0; x < VW; x++) {
+			uint32_t it = item_at(x, y);
+			bool want = it != 0 && (quads & (1u << ((it - 1) / 2))) != 0;
+
+			if (masked(x, y) == want) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+static bool begin_at(int x, int y)
+{
+	clear_mask();
+	return op_paint_stroke_begin(&view, &model, x, y, &mask);
+}
+
+/* Quads in a row, apart: every test of n-07-02 applies, nothing else. */
+MU_TEST(limit_off_leaves_the_mask_as_n_07_02_built_it)
+{
+	int x, y;
+
+	mu_check(op_view_get_option(&view, OBJ_OPT_LIMIT_MODE) == (double)OP_LIMIT_OFF);
+	mb_begin();
+	quad_pxz(2, 4, 10, 30, 0.0f, false);
+	mb_quad_is(0, 0);
+	quad_pxz(12, 4, 22, 30, -20.0f, false); /* another part, island, depth */
+	mb_quad_is(1, 1);
+	quad_px(24, 4, 34, 30, 1, true); /* another texture */
+	quad_px_back(36, 4, 46, 30, 0);  /* a back face */
+	mb_finish();
+	model_bounds_and_parts(2);
+	activate(0);
+	opts.flags |= OP_RASTER_BACKFACES;
+	render();
+	/* Off, with connected forced on too: the flood only follows a limit */
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_CONNECTED, 1.0));
+	mu_check(begin_at(5, 10));
+	for (y = 0; y < VH; y++) {
+		for (x = 0; x < VW; x++) {
+			bool open = y >= 4 && y < 30 && ((x >= 2 && x < 10) || (x >= 12 && x < 22));
+
+			mu_check(masked(x, y) == !open);
+			mu_check(view.stroke_mask[y * VW + x] == (uint8_t)!open);
+		}
+	}
+	mu_check(view.hit.valid && view.hit.tri == item_at(5, 10) - 1);
+}
+
+/* Q0 part 0 material 0 island 0 (pen-down), Q1 another part, Q2 another
+ * material (of the same texture), Q3 another island. */
+MU_TEST(limit_part_material_and_island_protect_everything_else)
+{
+	mb_begin();
+	quad_px(2, 4, 10, 30, 0, true);
+	mb_quad_is(0, 0);
+	quad_px(12, 4, 22, 30, 0, true);
+	mb_quad_is(1, 0);
+	quad_px(24, 4, 34, 30, 2, true);
+	mb_quad_is(0, 0);
+	quad_px(36, 4, 46, 30, 0, true);
+	mb_quad_is(0, 1);
+	mb_finish();
+	model_bounds_and_parts(2);
+	model.materials[2].texture[OP_SLOT_KD] = 0;
+	activate(0);
+	render();
+	mu_check(begin_at(5, 10));
+	mu_check(open_on_quads(15u));
+
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_MODE, OP_LIMIT_PART));
+	mu_check(begin_at(5, 10));
+	mu_check(open_on_quads(1u | 4u | 8u));
+	/* from the other part, only it */
+	mu_check(begin_at(15, 10));
+	mu_check(open_on_quads(2u));
+
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_MODE, OP_LIMIT_MATERIAL));
+	mu_check(begin_at(5, 10));
+	mu_check(open_on_quads(1u | 2u | 8u));
+	mu_check(begin_at(30, 10));
+	mu_check(open_on_quads(4u));
+
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_MODE, OP_LIMIT_ISLAND));
+	mu_check(begin_at(5, 10));
+	mu_check(open_on_quads(1u | 2u | 4u));
+	mu_check(begin_at(40, 10));
+	mu_check(open_on_quads(8u));
+	/* none of them floods unless asked: connected is on for cone and plane */
+	mu_check(op_view_get_option(&view, OBJ_OPT_LIMIT_CONNECTED) == -1.0);
+}
+
+/* A cube of side 2 about the origin with shared corners, a quad per face
+ * (outward, counter-clockwise), turned by Ry (cos 4/5, sin 3/5) then Rx
+ * (cos 12/13, sin 5/13) and seen in parallel, 10 pixels a unit.  The faces
+ * -x, +y and +z face the view, at 56, 67 and 42 degrees from the ray. */
+static const double cube_r[3][3] = {
+	{4.0 / 5.0, 0.0, 3.0 / 5.0},
+	{(5.0 / 13.0) * (3.0 / 5.0), 12.0 / 13.0, -(5.0 / 13.0) * (4.0 / 5.0)},
+	{-(12.0 / 13.0) * (3.0 / 5.0), 5.0 / 13.0, (12.0 / 13.0) * (4.0 / 5.0)},
+};
+
+static OpVec3 corner_at(OpVec3 c, OpVec3 u, OpVec3 v, int su, int sv)
+{
+	return op_v3(c.x + (float)su * u.x + (float)sv * v.x, c.y + (float)su * u.y + (float)sv * v.y,
+				 c.z + (float)su * u.z + (float)sv * v.z);
+}
+
+/* The unit vector along axis (0 x, 1 y, 2 z) times f. */
+static OpVec3 along(int axis, float f)
+{
+	return op_v3(axis == 0 ? f : 0.0f, axis == 1 ? f : 0.0f, axis == 2 ? f : 0.0f);
+}
+
+static void cube_face(int axis, int sign)
+{
+	/* u x v = the outward normal */
+	OpVec3 c = along(axis, (float)sign);
+	OpVec3 u = along(sign > 0 ? (axis + 1) % 3 : (axis + 2) % 3, 1.0f);
+	OpVec3 v = along(sign > 0 ? (axis + 2) % 3 : (axis + 1) % 3, 1.0f);
+
+	mb_quad_shared(corner_at(c, u, v, -1, -1), corner_at(c, u, v, 1, -1), corner_at(c, u, v, 1, 1),
+				   corner_at(c, u, v, -1, 1), 0);
+}
+
+/* Faces in the order +x -x +y -y +z -z: quad q is face q. */
+static void cube_scene(void)
+{
+	int k;
+
+	mb_begin();
+	for (k = 0; k < 6; k++) {
+		cube_face(k / 2, k % 2 == 0 ? 1 : -1);
+	}
+	mb_finish();
+	model_bounds_and_parts(1);
+	activate(0);
+	memset(mvp, 0, sizeof(mvp));
+	for (k = 0; k < 3; k++) {
+		mvp[k * 4 + 0] = (float)(cube_r[0][k] * 20.0 / VW);
+		mvp[k * 4 + 1] = (float)(cube_r[1][k] * 20.0 / VH);
+	}
+	mvp[15] = 1.0f;
+	render();
+}
+
+/* Where face q's centre lands. */
+static void face_px(int q, int* x, int* y)
+{
+	double sx, sy;
+
+	project(along(q / 2, q % 2 == 0 ? 1.0f : -1.0f), &sx, &sy);
+	*x = (int)floor(sx);
+	*y = (int)floor(sy);
+	mu_assert_int_eq(q, (int)(item_at(*x, *y) - 1) / 2);
+}
+
+MU_TEST(limit_normal_cone_45_degrees_on_a_cube_paints_one_face)
+{
+	int x, y, fx, fy, n_all;
+
+	cube_scene();
+	face_px(4, &fx, &fy); /* +z */
+	/* three faces show */
+	mu_check(begin_at(fx, fy));
+	mu_check(open_on_quads(2u | 4u | 16u));
+	n_all = open_count();
+	face_px(1, &x, &y);
+	face_px(2, &x, &y);
+
+	mu_check(op_view_get_option(&view, OBJ_OPT_LIMIT_ANGLE) == 45.0);
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_MODE, OP_LIMIT_CONE));
+	mu_check(begin_at(fx, fy));
+	mu_check(open_on_quads(16u));
+	mu_check(open_count() > 0 && open_count() < n_all);
+	/* from the -x face, that face */
+	face_px(1, &x, &y);
+	mu_check(begin_at(x, y));
+	mu_check(open_on_quads(2u));
+	/* a cone past 90 degrees takes the neighbours too, connected or not */
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_ANGLE, 100.0));
+	mu_check(begin_at(fx, fy));
+	mu_check(open_on_quads(2u | 4u | 16u));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_CONNECTED, 0.0));
+	mu_check(begin_at(fx, fy));
+	mu_check(open_on_quads(2u | 4u | 16u));
+	/* 0 degrees: the face itself still */
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_ANGLE, 0.0));
+	mu_check(begin_at(fx, fy));
+	mu_check(open_on_quads(16u));
+	mu_assert_int_eq(Err_bad_input, op_view_set_option(&view, OBJ_OPT_LIMIT_ANGLE, 180.5));
+	mu_assert_int_eq(Err_bad_input, op_view_set_option(&view, OBJ_OPT_LIMIT_ANGLE, -1.0));
+	mu_check(op_view_get_option(&view, OBJ_OPT_LIMIT_ANGLE) == 0.0);
+}
+
+/* Q0 at z 0 (pen-down) and Q1, parallel, 10 behind: the box diagonal is
+ * sqrt(42^2 + 26^2 + 10^2) = 50.4, so 2% is 1.008.  Q2 at 0.5 behind, apart
+ * from Q0. */
+MU_TEST(limit_plane_distance_excludes_a_parallel_face_behind)
+{
+	mb_begin();
+	quad_pxz(2, 4, 20, 26, 0.0f, false);
+	quad_pxz(24, 4, 44, 30, -10.0f, false);
+	quad_pxz(2, 28, 20, 30, -0.5f, false);
+	mb_finish();
+	model_bounds_and_parts(1);
+	activate(0);
+	render();
+	mu_check(op_view_get_option(&view, OBJ_OPT_LIMIT_DISTANCE) == 2.0);
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_MODE, OP_LIMIT_PLANE));
+	/* connected by default: only Q0 */
+	mu_check(begin_at(5, 10));
+	mu_check(open_on_quads(1u));
+	/* not connected: Q2 is within the distance, Q1 still is not */
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_CONNECTED, 0.0));
+	mu_check(begin_at(5, 10));
+	mu_check(open_on_quads(1u | 4u));
+	/* 0.5 / 50.4 is 0.99%: just under 0.98% leaves Q2 out */
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_DISTANCE, 0.98));
+	mu_check(begin_at(5, 10));
+	mu_check(open_on_quads(1u));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_DISTANCE, 1.0));
+	mu_check(begin_at(5, 10));
+	mu_check(open_on_quads(1u | 4u));
+	/* 10 / 50.4 is 19.8% */
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_DISTANCE, 19.7));
+	mu_check(begin_at(5, 10));
+	mu_check(open_on_quads(1u | 4u));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_DISTANCE, 19.9));
+	mu_check(begin_at(5, 10));
+	mu_check(open_on_quads(1u | 2u | 4u));
+	/* from behind: the front is as far */
+	mu_check(begin_at(30, 10));
+	mu_check(open_on_quads(1u | 2u | 4u));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_DISTANCE, 2.0));
+	mu_check(begin_at(30, 10));
+	mu_check(open_on_quads(2u));
+	mu_assert_int_eq(Err_bad_input, op_view_set_option(&view, OBJ_OPT_LIMIT_DISTANCE, -0.5));
+	mu_assert_int_eq(Err_bad_input, op_view_set_option(&view, OBJ_OPT_LIMIT_DISTANCE, 100.5));
+	mu_check(op_view_get_option(&view, OBJ_OPT_LIMIT_DISTANCE) == 2.0);
+}
+
+/* A strip Q0 | Q1 | Q2 | Q3 meeting across shared edges, Q1 of another
+ * part; Q4 apart.  All face the view. */
+MU_TEST(connected_only_excludes_a_passing_but_unreachable_surface)
+{
+	mb_begin();
+	quad_pxz(2, 4, 12, 26, 0.0f, true);
+	mb_quad_is(0, 0);
+	quad_pxz(12, 4, 22, 26, 0.0f, true);
+	mb_quad_is(1, 0);
+	quad_pxz(22, 4, 32, 26, 0.0f, true);
+	mb_quad_is(0, 0);
+	quad_pxz(32, 4, 42, 26, 0.0f, true);
+	mb_quad_is(0, 0);
+	quad_pxz(2, 30, 42, 38, 0.0f, true);
+	mb_quad_is(0, 0);
+	mb_finish();
+	model_bounds_and_parts(2);
+	activate(0);
+	render();
+
+	/* Part, not connected: every part-0 quad */
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_MODE, OP_LIMIT_PART));
+	mu_check(begin_at(5, 10));
+	mu_check(open_on_quads(1u | 4u | 8u | 16u));
+	/* connected: Q2 and Q3 pass but only Q1 reaches them */
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_CONNECTED, 1.0));
+	mu_check(begin_at(5, 10));
+	mu_check(open_on_quads(1u));
+	mu_check(begin_at(25, 10));
+	mu_check(open_on_quads(4u | 8u));
+	mu_check(begin_at(15, 10));
+	mu_check(open_on_quads(2u));
+
+	/* Cone, connected by default: the strip, not Q4 */
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_CONNECTED, -1.0));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_MODE, OP_LIMIT_CONE));
+	mu_check(begin_at(5, 10));
+	mu_check(open_on_quads(1u | 2u | 4u | 8u));
+	mu_check(begin_at(5, 33));
+	mu_check(open_on_quads(16u));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_CONNECTED, 0.0));
+	mu_check(begin_at(5, 10));
+	mu_check(open_on_quads(31u));
+	mu_assert_int_eq(Err_bad_input, op_view_set_option(&view, OBJ_OPT_LIMIT_CONNECTED, 2.0));
+	mu_assert_int_eq(Err_bad_input, op_view_set_option(&view, OBJ_OPT_LIMIT_CONNECTED, 0.5));
+	mu_check(op_view_get_option(&view, OBJ_OPT_LIMIT_CONNECTED) == 0.0);
+}
+
+MU_TEST(limit_options_round_trip_through_the_state_string)
+{
+	char buf[OP_STATE_SIZE];
+	const char* words;
+	OpView w;
+
+	mu_assert_int_eq(Success, op_view_get_state(&view, buf, sizeof(buf)));
+	words = strstr(buf, " paint_backfaces=");
+	mu_check(words != NULL);
+	mu_assert_string_eq(
+		" paint_backfaces=0 glancing=80 seam_padding=1 limit=0 limit_angle=45 "
+		"limit_dist=2 limit_connected=-1",
+		words);
+
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_PAINT_BACKFACES, 1.0));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_GLANCING_CUTOFF, 33.3));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_SEAM_PADDING, 3.0));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_MODE, OP_LIMIT_PLANE));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_ANGLE, 1.0 / 3.0));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_DISTANCE, 0.1));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_CONNECTED, 0.0));
+	mu_assert_int_eq(Success, op_view_get_state(&view, buf, sizeof(buf)));
+	op_view_init(&w);
+	mu_assert_int_eq(Success, op_view_set_state(&w, buf));
+	mu_check(w.paint_backfaces);
+	mu_check(op_view_get_option(&w, OBJ_OPT_GLANCING_CUTOFF) == 33.3);
+	mu_check(op_view_get_option(&w, OBJ_OPT_SEAM_PADDING) == 3.0);
+	mu_check(op_view_get_option(&w, OBJ_OPT_LIMIT_MODE) == (double)OP_LIMIT_PLANE);
+	mu_check(op_view_get_option(&w, OBJ_OPT_LIMIT_ANGLE) == 1.0 / 3.0);
+	mu_check(op_view_get_option(&w, OBJ_OPT_LIMIT_DISTANCE) == 0.1);
+	mu_check(op_view_get_option(&w, OBJ_OPT_LIMIT_CONNECTED) == 0.0);
+	op_view_free(&w);
+
+	/* an older state, without the words, keeps the defaults */
+	op_view_init(&w);
+	mu_assert_int_eq(Success, op_view_set_state(&w, "wire=0"));
+	mu_check(op_view_get_option(&w, OBJ_OPT_LIMIT_MODE) == (double)OP_LIMIT_OFF);
+	mu_check(op_view_get_option(&w, OBJ_OPT_LIMIT_ANGLE) == 45.0);
+	mu_check(op_view_get_option(&w, OBJ_OPT_LIMIT_DISTANCE) == 2.0);
+	mu_check(op_view_get_option(&w, OBJ_OPT_LIMIT_CONNECTED) == -1.0);
+	/* a bad value changes nothing */
+	mu_assert_int_eq(Err_bad_input, op_view_set_state(&w, "limit=1 limit=6"));
+	mu_assert_int_eq(Err_bad_input, op_view_set_state(&w, "limit=1 limit_connected=2"));
+	mu_assert_int_eq(Err_bad_input, op_view_set_state(&w, "limit=1 limit_angle=181"));
+	mu_assert_int_eq(Err_bad_input, op_view_set_state(&w, "limit=1 limit_dist=-1"));
+	mu_assert_int_eq(Err_bad_input, op_view_set_state(&w, "limit=1 limit_dist=nan"));
+	mu_assert_int_eq(Err_bad_input, op_view_set_state(&w, "limit=1 glancing=91"));
+	mu_assert_int_eq(Err_bad_input, op_view_set_state(&w, "limit=1 seam_padding=5"));
+	mu_assert_int_eq(Err_bad_input, op_view_set_state(&w, "limit=1 paint_backfaces=2"));
+	mu_assert_int_eq(Err_bad_input, op_view_set_state(&w, "limit=-1"));
+	mu_check(op_view_get_option(&w, OBJ_OPT_LIMIT_MODE) == (double)OP_LIMIT_OFF);
+	mu_assert_int_eq(Err_bad_input, op_view_set_option(&w, OBJ_OPT_LIMIT_MODE, 6.0));
+	mu_assert_int_eq(Err_bad_input, op_view_set_option(&w, OBJ_OPT_LIMIT_MODE, 1.5));
+
+	/* the longest paint values and camera words still fit */
+	mu_assert_int_eq(Success, op_view_set_option(&w, OBJ_OPT_GLANCING_CUTOFF, 0.1 + 0.2));
+	mu_assert_int_eq(Success, op_view_set_option(&w, OBJ_OPT_LIMIT_ANGLE, 0.1 + 0.2));
+	mu_assert_int_eq(Success, op_view_set_option(&w, OBJ_OPT_LIMIT_DISTANCE, 0.1 + 0.2));
+	mu_assert_int_eq(Success, op_view_set_option(&w, OBJ_OPT_LIMIT_CONNECTED, -1.0));
+	w.camera.target[0] = w.camera.target[1] = w.camera.target[2] = -1.2345678901234567e-300;
+	w.camera.distance = 1.2345678901234567e+300;
+	w.camera.azimuth = w.camera.elevation = -1.2345678901234567e-300;
+	w.camera.placed = true;
+	mu_assert_int_eq(Success, op_view_get_state(&w, buf, sizeof(buf)));
+	mu_check(strlen(buf) < 500);
+	op_view_free(&w);
+}
+
 MU_TEST_SUITE(paint_suite)
 {
 	MU_SUITE_CONFIGURE(&paint_setup, &paint_teardown);
@@ -1636,6 +2085,12 @@ MU_TEST_SUITE(paint_suite)
 	MU_RUN_TEST(bake_wraps_uvs_outside_0_1);
 	MU_RUN_TEST(bake_updates_pencel_and_shadow_copy_identically);
 	MU_RUN_TEST(bake_unchanged_pixels_write_nothing_and_return_zero);
+	MU_RUN_TEST(limit_off_leaves_the_mask_as_n_07_02_built_it);
+	MU_RUN_TEST(limit_part_material_and_island_protect_everything_else);
+	MU_RUN_TEST(limit_normal_cone_45_degrees_on_a_cube_paints_one_face);
+	MU_RUN_TEST(limit_plane_distance_excludes_a_parallel_face_behind);
+	MU_RUN_TEST(connected_only_excludes_a_passing_but_unreachable_surface);
+	MU_RUN_TEST(limit_options_round_trip_through_the_state_string);
 }
 
 int test_paint_run(void)

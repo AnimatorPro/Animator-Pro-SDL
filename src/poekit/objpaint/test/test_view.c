@@ -969,10 +969,12 @@ MU_TEST(view_state_string_round_trips_and_skips_unknown_words)
 	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_WIRE, 0.0));
 	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_WIRE_RGB, (double)0x123456));
 	mu_assert_int_eq(Success, op_view_get_state(&view, buf, sizeof(buf)));
-	mu_assert_string_eq("wire=0 wire_rgb=123456 dot_rgb=ff0000 surround_rgb=303030 backfaces=0 "
-						"affine=0 grad_top=87ceeb grad_bottom=0047ab up_y=0 isolate=0 "
-						"active_wire_rgb=ffffff",
-						buf);
+	mu_assert_string_eq(
+		"wire=0 wire_rgb=123456 dot_rgb=ff0000 surround_rgb=303030 backfaces=0 "
+		"affine=0 grad_top=87ceeb grad_bottom=0047ab up_y=0 isolate=0 "
+		"active_wire_rgb=ffffff paint_backfaces=0 glancing=80 seam_padding=1 limit=0 "
+		"limit_angle=45 limit_dist=2 limit_connected=-1",
+		buf);
 	op_view_init(&other);
 	mu_assert_int_eq(Success, op_view_set_state(&other, buf));
 	mu_check(op_view_get_option(&other, OBJ_OPT_WIRE) == 0.0);
