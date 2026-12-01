@@ -52,6 +52,11 @@ void pj_class_pop(void)
 	}
 }
 
+void pj_class_push_default(int cls)
+{
+	pj_class_push(class_depth > 0 ? cur_class : cls);
+}
+
 int pj_class_default_enter(int cls)
 {
 	int prev = cur_class;

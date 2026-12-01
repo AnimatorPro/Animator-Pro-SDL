@@ -54,6 +54,9 @@ extern void mselect_bundle(struct button* m);
 extern void scale_powell_palette(struct rscale* scale);
 extern void see_powell_palette(struct button* b);
 
+/* qmenu.c */
+extern void cgr_see_palette(struct button* b);
+
 /* csort.c */
 extern void cpack(void);
 extern void csort(void);

@@ -127,7 +127,10 @@ static void zshow_rastcursor(Rastcursor* rc)
 	rc->save->r.y = (cpos.y -= r->y);
 
 	pj_blitrect(vb.pencel, cpos.x, cpos.y, rc->save, 0, 0, r->width, r->height);
+	/* The cursor image is menu colours. */
+	pj_class_push(PJ_CLASS_UI);
 	zoom_txlatblit((Raster*)r, 0, 0, r->width, r->height, cpos.x, cpos.y, get_cursor_xlat());
+	pj_class_pop();
 }
 
 static void zhide_rastcursor(Cursorhdr* rastcursor)
@@ -298,7 +301,10 @@ static void zshow_brushcurs(Rastcursor* rc)
 		upd_zoom_dot(vs.ccolor, bpos.x, bpos.y);
 	}
 
+	/* The cursor image is menu colours. */
+	pj_class_push(PJ_CLASS_UI);
 	zoom_txlatblit((Raster*)r, 0, 0, r->width, r->height, cpos.x, cpos.y, get_cursor_xlat());
+	pj_class_pop();
 
 	if (vs.use_brush) {
 		blit_brush(vl.brush, vb.pencel, bpos.x, bpos.y);

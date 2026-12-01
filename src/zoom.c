@@ -12,6 +12,7 @@
 #include "rastcurs.h"
 #include "rastlib.h"
 #include "softmenu.h"
+#include "tagrast.h"
 #include "zoom.h"
 
 static char esize_zwin_line[] = "zoom_win";
@@ -671,12 +672,14 @@ static void deltascale_zwndo(void* data, Button* b)
 
 	draw_buttontop(&zoom_dragbar);
 	draw_buttontop(&zoom_fullsize_sel);
+	pj_class_push(PJ_CLASS_PIC);
 	if (!(zbox.x == zoom_box.x && zbox.y == zoom_box.y && zbox.width == zoom_box.width &&
 		  zbox.height == zoom_box.height)) {
 		pj_set_rect(&zwinmenu.mw->w, 0, zoom_box.x, zoom_box.y, zoom_box.width, zoom_box.height);
 	}
 	pj_zoomblit(vb.pencel, vl.zrect.x, vl.zrect.y, vl.zoomwndo, zbox.x, zbox.y, zbox.width,
 				zbox.height, vs.zoomscale, vs.zoomscale);
+	pj_class_pop();
 };
 
 bool y_needs_zoom(Coor y)
@@ -718,10 +721,14 @@ void upd_zoom_dot(Pixel c, Coor x, Coor y)
 	if ((height -= y) <= 0) {
 		return;
 	}
+	pj_class_push_default(PJ_CLASS_PIC);
 	SET_RECT(vl.zoomwndo, c, x + zoom_box.x, y + zoom_box.y, width, height);
+	pj_class_pop();
 }
 /* some functions that can substitute for raster library functions for
- * zooming note that "r" is ignored */
+ * zooming note that "r" is ignored.  The zoom window is a menu, so what
+ * they draw into it is put in PIC class, unless the caller has a class
+ * scope open (a rubber band is drawn in a UI one). */
 
 void zoom_put_dot(Raster* r, Pixel c, Coor x, Coor y)
 /* substitute for put_dot() */
@@ -790,6 +797,7 @@ void zoom_put_hseg(Raster* r, Pixel* pixbuf, Coor x, Coor y, Ucoor width)
 	y += zoom_box.y;
 	width = vs.zoomscale;
 
+	pj_class_push_default(PJ_CLASS_PIC);
 	if (_zhseg_tcxl) /* test for in doing a zoom_txlblit */
 	{
 		xlat = _zhseg_tcxl->xlat;
@@ -824,6 +832,7 @@ void zoom_put_hseg(Raster* r, Pixel* pixbuf, Coor x, Coor y, Ucoor width)
 			x += vs.zoomscale;
 		}
 	}
+	pj_class_pop();
 }
 void zoom_txlatblit(Raster* src, Coor sx, Coor sy, Ucoor width, Ucoor height, Coor dx, Coor dy,
 					Tcolxldat* tcxl)
@@ -910,6 +919,7 @@ void zoom_put_vseg(Raster* r, Pixel* pixbuf, Coor x, Coor y, Ucoor height)
 	y += zoom_box.y;
 	height = vs.zoomscale;
 
+	pj_class_push_default(PJ_CLASS_PIC);
 	for (;;) {
 		if (y < maxy) {
 			SET_RECT(vl.zoomwndo, *pixel++, x, y, width, height);
@@ -921,6 +931,7 @@ void zoom_put_vseg(Raster* r, Pixel* pixbuf, Coor x, Coor y, Ucoor height)
 		}
 		y += vs.zoomscale;
 	}
+	pj_class_pop();
 }
 
 void zoom_blitrect(Raster* src, Coor sx, Coor sy, Coor x, Coor y, Coor width, Coor height)
@@ -972,8 +983,12 @@ void zoom_blitrect(Raster* src, Coor sx, Coor sy, Coor x, Coor y, Coor width, Co
 		return;
 	}
 
+	/* A copy of the picture, so PIC also under a caller's scope (the
+	 * erase of a rubber band). */
+	pj_class_push(PJ_CLASS_PIC);
 	pj_zoomblit(src, sx, sy, vl.zoomwndo, zx + zoom_box.x, zy + zoom_box.y, width, height,
 				vs.zoomscale, vs.zoomscale);
+	pj_class_pop();
 }
 
 /* like zoom_it() but does small rects */
@@ -1045,8 +1060,10 @@ Rectangle* zoom_box_rect_for_test(void)
 void zoom_it(void)
 {
 	if (vs.zoom_open && vl.zoomwndo) {
+		pj_class_push(PJ_CLASS_PIC);
 		pj_zoomblit(vb.pencel, vl.zrect.x, vl.zrect.y, vl.zoomwndo, zoom_box.x, zoom_box.y,
 					zoom_box.width, zoom_box.height, vs.zoomscale, vs.zoomscale);
+		pj_class_pop();
 	}
 }
 

@@ -43,6 +43,12 @@ void pj_class_push(int cls);
  * unmatched pop is ignored. */
 void pj_class_pop(void);
 
+/* pj_class_push for a draw whose class is cls unless its caller has a
+ * scope open: pushes the caller's class when one is, cls otherwise.  For
+ * mirrors of picture writes, such as the zoom window's, which take the
+ * class the write they copy was given.  Close with pj_class_pop. */
+void pj_class_push_default(int cls);
+
 /* The default class of one drawing call, such as a window's: makes cls
  * current unless a caller's pj_class_push scope is open, in which case the
  * caller's class stays.  Returns the class to hand back to

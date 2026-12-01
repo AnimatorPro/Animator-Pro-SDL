@@ -12,6 +12,7 @@
 #include "menus.h"
 #include "palmenu.h"
 #include "pentools.h"
+#include "tagrast.h"
 
 static SHORT c1, c2;
 static Rgb3* ictab;
@@ -899,11 +900,35 @@ static void pp_unframe_color(Button* b, int ix)
 	right = (xix >= 31);
 	left = (xix == 0);
 
+	/* The edges inside the grid are the cells' picture colours, the ones on
+	 * its border the menu grey. */
+	pj_class_push(PJ_CLASS_PIC);
 	pj_set_hline(b->root, ix, x, y, w);
-	pj_set_vline(b->root, left ? sgrey : ix, x, y, h);
-	pj_set_hline(b->root, bottom ? sgrey : ix + 32, x, y + h, w);
-	pj_set_vline(b->root, right ? sgrey : ix + 1, x + w, y, h);
-	pj_put_dot(b->root, bottom || right ? sgrey : ix + 33, x + w, y + h);
+	if (!left) {
+		pj_set_vline(b->root, ix, x, y, h);
+	}
+	if (!bottom) {
+		pj_set_hline(b->root, ix + 32, x, y + h, w);
+	}
+	if (!right) {
+		pj_set_vline(b->root, ix + 1, x + w, y, h);
+	}
+	if (!(bottom || right)) {
+		pj_put_dot(b->root, ix + 33, x + w, y + h);
+	}
+	pj_class_pop();
+	if (left) {
+		pj_set_vline(b->root, sgrey, x, y, h);
+	}
+	if (bottom) {
+		pj_set_hline(b->root, sgrey, x, y + h, w);
+	}
+	if (right) {
+		pj_set_vline(b->root, sgrey, x + w, y, h);
+	}
+	if (bottom || right) {
+		pj_put_dot(b->root, sgrey, x + w, y + h);
+	}
 	if (left) {
 		pj_put_dot(b->root, sgrey, x, y + h);
 	}
@@ -926,8 +951,10 @@ static void pp_color_box(Button* b, int ix)
 
 	yix = ix >> 5;
 	xix = ix & 31;
+	pj_class_push(PJ_CLASS_PIC);
 	pj_set_rect(b->root, ix, pwp_xoff[xix] + b->x, pwp_yoff[yix] + b->y, pwp_width(xix),
 				pwp_height(yix));
+	pj_class_pop();
 }
 
 static void pp_inner_colors(Button* b)
@@ -1152,7 +1179,9 @@ static void s_colors(Button* m, UBYTE* lookup, int divx)
 		}
 
 		col = lookup[count];
+		pj_class_push(PJ_CLASS_PIC);
 		pj_set_rect(m->root, col, lastx + 1, y, (nextx - lastx) + 1, height);
+		pj_class_pop();
 
 		if (col == vs.ccolor) {
 			tx = ((nextx + lastx) >> 1) + 1;
@@ -1209,6 +1238,8 @@ void feel_cluster(Button* m)
 
 void ccolor_box(Button* b)
 {
+	pj_class_push(PJ_CLASS_PIC);
 	mb_isquare(b, vs.ccolor);
+	pj_class_pop();
 	a_frame(b, mc_grey(b));
 }

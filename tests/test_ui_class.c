@@ -12,15 +12,23 @@
  * the picture palette with 251-255 replaced by the configured menu colours
  * and 250 following the current colour.  No palette search, no override of
  * the picture's 251-255, no menu redraw on a palette change.
+ *
+ * Swatches inside menus (mini palette, inkwells, current colour box,
+ * cluster bars, palette editor cells, colour grid, browse thumbnails, the
+ * zoom window's picture area) are drawn in a PIC scope, so they present
+ * the picture's colours, 250-255 included; their frames and marks stay UI.
  */
 
 #include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "minunit.h"
 
+#include "browse.h"
 #include "cmap.h"
+#include "fli.h"
 #include "input.h"
 #include "jimk.h"
 #include "menus.h"
@@ -33,6 +41,7 @@
 #include "tagrast.h"
 #include "vpsubs.h"
 #include "wndo.h"
+#include "zoom.h"
 
 #include "golden_frame.h"
 #include "undo_fixture.h"
@@ -253,11 +262,34 @@ static bool ideals_saved;
 static USHORT pencel_flags;
 static bool pencel_flags_saved;
 
+/* A palette-like menu: the mini palette, the current colour box, a cluster
+ * bar and the palette editor's colour cells (pal_pal_sel itself, which the
+ * cell drawing code draws on whatever button it is given). */
+static Button t_mode_sel = MB_INIT1(&pal_pal_sel, NOCHILD, 15, 9, 109, 3, NOTEXT, NOSEE, NOFEEL,
+									NOOPT, &vs.use_bun, 1, NOKEY, MB_B_GHILITE);
+static Button t_clu_sel = MB_INIT1(&t_mode_sel, NOCHILD, 85, 10, 126, 14, NOTEXT, see_cluster,
+								   NOFEEL, NOOPT, NOGROUP, 0, NOKEY, 0);
+static Button t_cco_sel = MB_INIT1(&t_clu_sel, NOCHILD, 11, 11, 306, 2, NOTEXT, ccolor_box, NOFEEL,
+								   NOOPT, NOGROUP, 0, NOKEY, 0);
+static Button t_minipal_sel = MB_INIT1(&t_cco_sel, &minipal_sel, 92, 9, 8, 14, NOTEXT,
+									   hang_children, NOFEEL, NOOPT, NOGROUP, 0, NOKEY, 0);
+static Menuhdr pal_test_menu = MENU_INIT0(320, 97, 0, 103, 0, PANELMENU, &t_minipal_sel, NULL, NULL,
+										  seebg_white, NULL, NULL, 0, 0, NULL, NULL, NULL);
+
+static Button t_grid_sel = MB_INIT1(NONEXT, NOCHILD, 66, 66, 2, 2, NOTEXT, cgr_see_palette, NOFEEL,
+									NOOPT, NOGROUP, 0, NOKEY, 0);
+static Menuhdr grid_test_menu = MENU_INIT0(70, 70, 10, 10, 0, PANELMENU, &t_grid_sel, NULL, NULL,
+										   seebg_white, NULL, NULL, 0, 0, NULL, NULL, NULL);
+
+static Menuhdr thumb_test_menu = MENU_INIT0(80, 60, 10, 10, 0, PANELMENU, NULL, NULL, NULL,
+											seebg_white, NULL, NULL, 0, 0, NULL, NULL, NULL);
+
 /* Runs after every test, also one that failed part way, so that a failure
  * leaves no window open and no scope pushed for the tests after it. */
 static void teardown(void)
 {
-	Menuhdr* menus[3] = {&menu_c, &menu_b, &menu_a};
+	Menuhdr* menus[6] = {&menu_c,        &menu_b,         &menu_a,
+						 &pal_test_menu, &grid_test_menu, &thumb_test_menu};
 	int i;
 
 	for (i = 0; i < PJ_CLASS_STACK_MAX; i++) {
@@ -267,10 +299,13 @@ static void teardown(void)
 		cleanup_wait_wndo(vb.screen);
 	}
 	disable_textboxes();
-	for (i = 0; i < 3; i++) {
+	for (i = 0; i < 6; i++) {
 		if (menus[i]->mw != NULL || menus[i]->group != NULL) {
 			close_menu(menus[i]);
 		}
+	}
+	if (vl.zoomwndo != NULL) {
+		close_zwinmenu();
 	}
 	menu_a.x = 20;
 	menu_a.y = 20;
@@ -946,6 +981,434 @@ MU_TEST(one_palette_keeps_slots_251_255_for_picture_colours)
 	}
 }
 
+/*--------------------------------------------------------------*/
+/* Picture colours inside menus.                                */
+/*--------------------------------------------------------------*/
+
+/* A palette whose entries all differ from each other and from the menu
+ * colours, loaded as the picture's.  A swatch presented through the UI
+ * table then shows a different RGB from one presented through the
+ * picture's palette, for every index 250-255. */
+static bool distinct_palette(void)
+{
+	int i, j;
+
+	for (i = 0; i < COLORS; i++) {
+		pal[i].r = (UBYTE)i;
+		pal[i].g = (UBYTE)(255 - i);
+		pal[i].b = (UBYTE)((i * 37) & 0xFF);
+	}
+	use_palette(pal);
+	for (i = CURS_CCOLOR; i < COLORS; i++) {
+		for (j = 0; j < NUM_MUCOLORS; j++) {
+			if (memcmp(&pal[i], &vb.screen->mc_ideals[j], sizeof(Rgb3)) == 0) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+/* b's rectangle on the screen. */
+static Rectangle button_rect(Button* b)
+{
+	Rectangle r;
+
+	r.x = b->root->w.x + b->x;
+	r.y = b->root->w.y + b->y;
+	r.width = b->width;
+	r.height = b->height;
+	return r;
+}
+
+static long count_rgb(const GoldenFrame* f, const Rectangle* r, const Rgb3* c)
+{
+	long n = 0;
+	int x, y;
+
+	for (y = r->y; y < r->y + r->height; y++) {
+		for (x = r->x; x < r->x + r->width; x++) {
+			const unsigned char* p = frame_px(f, x, y);
+
+			if (p[0] == c->r && p[1] == c->g && p[2] == c->b) {
+				n++;
+			}
+		}
+	}
+	return n;
+}
+
+static bool is_menu_index(UBYTE ix)
+{
+	return ix >= FIRST_MUCOLOR && ix < FIRST_MUCOLOR + NUM_MUCOLORS;
+}
+
+/* Pixels of r that are UI class with an index that is not a menu colour:
+ * a picture colour drawn outside a PIC scope. */
+static long ui_non_menu(const Rectangle* r)
+{
+	long n = 0;
+	int x, y;
+
+	for (y = r->y; y < r->y + r->height; y++) {
+		for (x = r->x; x < r->x + r->width; x++) {
+			if (cls_at(x, y) == PJ_CLASS_UI && !is_menu_index(idx_at(x, y))) {
+				n++;
+			}
+		}
+	}
+	return n;
+}
+
+/* Pixels of r whose presented RGB is not the picture palette's entry for
+ * their index, among the PIC pixels. */
+static long pic_rgb_mismatches(const GoldenFrame* f, const Rectangle* r)
+{
+	long n = 0;
+	int x, y;
+
+	for (y = r->y; y < r->y + r->height; y++) {
+		for (x = r->x; x < r->x + r->width; x++) {
+			const Rgb3* c = &pal[idx_at(x, y)];
+			const unsigned char* p = frame_px(f, x, y);
+
+			if (cls_at(x, y) == PJ_CLASS_PIC && (p[0] != c->r || p[1] != c->g || p[2] != c->b)) {
+				n++;
+			}
+		}
+	}
+	return n;
+}
+
+/* Inks 250-255, then the current colour twice; bundle 0 is 250-255 with
+ * the current colour in it, bundle 1 empty. */
+static int open_pal_test_menu(Pixel ccolor)
+{
+	int i;
+
+	for (i = 0; i < 6; i++) {
+		vs.inks[i] = (Pixel)(CURS_CCOLOR + i);
+		vs.buns[0].bundle[i] = (UBYTE)(CURS_CCOLOR + i);
+	}
+	vs.inks[6] = vs.inks[7] = ccolor;
+	vs.buns[0].bun_count = 6;
+	vs.buns[1].bun_count = 0;
+	vs.use_bun = 0;
+	vs.ccolor = ccolor;
+	scale_powell_palette(&vb.screen->menu_scale);
+	return open_menu(vb.screen, &pal_test_menu, NULL, NULL) >= 0;
+}
+
+static Button* inkwell(int i)
+{
+	Button* b = minipal_sel.children;
+
+	while (b != NULL && b->identity != i) {
+		b = b->next;
+	}
+	return b;
+}
+
+MU_TEST(mini_palette_swatches_present_picture_colours_250_to_255)
+{
+	GoldenFrame f;
+	Rectangle r;
+	int i;
+
+	mu_check(begin());
+	mu_check(distinct_palette());
+	mu_check(open_pal_test_menu(3));
+	memset(&f, 0, sizeof(f));
+	mu_check(golden_capture_screen(&f) == 0);
+	for (i = 0; i < 6; i++) {
+		mu_check(inkwell(i) != NULL);
+		if (inkwell(i) == NULL) {
+			continue;
+		}
+		r = button_rect(inkwell(i));
+		/* Most of the inside is the ink's own colour. */
+		mu_check(count_rgb(&f, &r, &pal[CURS_CCOLOR + i]) >=
+				 (long)(r.width - 2) * (r.height - 2) / 2);
+		mu_check(ui_non_menu(&r) == 0);
+		mu_check(pic_rgb_mismatches(&f, &r) == 0);
+	}
+	golden_frame_free(&f);
+}
+
+MU_TEST(palette_editor_cells_present_picture_colours_250_to_255)
+{
+	GoldenFrame f;
+	Rectangle r;
+	long before[6];
+	int i;
+
+	mu_check(begin());
+	mu_check(distinct_palette());
+	mu_check(open_pal_test_menu(3));
+	r = button_rect(&pal_pal_sel);
+	memset(&f, 0, sizeof(f));
+	mu_check(golden_capture_screen(&f) == 0);
+	for (i = 0; i < 6; i++) {
+		before[i] = count_rgb(&f, &r, &pal[CURS_CCOLOR + i]);
+		mu_check(before[i] >= 20);
+	}
+	mu_check(ui_non_menu(&r) == 0);
+	mu_check(pic_rgb_mismatches(&f, &r) == 0);
+	golden_frame_free(&f);
+	/* Switching to the empty bundle takes the bright frames off 250-255:
+	 * the edges they covered are redrawn in the cells' colours. */
+	change_cluster_mode(&t_mode_sel);
+	mu_check(vs.use_bun == 1);
+	mu_check(golden_capture_screen(&f) == 0);
+	for (i = 0; i < 6; i++) {
+		mu_check(count_rgb(&f, &r, &pal[CURS_CCOLOR + i]) > before[i]);
+	}
+	mu_check(ui_non_menu(&r) == 0);
+	mu_check(pic_rgb_mismatches(&f, &r) == 0);
+	golden_frame_free(&f);
+}
+
+MU_TEST(cluster_box_presents_picture_colours)
+{
+	GoldenFrame f;
+	Rectangle r;
+	int i;
+
+	mu_check(begin());
+	mu_check(distinct_palette());
+	mu_check(open_pal_test_menu(3));
+	r = button_rect(&t_clu_sel);
+	memset(&f, 0, sizeof(f));
+	mu_check(golden_capture_screen(&f) == 0);
+	for (i = 0; i < 6; i++) {
+		mu_check(count_rgb(&f, &r, &pal[CURS_CCOLOR + i]) >= (long)(r.height - 2) * 4);
+	}
+	mu_check(ui_non_menu(&r) == 0);
+	mu_check(pic_rgb_mismatches(&f, &r) == 0);
+	golden_frame_free(&f);
+}
+
+MU_TEST(inkwell_and_current_colour_box_present_picture_colours)
+{
+	static const Pixel ccolors[2] = {252, 254};
+	GoldenFrame f;
+	Rectangle r;
+	int i;
+
+	for (i = 0; i < 2; i++) {
+		Pixel cc = ccolors[i];
+
+		mu_check(begin());
+		mu_check(distinct_palette());
+		mu_check(open_pal_test_menu(cc));
+		memset(&f, 0, sizeof(f));
+		mu_check(golden_capture_screen(&f) == 0);
+		/* The current colour box. */
+		r = button_rect(&t_cco_sel);
+		mu_check(count_rgb(&f, &r, &pal[cc]) >= (long)(r.width - 2) * (r.height - 2));
+		mu_check(ui_non_menu(&r) == 0);
+		/* The inkwell holding the current colour. */
+		r = button_rect(inkwell(6));
+		mu_check(count_rgb(&f, &r, &pal[cc]) >= (long)(r.width - 2) * (r.height - 2) / 2);
+		mu_check(ui_non_menu(&r) == 0);
+		mu_check(pic_rgb_mismatches(&f, &r) == 0);
+		golden_frame_free(&f);
+		close_menu(&pal_test_menu);
+		undo_fixture_cleanup();
+	}
+}
+
+MU_TEST(swatch_frame_stays_ui_class)
+{
+	const Rgb3* ideals;
+	GoldenFrame f;
+	Rectangle r;
+	int i;
+
+	mu_check(begin());
+	ideals = vb.screen->mc_ideals;
+	mu_check(distinct_palette());
+	mu_check(open_pal_test_menu(252));
+	memset(&f, 0, sizeof(f));
+	mu_check(golden_capture_screen(&f) == 0);
+	/* Inkwell frames: grey, red round the current colour. */
+	for (i = 0; i < 7; i++) {
+		r = button_rect(inkwell(i));
+		mu_check(cls_at(r.x + r.width / 2, r.y) == PJ_CLASS_UI);
+		mu_check(cls_at(r.x + r.width / 2, r.y + r.height / 2) == PJ_CLASS_PIC);
+	}
+	r = button_rect(inkwell(0));
+	mu_check(count_rgb(&f, &r, &ideals[MC_GREY]) > 0);
+	r = button_rect(inkwell(6));
+	mu_check(count_rgb(&f, &r, &ideals[MC_RED]) > 0);
+	/* The current colour box's grey frame. */
+	r = button_rect(&t_cco_sel);
+	mu_check(cls_at(r.x, r.y + r.height / 2) == PJ_CLASS_UI);
+	mu_check(idx_at(r.x, r.y + r.height / 2) == vb.screen->SGREY);
+	mu_check(cls_at(r.x + r.width / 2, r.y + r.height / 2) == PJ_CLASS_PIC);
+	/* The cluster bar's frame and its mark on the current colour. */
+	r = button_rect(&t_clu_sel);
+	mu_check(cls_at(r.x, r.y + r.height / 2) == PJ_CLASS_UI);
+	mu_check(count_rgb(&f, &r, &ideals[MC_BRIGHT]) > 0);
+	mu_check(count_rgb(&f, &r, &ideals[MC_BLACK]) > 0);
+	/* The palette cells: red frame round the current colour, bright frames
+	 * round the bundle, all UI. */
+	r = button_rect(&pal_pal_sel);
+	mu_check(count_rgb(&f, &r, &ideals[MC_RED]) > 0);
+	mu_check(count_rgb(&f, &r, &ideals[MC_BRIGHT]) > 0);
+	mu_check(ui_non_menu(&r) == 0);
+	golden_frame_free(&f);
+}
+
+MU_TEST(colour_grid_presents_picture_colours_250_to_255)
+{
+	GoldenFrame f;
+	Rectangle r;
+	int i;
+
+	mu_check(begin());
+	mu_check(distinct_palette());
+	vs.ccolor = 3;
+	mu_check(open_menu(vb.screen, &grid_test_menu, NULL, NULL) >= 0);
+	r = button_rect(&t_grid_sel);
+	memset(&f, 0, sizeof(f));
+	mu_check(golden_capture_screen(&f) == 0);
+	for (i = CURS_CCOLOR; i < COLORS; i++) {
+		mu_check(count_rgb(&f, &r, &pal[i]) >= 4);
+	}
+	mu_check(cls_at(r.x, r.y) == PJ_CLASS_UI); /* grey frame */
+	mu_check(ui_non_menu(&r) == 0);
+	mu_check(pic_rgb_mismatches(&f, &r) == 0);
+	golden_frame_free(&f);
+}
+
+MU_TEST(browse_thumbnails_are_pic_class)
+{
+	char path[512];
+	Wndo* w;
+	Rectangle act, r;
+	GoldenFrame f;
+
+	mu_check(begin());
+	undo_fixture_draw_pattern(3);
+	snprintf(path, sizeof(path), "%s/thumb.flc", undo_fixture_dir());
+	mu_check(sv_fli(path) >= Success);
+	mu_check(distinct_palette());
+	mu_check(open_menu(vb.screen, &thumb_test_menu, NULL, NULL) >= 0);
+	w = &thumb_test_menu.mw->w;
+	memset(&act, 0, sizeof(act));
+	mu_check(postage_stamp((Raster*)w, path, 4, 4, 66, 42, &act) >= Success);
+	mu_check(act.width > 0 && act.height > 0);
+	r.x = w->x + act.x;
+	r.y = w->y + act.y;
+	r.width = act.width;
+	r.height = act.height;
+	mu_check(wrong_class(r.x, r.y, r.width, r.height, PJ_CLASS_PIC) == 0);
+	memset(&f, 0, sizeof(f));
+	mu_check(golden_capture_screen(&f) == 0);
+	mu_check(pic_rgb_mismatches(&f, &r) == 0);
+	golden_frame_free(&f);
+	/* The menu round it is still UI. */
+	mu_check(cls_at(w->x + 1, w->y + 1) == PJ_CLASS_UI);
+	mu_check(cls_at(w->x + w->width - 2, w->y + w->height - 2) == PJ_CLASS_UI);
+}
+
+MU_TEST(zoom_window_picture_area_is_pic_class_and_its_title_ui_class)
+{
+	Wndo* pen = PENWNDO;
+	Wndo* zw;
+	Rectangle* box;
+	Rectangle r;
+	GoldenFrame f;
+	int i, y, zx, zy, s;
+
+	mu_check(begin());
+	mu_check(distinct_palette());
+	for (y = 0; y < pen->height; y++) {
+		pj_set_hline(pen, (Pixel)(CURS_CCOLOR + (y / 2) % 6), 0, y, pen->width);
+	}
+	vs.zoom_open = 1;
+	init_zoom();
+	mu_check(vl.zoomwndo != NULL);
+	if (vl.zoomwndo == NULL) {
+		return;
+	}
+	zw = vl.zoomwndo;
+	mu_check(zw->flags & WNDO_UICLASS);
+	box = zoom_box_rect_for_test();
+	mu_check(box->y > 0); /* bordered, with a title bar */
+	r.x = zw->x + box->x;
+	r.y = zw->y + box->y;
+	r.width = box->width;
+	r.height = box->height;
+	mu_check(wrong_class(r.x, r.y, r.width, r.height, PJ_CLASS_PIC) == 0);
+	/* Title bar and border are UI. */
+	mu_check(wrong_class(zw->x, zw->y, zw->width, box->y, PJ_CLASS_UI) == 0);
+	mu_check(wrong_class(zw->x, zw->y, box->x, zw->height, PJ_CLASS_UI) == 0);
+	memset(&f, 0, sizeof(f));
+	mu_check(golden_capture_screen(&f) == 0);
+	for (i = 0; i < 6; i++) {
+		mu_check(count_rgb(&f, &r, &pal[CURS_CCOLOR + i]) > 0);
+	}
+	mu_check(pic_rgb_mismatches(&f, &r) == 0);
+	golden_frame_free(&f);
+
+	/* The mirrors of picture writes: PIC, unless the caller opened a scope
+	 * (a rubber band in the zoom window is drawn in a UI one). */
+	s = vs.zoomscale;
+	pj_class_push(PJ_CLASS_UI);
+	pj_set_rect(zw, 9, box->x, box->y, 4 * s, 4 * s); /* make it UI first */
+	pj_class_pop();
+	vl.zrect.x = vl.zrect.y = 0;
+	zx = r.x + s;
+	zy = r.y + s;
+	zoom_put_dot(NULL, 253, 1, 1);
+	mu_check(idx_at(zx, zy) == 253);
+	mu_check(wrong_class(zx, zy, s, s, PJ_CLASS_PIC) == 0);
+	pj_class_push(PJ_CLASS_UI);
+	zoom_put_dot(NULL, 251, 2, 1);
+	pj_class_pop();
+	mu_check(idx_at(zx + s, zy) == 251);
+	mu_check(wrong_class(zx + s, zy, s, s, PJ_CLASS_UI) == 0);
+	{
+		Pixel seg[3] = {250, 252, 254};
+
+		zoom_put_hseg(NULL, seg, 0, 2, 3);
+		mu_check(wrong_class(r.x, r.y + 2 * s, 3 * s, s, PJ_CLASS_PIC) == 0);
+		pj_class_push(PJ_CLASS_UI);
+		zoom_put_vseg(NULL, seg, 0, 0, 2);
+		pj_class_pop();
+		mu_check(wrong_class(r.x, r.y, s, 2 * s, PJ_CLASS_UI) == 0);
+	}
+	/* Redrawn from the picture: PIC again, even under a caller's UI scope
+	 * (the erase of a rubber band). */
+	pj_class_push(PJ_CLASS_UI);
+	rect_zoom_it(0, 0, 4, 4);
+	pj_class_pop();
+	mu_check(wrong_class(r.x, r.y, 4 * s, 4 * s, PJ_CLASS_PIC) == 0);
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+	close_zwinmenu();
+}
+
+MU_TEST(class_push_default_keeps_a_callers_scope)
+{
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+	pj_class_push_default(PJ_CLASS_UI);
+	mu_check(pj_class_current() == PJ_CLASS_UI);
+	pj_class_pop();
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+	pj_class_push(PJ_CLASS_UI);
+	pj_class_push_default(PJ_CLASS_PIC);
+	mu_check(pj_class_current() == PJ_CLASS_UI);
+	pj_class_push(PJ_CLASS_PIC); /* an explicit push still wins */
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+	pj_class_pop();
+	pj_class_pop();
+	mu_check(pj_class_current() == PJ_CLASS_UI);
+	pj_class_pop();
+	mu_check(pj_class_current() == PJ_CLASS_PIC);
+}
+
 MU_TEST_SUITE(ui_class_suite)
 {
 	MU_SUITE_CONFIGURE(NULL, &teardown);
@@ -966,6 +1429,15 @@ MU_TEST_SUITE(ui_class_suite)
 	MU_RUN_TEST(mc_legacy_indices_plain_closest_when_distinct);
 	MU_RUN_TEST(mc_legacy_indices_forced_unique_when_not_distinct);
 	MU_RUN_TEST(one_palette_keeps_slots_251_255_for_picture_colours);
+	MU_RUN_TEST(mini_palette_swatches_present_picture_colours_250_to_255);
+	MU_RUN_TEST(palette_editor_cells_present_picture_colours_250_to_255);
+	MU_RUN_TEST(cluster_box_presents_picture_colours);
+	MU_RUN_TEST(inkwell_and_current_colour_box_present_picture_colours);
+	MU_RUN_TEST(swatch_frame_stays_ui_class);
+	MU_RUN_TEST(colour_grid_presents_picture_colours_250_to_255);
+	MU_RUN_TEST(browse_thumbnails_are_pic_class);
+	MU_RUN_TEST(zoom_window_picture_area_is_pic_class_and_its_title_ui_class);
+	MU_RUN_TEST(class_push_default_keeps_a_callers_scope);
 }
 
 int main(void)
