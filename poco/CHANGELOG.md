@@ -758,3 +758,8 @@ Changes made in each Poco version...
                     > A call to a variadic Poco function pops exactly what it
                       pushed: each variadic argument counted the size of the
                       argument before it, so v(1, 2, 3.0) left stack behind.
+                    > A constant operand C never evaluates may be one that
+                      cannot be evaluated: int g = 0 ? 1 / 0 : 2;, 0 && 1 / 0
+                      and 1 || 1 / 0 compile.  An evaluated one is still an
+                      error where a constant is required, and in other code
+                      runs as written (a run-time divide by zero).

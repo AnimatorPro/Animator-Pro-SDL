@@ -1,6 +1,7 @@
-# Compile each ?: misuse in errors/ and require a failed run whose output
-# names the expected diagnostic.  A single test covers a group of cases so a
-# missing fixture or an unexpected success is reported with the case name.
+# Compile each ?: misuse, or constant that cannot be evaluated, in errors/ and
+# require a failed run whose output names the expected diagnostic.  A single
+# test covers a group of cases so a missing fixture or an unexpected success is
+# reported with the case name.
 #
 #   cmake -DPOCO_EXECUTABLE=<poco> -DCASE_DIR=<dir> -DGROUP=<group> -P <this>
 
@@ -26,6 +27,17 @@ elseif(GROUP STREQUAL "lvalue")
         "not_lvalue_address.poc@Error in not_lvalue_address.poc near line 9"
         "not_lvalue_increment.poc@Error in not_lvalue_increment.poc near line 8"
         "not_lvalue_pre_increment.poc@Error in not_lvalue_pre_increment.poc near line 8")
+elseif(GROUP STREQUAL "constant")
+    set(cases
+        "constant_enum_divide_by_zero.poc@cannot evaluate constant expression"
+        "constant_array_size_divide_by_zero.poc@cannot evaluate constant expression"
+        "constant_case_divide_by_zero.poc@cannot evaluate constant expression"
+        "constant_selected_arm_divide_by_zero.poc@cannot evaluate constant expression"
+        "constant_evaluated_operand_divide_by_zero.poc@cannot evaluate constant expression")
+elseif(GROUP STREQUAL "runtime")
+    # These compile, as in C, and stop at run time with the message given.
+    set(cases
+        "runtime_divide_by_zero.poc@Attempt to divide by zero near line 5 of runtime_divide_by_zero.poc")
 else()
     message(FATAL_ERROR "unknown GROUP '${GROUP}'")
 endif()
@@ -49,8 +61,10 @@ foreach(case IN LISTS cases)
         TIMEOUT 10)
     set(all "${out}${err}")
     if(result EQUAL 0)
-        list(APPEND failures "${file}: compiled and ran; expected a compile error")
-    elseif(NOT all MATCHES "Error in ${file}")
+        list(APPEND failures "${file}: compiled and ran; expected an error")
+    elseif(GROUP STREQUAL "runtime" AND all MATCHES "Error in ${file}")
+        list(APPEND failures "${file}: a compile error; expected a run-time error: ${all}")
+    elseif(NOT GROUP STREQUAL "runtime" AND NOT all MATCHES "Error in ${file}")
         list(APPEND failures "${file}: no compile error reported (exit ${result}): ${all}")
     elseif(NOT all MATCHES "${expected}")
         list(APPEND failures "${file}: expected /${expected}/ in: ${all}")

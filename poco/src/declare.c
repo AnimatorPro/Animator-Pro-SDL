@@ -102,6 +102,7 @@
 #include "pocotype.h"
 #include "struct.h"
 #include "code.h"
+#include "fold.h"
 #include "statemen.h"
 #include "varinit.h"
 #include "postring.h"
@@ -264,7 +265,7 @@ static void array_decl(Poco_cb* pcb, Type_info* ti)
 		pushback_token(&pcb->t);
 		po_init_expframe(pcb, &ef);
 		po_get_expression(pcb, &ef);
-		if (!ef.pure_const) {
+		if (!ef.pure_const && po_need_foldable(pcb, &ef)) {
 			po_say_fatal(pcb, "expecting constant expression for array dimension.");
 		}
 		PO_CHECK_ABORT_VOID(pcb);

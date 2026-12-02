@@ -657,6 +657,7 @@ static PO_NOINLINE void get_address(Poco_cb* pcb, Exp_frame* e)
 	po_append_type(pcb, &e->ctc, TYPE_POINTER, 0, NULL);
 	po_concatenate_code(pcb, &e->ecd, &ex->left);
 	e->pure_const &= ex->pure_const;
+	e->fold_failed |= ex->fold_failed;
 	clear_code_buf(pcb, &e->left);
 OUT:
 	po_dispose_expframe(pcb, ex);
@@ -826,6 +827,7 @@ static void make_assign(Poco_cb* pcb, Exp_frame* e, Exp_frame* val_exp, Symbol* 
 		e->includes_assignment += val_exp->includes_assignment;
 		e->includes_function += val_exp->includes_function;
 		e->pure_const &= val_exp->pure_const;
+		e->fold_failed |= val_exp->fold_failed;
 		return;
 	}
 	po_concatenate_code(pcb, &e->ecd, &val_exp->ecd);
@@ -835,6 +837,7 @@ static void make_assign(Poco_cb* pcb, Exp_frame* e, Exp_frame* val_exp, Symbol* 
 	e->includes_assignment += val_exp->includes_assignment;
 	e->includes_function += val_exp->includes_function;
 	e->pure_const &= val_exp->pure_const;
+	e->fold_failed |= val_exp->fold_failed;
 }
 
 /*****************************************************************************
@@ -860,7 +863,7 @@ PO_NOINLINE bool po_assign_after_equals(Poco_cb* pcb, Exp_frame* e, Symbol* var,
 	po_get_expression(pcb, &val_eee);
 
 	if (must_be_init_constant) {
-		if (!val_eee.pure_const) {
+		if (!val_eee.pure_const && po_need_foldable(pcb, &val_eee)) {
 			if (!po_is_static_init_const(pcb, &val_eee.ecd)) {
 				po_say_fatal(pcb, "constant expression required for static initializer");
 				PO_CHECK_ABORT(pcb, false);
@@ -1156,6 +1159,7 @@ static void code_conditional(Poco_cb* pcb, Exp_frame* e, Exp_frame* a, Exp_frame
 		clear_code_buf(pcb, &e->ecd);
 		po_concatenate_code(pcb, &e->ecd, &chosen->ecd);
 		e->pure_const = chosen->pure_const;
+		e->fold_failed = chosen->fold_failed; /* the other arm is never evaluated */
 		e->includes_function = chosen->includes_function;
 		e->includes_assignment = chosen->includes_assignment;
 		return;
@@ -1168,6 +1172,7 @@ static void code_conditional(Poco_cb* pcb, Exp_frame* e, Exp_frame* a, Exp_frame
 	po_concatenate_code(pcb, &e->ecd, &b->ecd);
 	po_int_fixup(&e->ecd, to_end, po_cbuf_code_size(&e->ecd) - to_end);
 	e->pure_const = false;
+	e->fold_failed |= a->fold_failed | b->fold_failed;
 	e->includes_function += a->includes_function + b->includes_function;
 	e->includes_assignment += a->includes_assignment + b->includes_assignment;
 }

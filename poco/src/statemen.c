@@ -45,6 +45,7 @@
 #include "pocmemry.h"
 #include "pocotype.h"
 #include "declare.h"
+#include "fold.h"
 #include "trace.h"
 #include "postring.h"
 
@@ -435,7 +436,9 @@ static void get_case_after(Poco_cb* pcb, Poco_frame* pf, Loop_frame* lf)
 	po_init_expframe(pcb, &ef);
 	po_get_expression(pcb, &ef);
 	if (!ef.pure_const) {
-		po_say_fatal(pcb, "value for case must be a constant expression");
+		if (po_need_foldable(pcb, &ef)) {
+			po_say_fatal(pcb, "value for case must be a constant expression");
+		}
 		PO_CHECK_ABORT_VOID(pcb);
 		goto OUT;
 	}

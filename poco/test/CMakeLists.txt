@@ -1199,7 +1199,8 @@ foreach(POCO_COND_CASE
         "conditional_constant_condition_folds_and_works_in_static_initializers|constant_condition.poc"
         "preprocessor_if_accepts_the_conditional_operator|preprocessor_if.poc"
         "conditional_in_if_while_for_and_return|in_if_while_for_and_return.poc"
-        "constant_int_expressions_keep_every_bit|constant_int_wider_than_a_byte.poc")
+        "constant_int_expressions_keep_every_bit|constant_int_wider_than_a_byte.poc"
+        "unevaluated_constant_operands_fold_quietly|unevaluated_operands_fold_quietly.poc")
     string(REPLACE "|" ";" POCO_COND_PARTS "${POCO_COND_CASE}")
     list(GET POCO_COND_PARTS 0 POCO_COND_NAME)
     list(GET POCO_COND_PARTS 1 POCO_COND_FILE)
@@ -1217,7 +1218,9 @@ foreach(POCO_COND_CASE
 endforeach()
 foreach(POCO_COND_GROUP
         "conditional_incompatible_arms_are_a_compile_error|incompatible"
-        "conditional_result_is_not_an_lvalue|lvalue")
+        "conditional_result_is_not_an_lvalue|lvalue"
+        "evaluated_constant_operands_that_cannot_be_evaluated_are_errors|constant"
+        "evaluated_constant_division_by_zero_in_code_fails_at_run_time|runtime")
     string(REPLACE "|" ";" POCO_COND_PARTS "${POCO_COND_GROUP}")
     list(GET POCO_COND_PARTS 0 POCO_COND_NAME)
     list(GET POCO_COND_PARTS 1 POCO_COND_KIND)

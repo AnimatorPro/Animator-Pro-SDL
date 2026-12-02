@@ -127,6 +127,7 @@ static void cat_exp(Poco_cb* pcb, Exp_frame* dest, Exp_frame* tail, short copy_t
 	po_concatenate_code(pcb, &(dest->ecd), &(tail->ecd));
 
 	dest->pure_const &= tail->pure_const;
+	dest->fold_failed |= tail->fold_failed;
 	dest->includes_function += tail->includes_function;
 	dest->includes_assignment += tail->includes_assignment;
 	dest->left_complex += tail->left_complex;
@@ -169,6 +170,7 @@ static void code_logical(Poco_cb* pcb, Exp_frame* left, Exp_frame* right, bool i
 		PO_CHECK_ABORT_VOID(pcb);
 		clear_code_buf(pcb, &left->ecd);
 		if ((lval != 0) == (decided != 0)) {
+			/* right is never evaluated: drop it, even one that cannot be */
 			po_code_int(pcb, &left->ecd, OP_ICON, decided);
 			return;
 		}

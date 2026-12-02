@@ -1,0 +1,6 @@
+/* An array size C evaluates: 1 / 0 cannot be. */
+int a[1 / 0];
+
+main()
+{
+}
