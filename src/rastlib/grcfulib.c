@@ -519,7 +519,10 @@ NEXTY:
 				goto NEXTY;
 			}
 		}
-		spixel = pj__get_dot(src, x0, y0);
+		if (dots > 0) { /* the next pixel, if one is wanted: the last step
+						 * can go past the source */
+			spixel = pj__get_dot(src, x0, y0);
+		}
 		didx = false;
 	}
 }
