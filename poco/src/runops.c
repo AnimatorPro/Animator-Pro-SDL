@@ -1386,12 +1386,14 @@ PO_STEP_HANDLER po_step_bitwise(PoRunState* st, int op)
 		case OP_ILSHIFT:
 			st->acc->ret.inty = st->stack->inty;
 			st->stack = OPTR(st->stack, sizeof(st->stack->inty));
-			st->stack->inty <<= st->acc->ret.inty;
+			/* shifted as unsigned: the bits a C compiler gives, without the
+			 * undefined behaviour of shifting into or out of the sign bit */
+			st->stack->inty = (int)((unsigned int)st->stack->inty << st->acc->ret.inty);
 			return PO_STEP_NEXT;
 		case OP_LLSHIFT:
 			st->acc->ret.l = st->stack->l;
 			st->stack = OPTR(st->stack, sizeof(st->stack->l));
-			st->stack->l <<= st->acc->ret.l;
+			st->stack->l = (long)((unsigned long)st->stack->l << st->acc->ret.l);
 			return PO_STEP_NEXT;
 
 			/*----------------------------------------------------------------------------
