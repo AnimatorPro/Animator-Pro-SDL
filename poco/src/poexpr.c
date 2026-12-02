@@ -1059,7 +1059,8 @@ static bool is_null_pointer_constant(Exp_frame* e)
  * type and a void pointer makes the result a void pointer; two void arms
  * give void.  anything else is a compile error naming both types.
  ****************************************************************************/
-static void unify_conditional_arms(Poco_cb* pcb, Exp_frame* a, Exp_frame* b, Type_info* result)
+static PO_NOINLINE void unify_conditional_arms(Poco_cb* pcb, Exp_frame* a, Exp_frame* b,
+											   Type_info* result)
 {
 	TypeComp da_comp[MAX_TYPE_COMPS], db_comp[MAX_TYPE_COMPS];
 	Pt_long da_dims[MAX_TYPE_COMPS], db_dims[MAX_TYPE_COMPS];
@@ -1140,7 +1141,9 @@ static void unify_conditional_arms(Poco_cb* pcb, Exp_frame* a, Exp_frame* b, Typ
  * and type-checked but none of its code is kept, so the result is constant
  * whenever the selected arm is.  the result is never an lvalue.
  ****************************************************************************/
-static void code_conditional(Poco_cb* pcb, Exp_frame* e, Exp_frame* a, Exp_frame* b)
+/* (not inlined, nor is unify_conditional_arms(): their locals would join
+ * get_conditional_operands()' frame at every level of a ?: chain) */
+static PO_NOINLINE void code_conditional(Poco_cb* pcb, Exp_frame* e, Exp_frame* a, Exp_frame* b)
 {
 	Exp_frame* chosen = NULL;
 	long skip, to_end;

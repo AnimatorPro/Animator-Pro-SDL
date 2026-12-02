@@ -164,7 +164,8 @@ endforeach()
 # Every recursive construct has an explicit depth limit (PO_MAX_*_NESTING in
 # poco_limits.h), the same in every build: scripts nested to a limit compile,
 # one level more is refused naming the construct, the refusal is an error and
-# not a crash, and a compile at every limit fits a 512 KB thread stack.
+# not a crash, and a compile at every limit fits a 512 KB thread stack, as does
+# the deepest nesting of all of them together that the combined limit allows.
 add_executable(poco_nesting_limits nesting/nesting_limits.c)
 target_include_directories(poco_nesting_limits PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src")
 target_link_libraries(poco_nesting_limits PRIVATE Poco::poco Threads::Threads)
@@ -175,6 +176,7 @@ foreach(_case
         "same-in-every-build=poco_nesting_limits_are_the_same_in_every_build"
         "five-parens=poco_five_nested_parens_compile_in_an_optimised_build"
         "stack-512k=poco_nesting_at_every_limit_fits_a_512k_thread_stack"
+        "combined-stack-512k=poco_combined_nesting_fits_a_512k_thread_stack"
         "reports-construct=poco_nesting_over_the_limit_reports_the_construct")
     string(REPLACE "=" ";" _case "${_case}")
     list(GET _case 0 _limits_mode)

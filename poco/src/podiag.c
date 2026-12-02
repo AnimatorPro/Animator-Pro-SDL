@@ -142,31 +142,42 @@ void po_say_internal(Poco_cb* pcb, const char* fmt, ...)
 typedef struct nesting_limit {
 	int limit;
 	const char* message;
+	long cost; /* what one level adds to pcb->nesting_cost (poco_limits.h) */
 } Nesting_limit;
 
 static const Nesting_limit nesting_limits[PO_NEST_COUNT] = {
 	[PO_NEST_STATEMENT] = {PO_MAX_STATEMENT_NESTING,
-						   "stack overflow (statements too deeply nested): the limit is %d"},
+						   "stack overflow (statements too deeply nested): the limit is %d",
+						   PO_NEST_COST_STATEMENT},
 	[PO_NEST_EXPRESSION] = {PO_MAX_EXPRESSION_NESTING,
 							"expression too deeply nested: the limit is %d levels of parentheses, "
-							"calls, subscripts and assignments"},
-	[PO_NEST_UNARY] = {PO_MAX_UNARY_NESTING, "unary operators too deeply nested: the limit is %d"},
+							"calls, subscripts and assignments",
+							PO_NEST_COST_EXPRESSION},
+	[PO_NEST_UNARY] = {PO_MAX_UNARY_NESTING, "unary operators too deeply nested: the limit is %d",
+					   PO_NEST_COST_UNARY},
 	[PO_NEST_CONDITIONAL] = {PO_MAX_CONDITIONAL_NESTING,
-							 "?: operators too deeply nested: the limit is %d"},
+							 "?: operators too deeply nested: the limit is %d", PO_NEST_COST_CONDITIONAL},
 	[PO_NEST_DECLARATOR] = {PO_MAX_DECLARATOR_NESTING,
-							"declarator too deeply nested: the limit is %d"},
+							"declarator too deeply nested: the limit is %d", PO_NEST_COST_DECLARATOR},
 	[PO_NEST_STRUCT] = {PO_MAX_STRUCT_NESTING,
-						"struct/union definitions too deeply nested: the limit is %d"},
+						"struct/union definitions too deeply nested: the limit is %d",
+						PO_NEST_COST_STRUCT},
 	[PO_NEST_INITIALIZER] = {PO_MAX_INITIALIZER_NESTING,
-							 "initializer too deeply nested: the limit is %d"},
+							 "initializer too deeply nested: the limit is %d", PO_NEST_COST_INITIALIZER},
 	[PO_NEST_PP_EXPRESSION] = {PO_MAX_PP_EXPRESSION_NESTING,
-							   "#if expression too deeply nested: the limit is %d"},
+							   "#if expression too deeply nested: the limit is %d",
+							   PO_NEST_COST_PP_EXPRESSION},
 };
+
+static const char combined_message[] =
+	"nesting too deep: statements, expressions, declarations and #if nested inside one "
+	"another pass the compiler's combined limit";
 
 /*****************************************************************************
  * go one level deeper into a counted construct.  returns false, having
  * reported the error and aborted the compile, when that would pass the
- * construct's limit (or when the compile has already aborted); the caller
+ * construct's limit or the combined cost of everything nested so far
+ * (PO_MAX_NESTING_COST), or when the compile has already aborted; the caller
  * must then not recurse, and must not call po_leave_nesting().
  ****************************************************************************/
 bool po_enter_nesting(Poco_cb* pcb, Po_nesting kind)
@@ -184,7 +195,16 @@ bool po_enter_nesting(Poco_cb* pcb, Po_nesting kind)
 		}
 		return false;
 	}
+	if (pcb->nesting_cost + nl->cost > PO_MAX_NESTING_COST) {
+		if (kind == PO_NEST_PP_EXPRESSION) {
+			pp_say_fatal(pcb, "%s", combined_message);
+		} else {
+			po_say_fatal(pcb, "%s", combined_message);
+		}
+		return false;
+	}
 	pcb->nesting[kind] += 1;
+	pcb->nesting_cost += nl->cost;
 	return true;
 }
 
@@ -194,6 +214,7 @@ bool po_enter_nesting(Poco_cb* pcb, Po_nesting kind)
 void po_leave_nesting(Poco_cb* pcb, Po_nesting kind)
 {
 	pcb->nesting[kind] -= 1;
+	pcb->nesting_cost -= nesting_limits[kind].cost;
 }
 
 /*****************************************************************************
