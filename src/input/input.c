@@ -146,6 +146,50 @@ void pj_clear_quit(void)
 	quit_requested = false;
 }
 
+/* The longest a timed wait sleeps between looks at the screen and the
+ * wait tasks: about a field. */
+#define TIMED_PACE_MILLIS 15
+
+/* Milliseconds from now until clock_1000 (0 if it has passed), at most
+ * TIMED_PACE_MILLIS. */
+static int pace_until(ULONG clock_1000)
+{
+	LONG left = (LONG)(clock_1000 - (ULONG)pj_clock_1000());
+
+	if (left <= 0) {
+		return 0;
+	}
+	return left < TIMED_PACE_MILLIS ? (int)left : TIMED_PACE_MILLIS;
+}
+
+/* The sync of a timed wait that ends at clock_1000: present what changed;
+ * when nothing was presented, wait until then (or a pace) for input to
+ * arrive, or, when input is not read (a macro plays it, or the caller
+ * does not poll), just sleep. */
+static void timed_sync(ULONG clock_1000, bool polling)
+{
+	bool pending = pj_present_pending();
+	int millis;
+
+	mwaits();
+	if (pending && !pj_present_pending()) {
+		return; /* presented */
+	}
+	if ((millis = pace_until(clock_1000)) <= 0) {
+		return;
+	}
+#ifdef INPUT_MACROS
+	if (icb.macro_mode == USE_MACRO) {
+		polling = false;
+	}
+#endif /* INPUT_MACROS */
+	if (polling) {
+		pj_wait_input_event(millis);
+	} else {
+		pj_sleep_millis(millis);
+	}
+}
+
 /* pause for a couple of milliseconds */
 void wait_millis(int millis)
 {
@@ -153,10 +197,10 @@ void wait_millis(int millis)
 
 	l = pj_clock_1000() + millis;
 	for (;;) {
-		if (pj_clock_1000() >= l) {
+		if ((LONG)(pj_clock_1000() - l) >= 0) {
 			break;
 		}
-		mwaits();
+		timed_sync(l, false);
 	}
 }
 
@@ -728,6 +772,32 @@ void mac_wait_input(ULONG waitflags, ULONG recflags)
 	icb.recflags = ANY_INPUT;
 }
 
+/* One field of a field-counted wait, ending at *field_end: present and
+ * wait as timed_sync does.  True when the field is over (*field_end is
+ * then the next one's end).  While a macro plays, a field is a poll, as
+ * it always was, so the polls stay in step with the recording. */
+static bool field_sync(ULONG* field_end)
+{
+	ULONG now;
+
+#ifdef INPUT_MACROS
+	if (icb.macro_mode == USE_MACRO) {
+		mwaits();
+		return true;
+	}
+#endif /* INPUT_MACROS */
+	timed_sync(*field_end, true);
+	now = (ULONG)pj_clock_1000();
+	if ((LONG)(now - *field_end) < 0) {
+		return false;
+	}
+	*field_end += icb.clocks_per_field;
+	if ((LONG)(now - *field_end) >= 0) {
+		*field_end = now + icb.clocks_per_field; /* fell behind: no catching up */
+	}
+	return true;
+}
+
 /* recflags will force these items to be recorded in the macro even if timed
  * out, flags are what will satisfy the wait without a timeout,
  * if waitflags are statisfied macro will be recorded at least.
@@ -738,6 +808,7 @@ Errcode mac_vsync_wait_input(ULONG waitflags, ULONG recflags, SHORT fields)
 	bool do_cursor;
 	SHORT omposx;
 	SHORT omposy;
+	ULONG field_end;
 
 	omposx = icb.sx;
 	omposy = icb.sy;
@@ -750,9 +821,9 @@ Errcode mac_vsync_wait_input(ULONG waitflags, ULONG recflags, SHORT fields)
 	}
 
 	icb.waithit = waitflags;
+	field_end = (ULONG)pj_clock_1000() + icb.clocks_per_field;
 	for (;;) {
-		mwaits();
-		if (--fields < 1) {
+		if (field_sync(&field_end) && --fields < 1) {
 			/* set mouse position to old mouse mouse position, this
 			 * will force the poller to set the MMOVE flag and record
 			 * a macro if that is in recflags.
@@ -849,14 +920,13 @@ static Errcode _wait_timeout(ULONG timeout_1000)
 		timeout_1000 -= (ULONG)(t - lt);
 		lt = t;
 
-		/* use vsync if time is > one field */
-		if (timeout_1000 > icb.clocks_per_field) {
-			mwaits();
-		} else if (timeout_1000 > 0x0f) {
-			/* busy wait on 62nd of a sec not synced to beam */
-			t &= ~(0x0f);
-			while (t == (~(0xf) & pj_clock_1000()));
-		}
+		/* present, then wait for input (or, between a macro's polls,
+		 * sleep) until the timeout */
+#ifdef INPUT_MACROS
+		timed_sync(t + timeout_1000, !used_one_macro);
+#else
+		timed_sync(t + timeout_1000, true);
+#endif /* INPUT_MACROS */
 	}
 
 	HIDECURSOR();

@@ -40,6 +40,9 @@ void pj_sdl_flip_window_surface(pj_sdl_compose_func compose);
 /* For tests: fn(data) runs after every present (NULL: none). */
 void pj_sdl_set_present_hook(void (*fn)(void* data), void* data);
 
+/* For tests: fn() is pj_clock_1000 instead (NULL: SDL's millisecond clock). */
+void pj_sdl_set_clock_hook(long (*fn)(void));
+
 /* Whether SDL runs on a driver with no display (dummy, offscreen). */
 bool pj_sdl_headless(void);
 

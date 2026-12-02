@@ -206,8 +206,18 @@ const char* pj_sdl_preferences_path()
 /*--------------------------------------------------------------
  * This is used all over.
  *--------------------------------------------------------------*/
+static long (*clock_hook)(void);
+
+void pj_sdl_set_clock_hook(long (*fn)(void))
+{
+	clock_hook = fn;
+}
+
 long pj_clock_1000()
 {
+	if (clock_hook != NULL) {
+		return clock_hook();
+	}
 	return (long)SDL_GetTicks();
 }
 

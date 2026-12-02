@@ -140,6 +140,15 @@ void pj_wait_input_event(int millis)
 	}
 }
 
+void pj_sleep_millis(int millis)
+{
+	if (input_wait_hook != NULL) {
+		input_wait_hook(millis);
+	} else {
+		SDL_Delay((Uint32)millis);
+	}
+}
+
 /*--------------------------------------------------------------*/
 /* sdl_idr_library.                                             */
 /*--------------------------------------------------------------*/
