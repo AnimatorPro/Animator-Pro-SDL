@@ -1081,13 +1081,13 @@ static int po_Qscroll(int* choice_ix, char** items, int icount, int* ipos, char*
 	char* btexts[3];
 	char** usebtexts;
 	short ipo = -1;
-	int ret;
+	int ret = Success;
 	int maxchars;
 	bool mouse_was_on;
 	void* use_info_btn;  // lazy, lazy
 
 	if (choice_ix == NULL) {
-		builtin_err = Err_null_ref;
+		ret = builtin_err = Err_null_ref;
 		goto OUT;
 	}
 
@@ -1095,7 +1095,7 @@ static int po_Qscroll(int* choice_ix, char** items, int icount, int* ipos, char*
 		header = "";
 	}
 
-	if ((builtin_err = strarr_to_names(items, icount, &nlist)) < Success) {
+	if ((ret = builtin_err = strarr_to_names(items, icount, &nlist)) < Success) {
 		goto OUT;
 	}
 	maxchars = longest_name(nlist) + 1;
@@ -1115,7 +1115,7 @@ static int po_Qscroll(int* choice_ix, char** items, int icount, int* ipos, char*
 		usebtexts = btexts;
 		if ((NULL == (btexts[0] = po_array_str(button_texts, 0))) ||
 			(NULL == (btexts[2] = po_array_str(button_texts, 2)))) {
-			builtin_err = Err_null_ref;
+			ret = builtin_err = Err_null_ref;
 			goto OUT;
 		}
 		if (NULL == (btexts[1] = po_array_str(button_texts, 1))) {
@@ -1123,7 +1123,8 @@ static int po_Qscroll(int* choice_ix, char** items, int icount, int* ipos, char*
 		}
 	}
 
-	if (*btexts[1] == '\0') {
+	/* the info button is the middle of the script's button texts, if any */
+	if (usebtexts == NULL || *btexts[1] == '\0') {
 		use_info_btn = NULL;
 	} else {
 		use_info_btn = remember_info_btn;
@@ -1137,7 +1138,7 @@ static int po_Qscroll(int* choice_ix, char** items, int icount, int* ipos, char*
 		hide_mouse();
 	}
 
-	*choice_ix = ipo = slist_ix(nlist, lastsel);
+	*choice_ix = ipo = (lastsel == NULL) ? -1 : slist_ix(nlist, lastsel);
 
 	if (ret >= Success) {
 		ret = lastbtn;

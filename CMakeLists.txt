@@ -79,10 +79,22 @@ if (UNIX)
 		-Wno-deprecated-declarations
 		-Wno-incompatible-pointer-types
 		-Wno-address-of-packed-member
-		-Wno-sometimes-uninitialized
 		-Wno-format-security
 		-Wno-null-pointer-subtraction
 	)
+endif()
+
+# A variable read on a path that never set it is a bug: keep clang's
+# -Wsometimes-uninitialized on wherever the compiler has it, and an error on
+# Apple, where the test suite builds every file.
+include(CheckCCompilerFlag)
+check_c_compiler_flag(-Wsometimes-uninitialized HAVE_WSOMETIMES_UNINITIALIZED)
+if (HAVE_WSOMETIMES_UNINITIALIZED)
+	if (APPLE)
+		add_compile_options($<$<COMPILE_LANGUAGE:C>:-Werror=sometimes-uninitialized>)
+	else()
+		add_compile_options($<$<COMPILE_LANGUAGE:C>:-Wsometimes-uninitialized>)
+	endif()
 endif()
 
 if (APPLE)

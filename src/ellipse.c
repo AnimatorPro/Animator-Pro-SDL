@@ -27,8 +27,8 @@ Errcode oval_loop(Poly* poly, Pixel color, int* pxrad, int* pyrad, int* ptheta)
 	SHORT diam;
 	Short_xy cent;
 	Marqihdr mh;
-	int theta_offset;
-	int xrad, yrad;
+	int theta_offset = 0;
+	int xrad = 0, yrad = 0;
 
 
 	if ((err = rub_circle_diagonal(&cent, &diam, color)) < 0) {

@@ -153,7 +153,11 @@ Errcode make1_flicel(char* tempname, char* fliname, Flicel** pfcel, Rcel* rc)
 
 	err = create_celfli_start(tempname, fliname, pfcel, rc);
 	if (err < Success) {
-		goto error;
+		/* it freed the cel and deleted fliname; the rcel is still the caller's */
+		if (tempname) {
+			pj_delete(tempname);
+		}
+		return err;
 	}
 
 	fc = *pfcel;

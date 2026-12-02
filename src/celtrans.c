@@ -258,14 +258,14 @@ void vrotate_cel(int toolmode)
 		return;
 	}
 	get_fcelpos(thecel, &pos0);
+	theta1 = thecel->cd.rotang;
+	cent1 = thecel->cd.cent;
 
 	if (!toolmode) {
 		save_undo();
 		if ((err = draw_flicel(thecel, DRAW_FIRST, NEW_CFIT)) < 0) {
 			goto error;
 		}
-		theta1 = thecel->cd.rotang;
-		cent1 = thecel->cd.cent;
 	}
 
 	dtheta.x = dtheta.y = 0;

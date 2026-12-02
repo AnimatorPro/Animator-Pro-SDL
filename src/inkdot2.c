@@ -126,7 +126,7 @@ Pixel glr_dot(const Ink* inky, SHORT x, SHORT y)
 /*********** crystalize ink stuff ***************/
 Pixel cry_dot(const Ink* inky, SHORT x, SHORT y)
 {
-	Pixel odot;
+	Pixel odot = 0;
 	int extras;
 	(void)inky;
 
