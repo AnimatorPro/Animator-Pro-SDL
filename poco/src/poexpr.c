@@ -199,6 +199,11 @@ void po_coerce_to_boolean(Poco_cb* pcb, Exp_frame* e)
 {
 	switch (e->ctc.ido_type) {
 		case IDO_INT:
+			/* a char or short is already an int on the stack: only its
+			 * type changes, so !c, c && d and c || d are ints */
+			if (e->ctc.comp_count == 1 && e->ctc.comp[0] != TYPE_INT) {
+				po_set_base_type(pcb, &e->ctc, TYPE_INT, 0, NULL);
+			}
 			return;
 		case IDO_LONG:
 			po_code_long(pcb, &e->ecd, OP_LCON, 0L);

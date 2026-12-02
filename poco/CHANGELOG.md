@@ -775,7 +775,8 @@ Changes made in each Poco version...
                       usual arithmetic conversions pick the wider operand's
                       type, a shift has its promoted left operand's type (an
                       int shifted by a long count stays an int), and -c, ~c
-                      and +c are ints.  Values were already computed as ints.
+                      and +c are ints, as are !c, c && d and c || d.  Values
+                      were already computed as ints.
                     > Constructs nested inside one another have a combined
                       limit (PO_MAX_NESTING_COST), so that every construct at
                       its own limit at once is refused rather than
