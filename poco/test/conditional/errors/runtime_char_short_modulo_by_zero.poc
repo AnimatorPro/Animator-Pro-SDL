@@ -1,0 +1,8 @@
+/* char and short are promoted to int: x % 0 stops as for an int. */
+main()
+{
+	char c = 7;
+	short s = 0;
+
+	printf("%d\n", c % s);
+}
