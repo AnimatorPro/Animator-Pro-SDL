@@ -769,3 +769,10 @@ Changes made in each Poco version...
                       does; it trapped the host on x86 and gave x on arm64.
                       INT_MIN / -1 and INT_MIN % -1 (and the long forms) give
                       the wrapped quotient and 0 instead of trapping on x86.
+                    > Arithmetic operators give C's result types: char and
+                      short operands are promoted to int (sizeof(c + c) is
+                      sizeof(int), and int + char is no longer a char), the
+                      usual arithmetic conversions pick the wider operand's
+                      type, a shift has its promoted left operand's type (an
+                      int shifted by a long count stays an int), and -c, ~c
+                      and +c are ints.  Values were already computed as ints.

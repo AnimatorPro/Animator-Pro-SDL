@@ -734,6 +734,8 @@ static PO_NOINLINE void get_prefix_expression(Poco_cb* pcb, Exp_frame* e, SHORT 
 		po_code_op(pcb, &e->ecd, op_group[t1]);
 		po_fold_const(pcb, e);
 	}
+	/* -c, ~c and +c are ints, as in C */
+	po_promote_integer(pcb, &e->ctc);
 	clear_code_buf(pcb, &e->left);
 }
 
