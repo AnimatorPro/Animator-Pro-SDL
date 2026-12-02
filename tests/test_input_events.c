@@ -12,6 +12,7 @@
 #include "input.h"
 #include "jimk.h"
 #include "pj_sdl.h"
+#include "present.h"
 #include "undo_fixture.h"
 
 static void test_setup(void)
@@ -156,9 +157,13 @@ static void use_fake_clock(bool on)
 		waits = 0;
 		pj_sdl_set_clock_hook(fake_clock);
 		pj_set_input_wait_hook(fake_wait);
+		pj_sdl_set_delay_hook(fake_wait);
 	} else {
 		pj_sdl_set_clock_hook(NULL);
 		pj_set_input_wait_hook(NULL);
+		pj_sdl_set_delay_hook(NULL);
+		pj_sdl_set_present_interval(-1);
+		pj_sdl_set_present_hook(NULL, NULL);
 	}
 }
 
@@ -258,6 +263,59 @@ MU_TEST(vsync_wait_input_returns_when_the_input_comes)
 	mu_check(fake_ms < 1000 + 10 * 15);
 }
 
+/* ---- presents keep to the display's refresh ---- */
+
+#define MAX_PRESENTS 8
+static int presents_seen;
+static long present_at[MAX_PRESENTS];
+
+static void count_present(void* data)
+{
+	(void)data;
+	if (presents_seen < MAX_PRESENTS) {
+		present_at[presents_seen] = fake_ms;
+	}
+	presents_seen++;
+}
+
+/* Something new to show at every sync, faster than the display: each sync
+ * still presents (none is dropped), but a refresh interval apart; after a
+ * pause the next present does not wait. */
+MU_TEST(presents_are_held_to_the_refresh_interval)
+{
+	int i, waits_before;
+
+	mu_check(undo_fixture_init(1) >= 0);
+	use_fake_clock(true);
+	pj_sdl_set_present_interval(15);
+	presents_seen = 0;
+	pj_sdl_set_present_hook(count_present, NULL);
+	for (i = 0; i < 4; i++) {
+		pj_present_invalidate();
+		wait_sync();
+	}
+	mu_assert_int_eq(4, presents_seen);
+	for (i = 1; i < 4; i++) {
+		mu_check(present_at[i] - present_at[i - 1] >= 15);
+	}
+	mu_check(present_at[3] - present_at[0] < 3 * 15 + 3);
+	fake_ms += 100;
+	waits_before = waits;
+	pj_present_invalidate();
+	wait_sync();
+	use_fake_clock(false);
+	mu_assert_int_eq(5, presents_seen);
+	mu_assert_int_eq(waits_before, waits);
+}
+
+/* Headless there is no display: presents are not held back. */
+MU_TEST(headless_presents_have_no_interval)
+{
+	mu_check(undo_fixture_init(1) >= 0);
+	pj_sdl_set_present_interval(-1);
+	mu_assert_int_eq(0, pj_sdl_present_interval());
+}
+
 MU_TEST_SUITE(input_events_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -270,6 +328,8 @@ MU_TEST_SUITE(input_events_suite)
 	MU_RUN_TEST(wait_til_waits_until_the_time_without_spinning);
 	MU_RUN_TEST(vsync_wait_input_fields_take_their_time);
 	MU_RUN_TEST(vsync_wait_input_returns_when_the_input_comes);
+	MU_RUN_TEST(presents_are_held_to_the_refresh_interval);
+	MU_RUN_TEST(headless_presents_have_no_interval);
 }
 
 int main(void)
