@@ -1524,14 +1524,22 @@ static bool ink_refused(void)
 /* Poly, Curve and Shape save their shape to poly_name, in the view's
  * coordinates here.  The user's shape (Use Last Poly, Edit Poly, Save
  * Polygon) is kept aside for the stroke and put back after it, and a
- * shape the stroke left where there was none is removed. */
+ * shape the stroke left where there was none is removed.  If it cannot be
+ * put back (pj_copyfile reports why), the kept copy stays, and the next
+ * stroke tries again before keeping anything. */
 static char poly_kept_name[] = "=:AATEMP3D.PLY";
 
 typedef enum { POLY_NONE, POLY_KEPT, POLY_UNTOUCHED } Poly_keep;
 
 static Poly_keep keep_poly(void)
 {
-	pj_delete(poly_kept_name);
+	if (pj_exists(poly_kept_name)) {
+		/* the last put-back failed: the user's shape is the kept one */
+		if (pj_copyfile(poly_kept_name, poly_name) < Success) {
+			return POLY_UNTOUCHED;
+		}
+		pj_delete(poly_kept_name);
+	}
 	if (!pj_exists(poly_name)) {
 		return POLY_NONE;
 	}
@@ -1543,8 +1551,9 @@ static void restore_poly(Poly_keep kept)
 {
 	switch (kept) {
 		case POLY_KEPT:
-			pj_copyfile(poly_kept_name, poly_name);
-			pj_delete(poly_kept_name);
+			if (pj_copyfile(poly_kept_name, poly_name) >= Success) {
+				pj_delete(poly_kept_name);
+			}
 			break;
 		case POLY_NONE:
 			pj_delete(poly_name);

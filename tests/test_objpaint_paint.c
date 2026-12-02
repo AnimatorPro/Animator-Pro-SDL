@@ -35,6 +35,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <SDL3/SDL.h>
 #include <poco/poco.h>
@@ -1997,6 +1999,20 @@ static bool is_user_poly(void)
 	return same;
 }
 
+/* During the stroke, poly_name becomes a directory, so putting the user's
+ * shape back fails. */
+static bool poly_block;
+static char poly_real[2048];
+
+static void probe_block_poly(void)
+{
+	if (poly_block) {
+		pj_real_path(poly_name, poly_real, sizeof(poly_real));
+		unlink(poly_real);
+		mkdir(poly_real, 0700);
+	}
+}
+
 static void body_poly(void)
 {
 	int x[3], y[3], i;
@@ -2015,6 +2031,7 @@ static void body_poly(void)
 	for (i = 0; i < 3; i++) {
 		add_click(x[i], y[i]);
 	}
+	add_step(x[2], y[2], 0, probe_block_poly);
 	add_step(x[2], y[2], MBRIGHT, NULL);
 	add_step(x[2], y[2], 0, NULL);
 	add_step(x[2], y[2], 0, NULL);
@@ -2057,6 +2074,35 @@ MU_TEST(poly_stroke_in_3d_keeps_the_users_poly_file)
 	count_changes(&seen.tex[0], 3, 3, 12, 11, PEN_C, &changed, &wrong);
 	mu_check(changed > 20);
 	mu_check(!pj_exists(poly_name));
+
+	/* the shape cannot be put back: the kept copy stays, and the next
+	 * stroke puts it back first */
+	if (ptool_saved) {
+		vl.ptool = saved_ptool;
+		ptool_saved = false;
+	}
+	undo_cleanup();
+	undo_fixture_cleanup();
+	mu_check(begin());
+	memset(&seen, 0, sizeof(seen));
+	save_user_poly();
+	poly_block = true;
+	run_model(body_poly, SMODE_LAYOUT_PROXY, false);
+	poly_block = false;
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(pj_exists("=:AATEMP3D.PLY"));
+	rmdir(poly_real);
+	mu_check(!pj_exists(poly_name));
+	/* in the same fixture: its temp directory holds the kept copy */
+	if (ptool_saved) {
+		vl.ptool = saved_ptool;
+		ptool_saved = false;
+	}
+	memset(&seen, 0, sizeof(seen));
+	run_model(body_poly, SMODE_LAYOUT_PROXY, false);
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(is_user_poly());
+	mu_check(!pj_exists("=:AATEMP3D.PLY"));
 }
 
 /*----------------------------------------------------------------------------
