@@ -430,6 +430,58 @@ MU_TEST(panel_shows_only_buttons_named_in_the_mu)
 	mu_check(seen.flag[10]);
 }
 
+/* The button with keyboard shortcut key in the tree under b (children
+ * included), or NULL. */
+static Button* find_key(Button* b, int key)
+{
+	for (; b != NULL; b = b->next) {
+		Button* c;
+
+		if (b->key_equiv == key) {
+			return b;
+		}
+		if ((c = find_key(b->children, key)) != NULL) {
+			return c;
+		}
+	}
+	return NULL;
+}
+
+static bool label_is(const Button* b, const char* text)
+{
+	return b != NULL && b->datme != NULL && strcmp((const char*)b->datme, text) == 0;
+}
+
+static void body_stock_buttons(PocoActivation* activation)
+{
+	Button* zoom;
+	Button* b;
+
+	seen.begin = smode_begin(activation);
+	/* the group Zoom heads: Zoom, C, then Palette, and nothing after */
+	zoom = find_key((Button*)smode_menu.mbs, 'z');
+	seen.flag[0] = label_is(zoom, "Zoom");
+	seen.flag[1] = zoom != NULL && label_is(zoom->next, "C");
+	b = zoom != NULL && zoom->next != NULL ? zoom->next->next : NULL;
+	seen.flag[2] = label_is(b, "Palette") && b->feelme != NULL;
+	seen.flag[3] = b != NULL && b->next == NULL; /* no Pan */
+	seen.end = smode_end();
+}
+
+/* Zoom, C and Palette in the stock row: no Pan, which moves the picture
+ * under views it does not redraw. */
+MU_TEST(panel_has_palette_and_no_pan)
+{
+	mu_check(begin());
+	mu_check(run_menu_mode(body_stock_buttons));
+	mu_check(seen.begin == Success);
+	mu_check(seen.flag[0]);
+	mu_check(seen.flag[1]);
+	mu_check(seen.flag[2]);
+	mu_check(seen.flag[3]);
+	mu_check(seen.end == Success);
+}
+
 static void body_toggle(PocoActivation* activation)
 {
 	seen.begin = smode_begin(activation);
@@ -613,6 +665,7 @@ MU_TEST_SUITE(smode_menu_suite)
 	MU_RUN_TEST(modesetchecked_and_modesetdisabled_are_applied_before_the_menu_opens);
 	MU_RUN_TEST(modestring_reads_text_from_the_companion_mu);
 	MU_RUN_TEST(panel_shows_only_buttons_named_in_the_mu);
+	MU_RUN_TEST(panel_has_palette_and_no_pan);
 	MU_RUN_TEST(toggle_button_flips_then_calls_mode_button);
 	MU_RUN_TEST(mode_key_sees_keys_before_header_keys_and_arrows_fall_through);
 	MU_RUN_TEST(play_is_disabled_inside_a_session);

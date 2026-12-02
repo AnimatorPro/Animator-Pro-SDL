@@ -2,11 +2,12 @@
  **
  **  OBJPAINT.POC - paint the textures of a Wavefront OBJ model.
  **
- **  Run it from the Poco menu.  It asks for an OBJ model (or, if the flic
- **  still holds the textures of the model painted last time, offers to
- **  continue painting it), turns the model's textures into the flic's
- **  frames, one frame per texture, and opens the OBJ painter: a mode of its
- **  own whose menus are in the companion file OBJPAINT.MU.
+ **  Run it from the Poco menu.  If the flic still holds the textures of the
+ **  model painted last time, it goes straight back to painting it;
+ **  otherwise it opens the OBJ painter with no model, and Model > Load
+ **  Model turns a model's textures into the flic's frames, one frame per
+ **  texture.  The painter is a mode of its own whose menus are in the
+ **  companion file OBJPAINT.MU.
  **
  **  The 2D view shows the current frame's texture with the model's UV
  **  layout over it.  Every tool paints in it.  Alt+Shift drag pans,
@@ -70,7 +71,6 @@
 #define ITEM_NEXT 301
 #define ITEM_PREVIOUS 302
 #define ITEM_ALPHA 303
-#define ITEM_PALETTE 304
 #define ITEM_PART_SELECT 401
 #define ITEM_PART_NEXT 402
 #define ITEM_PART_PREVIOUS 403
@@ -165,6 +165,11 @@ int scales[SCALE_COUNT] = {1, 2, 3, 4, 6, 8, 12, 16};
 char script_path[PATH_SIZE]; /* argv[0] */
 char obj_path[PATH_SIZE];    /* the model being painted */
 char status[TEXT_SIZE];
+
+/* A model is loaded and the flic holds its textures.  Without one the mode
+ * shows the flic's frame in the 2D view and offers only Model > Load Model,
+ * Save Flic and Quit. */
+Boolean have_model = FALSE;
 
 /* main loaded the model afresh: the camera frames it on entering the mode,
  * whatever camera was saved. */
@@ -497,6 +502,54 @@ void show_warnings(void)
 	Qtext("%s", list);
 }
 
+/* Width and height from s, "W x H" (or W H, W,H): TRUE if both are whole
+ * numbers from 1 to 4096. */
+Boolean parse_size(char *s, int *w, int *h)
+{
+	int i = 0;
+	int n = 0;
+	int v[2];
+
+	v[0] = 0;
+	v[1] = 0;
+	for (;;) {
+		while (s[i] == ' ' || s[i] == 'x' || s[i] == 'X' || s[i] == ',' || s[i] == '*')
+			i = i + 1;
+		if (s[i] == 0)
+			break;
+		if (s[i] < '0' || s[i] > '9' || n == 2)
+			return FALSE;
+		while (s[i] >= '0' && s[i] <= '9') {
+			if (v[n] <= 4096)
+				v[n] = v[n] * 10 + (s[i] - '0');
+			i = i + 1;
+		}
+		n = n + 1;
+	}
+	if (n != 2 || v[0] < 1 || v[0] > 4096 || v[1] < 1 || v[1] > 4096)
+		return FALSE;
+	*w = v[0];
+	*h = v[1];
+	return TRUE;
+}
+
+/* The blank texture's size, both in one requester: FALSE if cancelled. */
+Boolean ask_texture_size(int *w, int *h)
+{
+	char prompt[TEXT_SIZE];
+	char size[64];
+
+	sprintf(size, "%dx%d", *w, *h);
+	text("blank_size", prompt);
+	for (;;) {
+		if (!Qstring(size, sizeof(size), prompt))
+			return FALSE;
+		if (parse_size(size, w, h))
+			return TRUE;
+		text("blank_size_bad", prompt);
+	}
+}
+
 /* A model naming no texture: an image file or a blank texture for all its
  * materials.  FALSE if the user cancelled. */
 Boolean add_first_texture(void)
@@ -522,11 +575,7 @@ Boolean add_first_texture(void)
 			return FALSE;
 		err = ObjTextureAddFile(path);
 	} else if (choice == 2) {
-		text("blank_width", prompt);
-		if (!Qnumber(&w, 1, 4096, prompt))
-			return FALSE;
-		text("blank_height", prompt);
-		if (!Qnumber(&h, 1, 4096, prompt))
+		if (!ask_texture_size(&w, &h))
 			return FALSE;
 		err = ObjTextureAddBlank(w, h);
 	} else {
@@ -627,6 +676,7 @@ int load_model(char *path, Boolean confirm)
 
 	/* ResizeReset puts every setting back to its default: keep the user's */
 	save_user_settings();
+	have_model = FALSE;
 	err = ResizeReset(w, h);
 	restore_user_settings();
 	if (err < 0) {
@@ -653,19 +703,17 @@ int load_model(char *path, Boolean confirm)
 	part_kind = OBJ_PART_GROUP;
 	part_ix = -1;
 	fresh_load = TRUE;
+	have_model = TRUE;
 	write_state();
 	return 0;
 }
 
-/* The saved model, if the flic still holds its textures: ask to continue
- * (unless ask is FALSE), then load it and fill the module's copies of the
- * textures from the frames as painted.  RESUMED, NO_RESUME (nothing saved,
- * or the user said no), or MISMATCH (the flic or the model changed: load it
- * afresh).  The saved model's path is left in obj_path. */
-int resume(Boolean ask)
+/* The saved model, if the flic still holds its textures: load it and fill
+ * the module's copies of the textures from the frames as painted.  RESUMED,
+ * NO_RESUME (nothing saved), or MISMATCH (the flic or the model changed).
+ * The saved model's path is left in obj_path. */
+int resume(void)
 {
-	char fmt[TEXT_SIZE];
-	char msg[TEXT_SIZE + PATH_SIZE];
 	char size[64];
 	char path[PATH_SIZE];
 	char state[STATE_SIZE];
@@ -687,12 +735,6 @@ int resume(Boolean ask)
 	GetSize(&fw, &fh);
 	if (count <= 0 || count != GetFrameCount() || w != fw || h != fh)
 		return MISMATCH;
-	if (ask) {
-		text("resume", fmt);
-		sprintf(msg, fmt, base_name(obj_path));
-		if (!Qquestion("%s", msg))
-			return NO_RESUME;
-	}
 	err = ObjLoad(obj_path);
 	if (err < 0)
 		return MISMATCH;
@@ -722,20 +764,8 @@ int resume(Boolean ask)
 	/* the camera and view options as they were: main writes them back */
 	if (GlobalVarGet("$objpaint.state", state) >= 0)
 		ObjSetState(state);
+	have_model = TRUE;
 	return RESUMED;
-}
-
-/* Ask for a model and load it.  0, or an error / Err_abort. */
-int pick_and_load(void)
-{
-	char prompt[TEXT_SIZE];
-	char path[PATH_SIZE];
-
-	text("pick_model", prompt);
-	set_button(0, "open");
-	if (!Qfile(".obj", buttons[0], obj_path, path, FALSE, prompt))
-		return Err_abort;
-	return load_model(path, TRUE);
 }
 
 /* Save the flic, asked for by Model > Save Flic (the mode cannot). */
@@ -752,37 +782,34 @@ void save_flic(void)
 		report("save_failed", path, err);
 }
 
+/* Into the mode: with the model the flic holds if there is one (straight
+ * back to painting it), else with none.  A Load Model from inside the mode
+ * comes back here with its path; Save Flic and Reload Textures with theirs. */
 int main(int argc, char **argv)
 {
-	int err = Err_abort;
-	int r;
+	int err;
 
 	strcpy(script_path, argv[0]);
 	status[0] = 0;
+	have_model = FALSE;
 	if (argc == 2 && strcmp(argv[1], RESTART_SAVE) == 0) {
 		save_flic();
-		if (resume(FALSE) == RESUMED)
-			err = 0;
+		resume();
 	} else if (argc == 2 && strcmp(argv[1], RESTART_RELOAD) == 0) {
 		if (GlobalVarGet("$objpaint.obj", obj_path) >= 0)
-			err = load_model(obj_path, FALSE);
+			load_model(obj_path, FALSE);
 	} else if (argc == 2) {
 		err = load_model(argv[1], TRUE);
 		/* cancelled before the flic changed: back to the model it holds */
-		if (err == Err_abort && resume(FALSE) == RESUMED)
-			err = 0;
+		if (err == Err_abort)
+			resume();
 	} else {
-		r = resume(TRUE);
-		if (r == RESUMED)
-			err = 0;
-		else if (r == MISMATCH)
-			err = load_model(obj_path, TRUE);
-		else
-			err = pick_and_load();
+		resume();
 	}
-	if (err < 0)
-		return 0;
-	write_state();
+	/* with no model the saved state is left alone, for the flic that
+	 * holds its textures */
+	if (have_model)
+		write_state();
 	EnterMode("objpaint", MODE_UNDO_LIVE);
 	return 0;
 }
@@ -842,6 +869,19 @@ void pan_drag(int start_x, int start_y)
 	}
 }
 
+/* The source that puts picture pixel mid at the middle of a view
+ * view_size pixels long at scale, along one axis of a picture size long.
+ * Where the picture fits, source 0 centres it, so the middle is size / 2
+ * from the source; otherwise view_size / scale / 2. */
+int centre_source(int mid, int size, int view_size, int scale)
+{
+	int shown = view_size / scale;
+
+	if (shown > size)
+		shown = size;
+	return mid - shown / 2;
+}
+
 /* The step of scales[] nearest below scale. */
 int scale_step(int scale)
 {
@@ -878,7 +918,8 @@ void zoom_drag(int view, int start_x)
 			step = SCALE_COUNT - 1;
 		if (step != last_step) {
 			scale = scales[step];
-			ModeSetTextureZoom(scale, mid_x - vw / scale / 2, mid_y - vh / scale / 2);
+			ModeSetTextureZoom(scale, centre_source(mid_x, width, vw, scale),
+							   centre_source(mid_y, height, vh, scale));
 			last_step = step;
 		}
 	}
@@ -910,6 +951,11 @@ void show_texture(void)
 	int frame = GetFrame();
 	int slot, w, h;
 
+	if (!have_model) {
+		text("no_model", status);
+		ModeStatus(status);
+		return;
+	}
 	ModeSetChecked(ITEM_ALPHA, ObjTextureGetAlpha(frame));
 	if (ObjTextureInfo(frame, path, PATH_SIZE, &slot, &w, &h) < 0 || path[0] == 0)
 		text("blank_name", name);
@@ -1144,6 +1190,8 @@ void frame_if_unplaced(void)
 
 void set_layout(int layout)
 {
+	if (!have_model)
+		layout = MODE_LAYOUT_TEXTURE;
 	ModeSetLayout(layout);
 	if (ModeGetLayout() == MODE_LAYOUT_TEXTURE || ModeGetLayout() == MODE_LAYOUT_SPLIT)
 		fit_view();
@@ -1423,13 +1471,37 @@ void ask_save_flic(void)
 	}
 }
 
-void pick_color(void)
-{
-	int c = Qcolor();
+/* Menu items and panel buttons that need a model: off without one. */
+int model_items[] = {
+	ITEM_RELOAD, ITEM_EXPORT_ALL, ITEM_EXPORT_CURRENT, ITEM_WIREFRAME, ITEM_3D, ITEM_MIXED,
+	ITEM_ISOLATE, ITEM_BACKFACES, ITEM_AFFINE, ITEM_UP_Y, ITEM_COLOURS, ITEM_NEXT,
+	ITEM_PREVIOUS, ITEM_ALPHA, ITEM_PART_SELECT, ITEM_PART_NEXT, ITEM_PART_PREVIOUS,
+	ITEM_FRAME_PART, ITEM_FRAME_ALL, 501, 502, 503, 504, 505, ITEM_LIMIT_PLANE,
+	ITEM_CONNECTED, ITEM_GLANCING, ITEM_PAINT_BACKFACES, ITEM_TEXEL_BRUSH, ITEM_SEAM_PADDING};
+int model_buttons[] = {BUTTON_PREVIOUS, BUTTON_NEXT, BUTTON_WIRE, BUTTON_3D, BUTTON_MIXED,
+					   BUTTON_PART, BUTTON_ISOLATE};
 
-	if (c >= 0)
-		SetColor(c);
-	ModeInvalidate(MODE_DIRTY_INK | MODE_DIRTY_CMAP);
+void show_model_items(void)
+{
+	int i;
+
+	for (i = 0; i < sizeof(model_items) / sizeof(model_items[0]); i++)
+		ModeSetDisabled(model_items[i], !have_model);
+	for (i = 0; i < sizeof(model_buttons) / sizeof(model_buttons[0]); i++)
+		ModeSetButtonDisabled(model_buttons[i], !have_model);
+}
+
+/* The mode with no model: the flic's frame in the 2D view, as the zoom
+ * window shows it, and nothing of the module's. */
+void enter_without_model(void)
+{
+	ModeSetPaint(MODE_VIEW_PROXY, FALSE);
+	ModeSetLayout(MODE_LAYOUT_TEXTURE);
+	fit_view();
+	show_model_items();
+	show_layout();
+	show_texture();
+	ModeInvalidate(MODE_DIRTY_ALL);
 }
 
 void mode_enter(void)
@@ -1437,6 +1509,10 @@ void mode_enter(void)
 	char state[STATE_SIZE];
 	int layout = get_int_var("$objpaint.layout", MODE_LAYOUT_TEXTURE);
 
+	if (!have_model) {
+		enter_without_model();
+		return;
+	}
 	ObjViewAttach();
 	/* the tools paint in the 3D view too */
 	ModeSetPaint(MODE_VIEW_PROXY, TRUE);
@@ -1455,6 +1531,7 @@ void mode_enter(void)
 	}
 	fresh_load = FALSE;
 	frame_if_unplaced();
+	show_model_items();
 	show_layout();
 	show_options();
 	show_texture();
@@ -1463,11 +1540,21 @@ void mode_enter(void)
 
 void mode_exit(void)
 {
-	write_state();
+	if (have_model)
+		write_state();
+}
+
+/* Model > Load Model, Save Flic and Quit, and the 2D layout, are all there
+ * is without a model. */
+Boolean needs_model(int id)
+{
+	return id != ITEM_LOAD && id != ITEM_SAVE_FLIC && id != ITEM_QUIT && id != ITEM_2D;
 }
 
 void mode_menu(int id)
 {
+	if (!have_model && needs_model(id))
+		return;
 	if (id == ITEM_LOAD)
 		load_other_model();
 	else if (id == ITEM_RELOAD)
@@ -1514,8 +1601,6 @@ void mode_menu(int id)
 		step_texture(-1);
 	else if (id == ITEM_ALPHA)
 		toggle_alpha();
-	else if (id == ITEM_PALETTE)
-		pick_color();
 	else if (id >= ITEM_LIMIT_OFF && id <= ITEM_LIMIT_PLANE)
 		paint_option_set(OBJ_OPT_LIMIT_MODE, (double)(id - ITEM_LIMIT_OFF));
 	else if (id == ITEM_CONNECTED)
@@ -1532,6 +1617,8 @@ void mode_menu(int id)
 
 void mode_button(int id)
 {
+	if (!have_model && id != BUTTON_2D)
+		return;
 	if (id == BUTTON_PREVIOUS)
 		step_texture(-1);
 	else if (id == BUTTON_NEXT)
@@ -1570,6 +1657,14 @@ Boolean mode_key(int key, int mods)
 {
 	int c = key & 0xff;
 
+	if (!have_model) {
+		/* F still fits the 2D view */
+		if (c == FIT_KEY || c == FIT_KEY - 'a' + 'A') {
+			fit_view();
+			return 1;
+		}
+		return 0;
+	}
 	if (c == FIT_KEY - 'a' + 'A' || (c == FIT_KEY && (mods & MODE_SHIFT) != 0)) {
 		frame_part(-1);
 		return 1;

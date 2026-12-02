@@ -197,8 +197,8 @@ int op_model_plan_texture_sizes(const OpModel* m, int* w, int* h);
 
 /* The fill index and palette of a blank texture: a 6 x 6 x 6 colour cube in
  * entries 0-215 (entry r * 36 + g * 6 + b; 0 is black, 215 white) and a grey
- * ramp in 216-255.  Every pixel starts white. */
-#define OP_BLANK_FILL 215
+ * ramp in 216-255.  Every pixel starts black. */
+#define OP_BLANK_FILL 0 /* black */
 
 /* Set each texture's orig_w and orig_h from its file's header.  A texture
  * whose file cannot be read as an image is dropped with a warning naming it

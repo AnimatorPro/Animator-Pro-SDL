@@ -1272,6 +1272,9 @@ NameString smode_panel
 grid "Grid"
 mask "Mask"
 tool "Tools"
+zoom "Zoom" "\nz"
+ccycle "C"
+pal "Palette"
 }
 
 NameString font_panel

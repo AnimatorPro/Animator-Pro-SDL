@@ -129,6 +129,19 @@ void pan_drag(int start_x, int start_y)
 	}
 }
 
+/* The source that puts picture pixel mid at the middle of a view
+ * view_size pixels long at scale, along one axis of a picture size long.
+ * Where the picture fits, source 0 centres it, so the middle is size / 2
+ * from the source; otherwise view_size / scale / 2. */
+int centre_source(int mid, int size, int view_size, int scale)
+{
+	int shown = view_size / scale;
+
+	if (shown > size)
+		shown = size;
+	return mid - shown / 2;
+}
+
 /* The step of scales[] nearest below scale. */
 int scale_step(int scale)
 {
@@ -165,7 +178,8 @@ void zoom_drag(int view, int start_x)
 			step = SCALE_COUNT - 1;
 		if (step != last_step) {
 			scale = scales[step];
-			ModeSetTextureZoom(scale, mid_x - vw / scale / 2, mid_y - vh / scale / 2);
+			ModeSetTextureZoom(scale, centre_source(mid_x, width, vw, scale),
+							   centre_source(mid_y, height, vh, scale));
 			last_step = step;
 		}
 	}

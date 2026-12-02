@@ -2850,9 +2850,31 @@ static int poc_sessions;
 /* The $objpaint.* state is kept from one run to the next (a resume). */
 static bool poc_keep_state;
 
+/* The painter starts with no model when the flic holds none: such a
+ * session picks Model > Load Model, whose file requester the hook
+ * answers, and main comes back with the model.  True if it did. */
+static bool load_from_empty_session(PocoActivation* activation)
+{
+	PocoCallbackValue v = poco_activation_get_global(activation, "have_model");
+
+	if (v.kind != POCO_CALLBACK_VALUE_INT || v.value.int_value != 0) {
+		return false;
+	}
+	set_quiet(false);
+	if (smode_begin(activation) >= Success) {
+		smode_dispatch_menu(101); /* Model > Load Model */
+		smode_end();
+	}
+	set_quiet(true);
+	return true;
+}
+
 static Errcode poc_run_body(PocoActivation* activation, void* data)
 {
 	(void)data;
+	if (load_from_empty_session(activation)) {
+		return Success;
+	}
 	act = activation;
 	set_quiet(false);
 	poc_body(activation, poc_sessions++);

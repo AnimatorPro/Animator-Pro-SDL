@@ -1303,9 +1303,31 @@ static void sp_set_quiet(bool on)
 	}
 }
 
+/* The painter starts with no model when the flic holds none: such a
+ * session picks Model > Load Model, whose file requester the hook
+ * answers, and main comes back with the model.  True if it did. */
+static bool load_from_empty_session(PocoActivation* activation)
+{
+	PocoCallbackValue v = poco_activation_get_global(activation, "have_model");
+
+	if (v.kind != POCO_CALLBACK_VALUE_INT || v.value.int_value != 0) {
+		return false;
+	}
+	sp_set_quiet(false);
+	if (smode_begin(activation) >= Success) {
+		smode_dispatch_menu(101); /* Model > Load Model */
+		smode_end();
+	}
+	sp_set_quiet(true);
+	return true;
+}
+
 static Errcode sp_run_body(PocoActivation* activation, void* data)
 {
 	(void)data;
+	if (load_from_empty_session(activation)) {
+		return Success;
+	}
 	sp_act = activation;
 	sp_set_quiet(false);
 	sp_body(activation, sp_sessions++);
@@ -2316,7 +2338,7 @@ MU_TEST(objpaint_paint_options_survive_quit_and_resume)
 	sp_run(body_paint_resume);
 	sp_resuming = false;
 	mu_assert_int_eq(0, sp_unexpected);
-	mu_assert_int_eq(2, sp_questions); /* replace, then continue painting */
+	mu_assert_int_eq(1, sp_questions); /* replace; the resume asks nothing */
 	mu_assert_int_eq(Success, sp.begin[0]);
 	mu_assert_int_eq(1 << 5, sp.n[2]);
 	mu_assert_int_eq(2 | 4, sp.n[3]);
@@ -2370,7 +2392,7 @@ MU_TEST(objpaint_camera_and_layout_survive_quit_and_resume)
 	sp_resuming = false;
 	mu_assert_int_eq(0, sp_unexpected);
 	mu_assert_int_eq(1, sp_files);
-	mu_assert_int_eq(2, sp_questions); /* replace, then continue painting */
+	mu_assert_int_eq(1, sp_questions); /* replace; the resume asks nothing */
 	mu_assert_int_eq(Success, sp.begin[0]);
 	mu_assert_int_eq(SMODE_LAYOUT_SPLIT, sp.n[0]);
 	mu_assert_int_eq(4 | 32, sp.n[1]);

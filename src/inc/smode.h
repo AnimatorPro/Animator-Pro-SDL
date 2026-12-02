@@ -292,7 +292,7 @@ Errcode smode_view_buffers(int view, uint32_t** direct, UBYTE** ref);
  * ModeRedraw and when a drain finds the view's input changed (texels, the
  * frame or its colours, overlays); only from an event handler, where no
  * self-drawn cursor is up. */
-#define SMODE_SURROUND_RGB 0x303030u
+#define SMODE_SURROUND_RGB 0x000000u
 Errcode smode_view_refresh(int view);
 void smode_views_refresh(void);
 
@@ -352,9 +352,10 @@ typedef struct AniModeDirect {
 
 /* The texture view's zoom and pan: texel (src_x, src_y) is drawn scale by
  * scale at view point (box_x, box_y), and the texture fills the view
- * rectangle box_x, box_y, box_w, box_h (all of the view, or the texture
- * centred in it where it is smaller); tex_w, tex_h is the texture's size.
- * Outside the box is the surround. */
+ * rectangle box_x, box_y, box_w, box_h: the part of the view the texture
+ * covers, which is less than all of it where the texture is smaller or is
+ * panned past its edges; tex_w, tex_h is the texture's size.  Outside the
+ * box is the surround. */
 typedef struct AniModeTexXform {
 	int scale;
 	int src_x, src_y;

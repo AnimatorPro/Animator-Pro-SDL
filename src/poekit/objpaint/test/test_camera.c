@@ -517,7 +517,7 @@ MU_TEST(camera_state_string_round_trips)
 	/* an unplaced camera writes no camera words */
 	mu_assert_int_eq(Success, op_view_get_state(&v, buf, sizeof(buf)));
 	mu_assert_string_eq(
-		"wire=1 wire_rgb=dcdcdc dot_rgb=ff0000 surround_rgb=303030 backfaces=0 "
+		"wire=1 wire_rgb=dcdcdc dot_rgb=ff0000 surround_rgb=000000 backfaces=0 "
 		"affine=0 grad_top=87ceeb grad_bottom=0047ab up_y=0 isolate=0 active_wire_rgb=ffffff "
 		"paint_backfaces=0 glancing=80 seam_padding=1 limit=0 limit_angle=45 limit_dist=2 "
 		"limit_connected=-1 texel_brush=0",
@@ -536,7 +536,7 @@ MU_TEST(camera_state_string_round_trips)
 	mu_assert_int_eq(Err_bad_input, op_view_set_option(&v, OBJ_OPT_CAMERA_PLACED, 0.0));
 	mu_assert_int_eq(Success, op_view_get_state(&v, buf, sizeof(buf)));
 	snprintf(expect, sizeof(expect),
-			 "wire=1 wire_rgb=dcdcdc dot_rgb=ff0000 surround_rgb=303030 backfaces=0 "
+			 "wire=1 wire_rgb=dcdcdc dot_rgb=ff0000 surround_rgb=000000 backfaces=0 "
 			 "affine=0 grad_top=87ceeb grad_bottom=0047ab up_y=1 isolate=0 "
 			 "active_wire_rgb=ffffff paint_backfaces=0 glancing=80 seam_padding=1 limit=0 "
 			 "limit_angle=45 limit_dist=2 limit_connected=-1 texel_brush=0 "

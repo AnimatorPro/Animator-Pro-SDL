@@ -24,10 +24,11 @@ Errcode quse_poco();
  * PO_REQ_*; text is the formatted header (the prompt for a file, NULL for
  * Qcolor); buttons and count are Qchoice's buttons, Qmenu's choices or
  * Qlist's items (Qfile's: its button); path (path_size bytes) is Qfile's
- * starting path, and the answer goes there; number is Qnumber's value
+ * starting path, and the answer goes there (Qstring's string likewise,
+ * PO_REQ_STRING); number is Qnumber's value
  * (min .. max), and the answer goes there.  The hook returns -1 to show
  * the requester as usual, else the answer: Qchoice's button (1 up, 0
- * cancelled), Qquestion's 1 yes / 0 no, Qfile's and Qnumber's 1 chosen /
+ * cancelled), Qquestion's 1 yes / 0 no, Qfile's, Qstring's and Qnumber's 1 chosen /
  * 0 cancelled, Qmenu's choice (1 up, 0 cancelled), Qlist's item plus 1
  * and Qcolor's colour plus 1 (0 cancelled); for Qtext any answer closes
  * it.  A Qnumber answer outside min .. max is clamped. */
@@ -39,7 +40,8 @@ enum {
 	PO_REQ_MENU,
 	PO_REQ_LIST,
 	PO_REQ_COLOR,
-	PO_REQ_NUMBER
+	PO_REQ_NUMBER,
+	PO_REQ_STRING
 };
 typedef struct po_request {
 	int kind;

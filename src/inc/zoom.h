@@ -82,6 +82,19 @@ extern void zoom_view_procmouse(void);
  * Returns false when nothing was drawn. */
 extern bool zoom_view_take_dirty(struct rectangle* out);
 
+/* As zoom_attach_view, with the view free to pan past the pencel's edges:
+ * pencel pixel (src_x, src_y) is drawn at w's point (ox, oy), which may be
+ * outside w, and src may be outside the pencel.  Only the pixels that land
+ * in w are drawn (zoom_view_box says where); the rest of w is left alone.
+ * Err_clipped, attaching nothing, when no pixel of the pencel lands in w. */
+extern Errcode zoom_attach_view_at(struct wndo* w, SHORT ox, SHORT oy, SHORT scale, SHORT src_x,
+								   SHORT src_y);
+
+/* Where an attached view draws the pencel: the rectangle of the window
+ * pencel pixel (vl.zrect.x, vl.zrect.y) starts at, as wide as the pixels
+ * shown (clipped to the window). */
+extern void zoom_view_box(struct rectangle* out);
+
 /* test-only: the static zoom_box rectangle */
 extern struct rectangle* zoom_box_rect_for_test(void);
 

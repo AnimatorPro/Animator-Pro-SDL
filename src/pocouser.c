@@ -816,6 +816,21 @@ static bool po_qstring(char* strbuf, int bufsize, char* hailing)
 		builtin_err = Err_buf_too_small;
 		return (false);
 	}
+	if (requester_hook.hook != NULL) {
+		Po_request req;
+		int answer;
+
+		memset(&req, 0, sizeof(req));
+		req.kind = PO_REQ_STRING;
+		req.text = hailing;
+		req.path = strbuf;
+		req.path_size = bufsize;
+		answer = requester_hook.hook(&req, requester_hook.data);
+		if (answer >= 0) {
+			strbuf[bufsize - 1] = '\0';
+			return answer != 0;
+		}
+	}
 	mouse_was_on = show_mouse();
 	rv = qreq_string(strbuf, bufsize - 1, "%s", hailing);
 	if (!mouse_was_on) {

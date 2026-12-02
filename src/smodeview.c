@@ -138,6 +138,8 @@ void smode_views_begin(void)
 /* The rectangle of the texture view the texture at views.scale fills: the
  * whole view, or where the texture is smaller than the view, the texture
  * centred in it. */
+/* The texture at scale centred in w where it is smaller: box is where it
+ * is drawn with source 0, 0 (all of w along an axis where it is larger). */
 static void texture_box(const Wndo* w, Rectangle* box)
 {
 	long tw = (long)vb.pencel->width * views.scale;
@@ -217,7 +219,7 @@ static void render_builtin(int view)
 
 	box.x = box.y = box.width = box.height = 0;
 	if (view == SMODE_VIEW_TEXTURE && views.attached) {
-		texture_box(w, &box);
+		zoom_view_box(&box);
 	}
 	for (y = 0; y < w->height; y++) {
 		const UBYTE* rp = p->ref + (size_t)y * w->width;
@@ -259,7 +261,7 @@ static void render_module(int view, unsigned flags)
 		tx.src_x = views.src_x;
 		tx.src_y = views.src_y;
 		if (views.attached) {
-			texture_box(w, &box);
+			zoom_view_box(&box);
 			tx.scale = vs.zoomscale;
 			tx.src_x = vl.zrect.x;
 			tx.src_y = vl.zrect.y;
@@ -801,6 +803,25 @@ static void mirror_redraw_end(void)
 
 /* Point the zoom at the texture view at views.scale and source, and render
  * its picture. */
+/* Keep *src so that some of a texture size long shows in a view side long
+ * with texel 0 at origin o: from the texel just showing at the far side
+ * down to the last texel at the near one. */
+static void clamp_source(int* src, int o, int side, int size, int scale)
+{
+	int lo = -((side - o + scale - 1) / scale) + 1;
+
+	if (*src < lo) {
+		*src = lo;
+	}
+	if (*src > size - 1) {
+		*src = size - 1;
+	}
+}
+
+/* Attach the texture view at the zoom and pan asked for.  The source is
+ * free to go past the texture's edges (the surround shows there), as far as
+ * leaves one texel in view; at source 0, 0 a texture smaller than the view
+ * is centred in it. */
 static Errcode attach_texture(void)
 {
 	Wndo* w = views.w[SMODE_VIEW_TEXTURE];
@@ -808,20 +829,21 @@ static Errcode attach_texture(void)
 	Errcode err;
 
 	texture_box(w, &box);
+	clamp_source(&views.src_x, box.x, w->width, vb.pencel->width, views.scale);
+	clamp_source(&views.src_y, box.y, w->height, vb.pencel->height, views.scale);
 	/* The surround is part of the picture: picture-class pixels (index 0)
 	 * the picture covers.  The box is redrawn by attach. */
 	pj_class_push(PJ_CLASS_PIC);
 	pj_set_rast(w, 0);
 	pj_class_pop();
 	mirror_redraw_begin();
-	err = zoom_attach_view(w, &box, (SHORT)views.scale, (SHORT)views.src_x, (SHORT)views.src_y);
+	err = zoom_attach_view_at(w, box.x, box.y, (SHORT)views.scale, (SHORT)views.src_x,
+							  (SHORT)views.src_y);
 	mirror_redraw_end();
 	if (err < Success) {
 		return err;
 	}
 	views.attached = true;
-	views.src_x = vl.zrect.x;
-	views.src_y = vl.zrect.y;
 	smode_view_refresh(SMODE_VIEW_TEXTURE);
 	return Success;
 }

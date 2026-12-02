@@ -927,14 +927,31 @@ static void body_zoom(PocoActivation* activation)
 	mu_assert_int_eq(pj_get_dot(vb.pencel, vl.zrect.x + 3, vl.zrect.y + 2),
 					 pj_get_dot(w, box->x + 3 * 8 + 5, box->y + 2 * 8 + 7));
 
-	/* a source past the pencel is kept inside it, and reads back so */
+	/* a source may go past the pencel's edges, as far as leaves one pixel
+	 * in view; it reads back as kept */
 	set_global_int("zx", 1000);
-	set_global_int("zy", -50);
+	set_global_int("zy", -1000);
 	smode_dispatch_menu(2);
-	mu_assert_int_eq(vb.pencel->width - zrw, global_int("gx"));
-	mu_assert_int_eq(0, global_int("gy"));
+	mu_assert_int_eq(vb.pencel->width - 1, global_int("gx"));
+	mu_assert_int_eq(1 - (vh + 7) / 8, global_int("gy"));
+	/* the view shows the last column at its left, and the top row at its
+	 * bottom, the surround around them */
+	mu_assert_int_eq(vb.pencel->width - 1, vl.zrect.x);
+	mu_assert_int_eq(1, vl.zrect.width);
+	mu_assert_int_eq(0, box->x);
+	mu_assert_int_eq(0, vl.zrect.y);
+	mu_assert_int_eq((vh + 7) / 8 * 8 - 8, box->y);
+	set_global_int("zx", -3);
+	set_global_int("zy", 2);
+	smode_dispatch_menu(2);
+	mu_assert_int_eq(-3, global_int("gx"));
+	mu_assert_int_eq(3 * 8, box->x);
+	mu_assert_int_eq(0, vl.zrect.x);
+	mu_assert_int_eq(pj_get_dot(vb.pencel, 0, 2), pj_get_dot(w, box->x, box->y));
 
-	/* back to 1: centred, the whole pencel */
+	/* back to 1 at 0, 0: centred, the whole pencel */
+	set_global_int("zx", 0);
+	set_global_int("zy", 0);
 	set_global_int("zs", 1);
 	smode_dispatch_menu(2);
 	mu_assert_int_eq(1, global_int("gs"));
@@ -3481,20 +3498,23 @@ MU_TEST(modedemo_mask_and_grid_apply_in_the_view)
 
 /*------------------------------------------------------------ pan and zoom */
 
-/* Where the host keeps a source along one axis: inside the picture. */
+/* Where the host keeps a source along one axis: past the picture's edges
+ * as far as leaves one pixel in view (pixel 0 at the centring origin when
+ * the picture is smaller than the view). */
 static int kept_source(int src, int size, int view_size, int scale)
 {
-	int shown = min_int((view_size + scale - 1) / scale, size);
+	int o = size * scale < view_size ? (view_size - size * scale) / 2 : 0;
+	int lo = 1 - (view_size - o + scale - 1) / scale;
 
-	if (src > size - shown) {
-		src = size - shown;
+	if (src > size - 1) {
+		src = size - 1;
 	}
-	return src < 0 ? 0 : src;
+	return src < lo ? lo : src;
 }
 
 static struct {
 	int scale[4], sx[4], sy[4];
-	bool shows[4]; /* the view's top left fat pixel is the source texel */
+	bool shows[4]; /* the texture's top left fat pixel in the view is its first texel shown */
 	int n;
 } nav;
 
@@ -3508,9 +3528,9 @@ static void probe_nav(void)
 	}
 	smode_texture_zoom(&nav.scale[i], &nav.sx[i], &nav.sy[i]);
 	nav.shows[i] = pj_get_dot(texview(), box->x, box->y) ==
-					   pj_get_dot(vb.pencel, (SHORT)nav.sx[i], (SHORT)nav.sy[i]) &&
+					   pj_get_dot(vb.pencel, vl.zrect.x, vl.zrect.y) &&
 				   pj_get_dot(texview(), box->x + vs.zoomscale * 3 + vs.zoomscale - 1, box->y) ==
-					   pj_get_dot(vb.pencel, (SHORT)(nav.sx[i] + 3), (SHORT)nav.sy[i]);
+					   pj_get_dot(vb.pencel, (SHORT)(vl.zrect.x + 3), vl.zrect.y);
 	nav.n++;
 }
 

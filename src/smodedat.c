@@ -1,9 +1,11 @@
 /* smodedat.c - the script mode's panel.
  *
  * Tween's panel (tweendat.c) with a third row: the title bar, Tools, the
- * frame header bound to flxtime_data, the ink button, then the mini palette,
- * Mask and Grid; below them up to SMODE_PANEL_BUTTONS buttons the script
- * names in its companion .mu, and a status line. */
+ * frame header bound to flxtime_data, the ink button, then Zoom, C (colour
+ * cycling) and Palette (the palette editor), the mini palette, Mask and
+ * Grid; below them up to SMODE_PANEL_BUTTONS buttons the script names in its
+ * companion .mu, and a status line.  There is no Pan: it moves the picture
+ * under views it does not redraw, and the views have their own panning. */
 
 #include <stdio.h>
 #include <string.h>
@@ -15,6 +17,7 @@
 #include "jimk.h"
 #include "mask.h"
 #include "menus.h"
+#include "palmenu.h"
 #include "pentools.h"
 #include "rastcurs.h"
 #include "smode.h"
@@ -113,9 +116,67 @@ static Button smode_mask_sel = MB_INIT1(
 	MB_B_GHILITE
 	);
 
+static void see_smode_zoom(Button* b)
+{
+	set_button_disable(b, zoom_disabled());
+	ncorner_text(b);
+}
+
+static void see_smode_ccycle(Button* b)
+{
+	mb_set_hilite(b, vs.cycle_draw);
+	ncorner_text(b);
+}
+
+static void smode_palette(Button* b)
+{
+	(void)b;
+	ppalette();
+}
+
+static Button smode_pal_sel = MB_INIT1(
+	NONEXT,
+	NOCHILD,
+	48, 9, 67, 14, /* w,h,x,y */
+	NODATA,		/* Read in from menu file */
+	ncorner_text,
+	smode_palette,
+	smode_palette,
+	NOGROUP,0,
+	NOKEY,
+	0
+	);
+
+static Button smode_ccycle_sel = MB_INIT1(
+	&smode_pal_sel,
+	NOCHILD,
+	11, 9, 54, 14, /* w,h,x,y */
+	NODATA,		/* Read in from menu file */
+	see_smode_ccycle,
+	mb_toggle_ccycle,
+	shortcut_ccycle,
+	NOGROUP,0,
+	NOKEY,
+	MB_GHANG
+	);
+
+static Button smode_zoom_sel = MB_INIT1(
+	&smode_ccycle_sel,
+	NOCHILD,
+	39, 9, 13, 14, /* w,h,x,y */
+	NODATA,		/* Read in from menu file */
+	see_smode_zoom,
+	toggle_zoom,
+	go_zoom_settings,
+	&vs.zoom_open,1,
+	'z',
+	MB_B_GHILITE
+	);
+
+/* Zoom, C and Palette, where the other panels have Zoom, C and Pan. */
 static Button smode_zpan_sel = MB_INIT1(
 	&smode_mask_sel,
-	&zpan_cycle_group,
+	&smode_zoom_sel,
 	39, 9, 13, 14, /* w,h,x,y */
 	NODATA,
 	hang_children,
@@ -202,7 +263,7 @@ static void smode_menu_credraw(void* dat, USHORT why)
 	(void)why;
 
 	redraw_head1_ccolor(&smode_std1_sel);
-	zpan_ccycle_redraw(&smode_zpan_sel);
+	draw_button(&smode_ccycle_sel);
 	draw_button(&smode_minipal_sel);
 }
 
@@ -242,6 +303,9 @@ static Smu_button_list stock_blist[] = {
 	{"grid", {/* butn */ &smode_grid_sel}},
 	{"mask", {/* butn */ &smode_mask_sel}},
 	{"tool", {/* butn */ &smode_tool_sel}},
+	{"zoom", {/* butn */ &smode_zoom_sel}},
+	{"ccycle", {/* butn */ &smode_ccycle_sel}},
+	{"pal", {/* butn */ &smode_pal_sel}},
 };
 
 /* Tools: as Tween's, with the time slider's overlays off around it. */

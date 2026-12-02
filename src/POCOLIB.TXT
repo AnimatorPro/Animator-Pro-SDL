@@ -553,9 +553,11 @@ int     ModePaintRefused(void);
  *      open.
  *  ModeSetTextureZoom: the texture view shows the picture scale times (1 to
  *      16; anything else is an error) from picture pixel src_x, src_y at
- *      its top left, kept inside the picture.  Where the picture at that
- *      scale is smaller than the view it is centred in it.  Remembered if
- *      no texture view is open.
+ *      its top left.  Where the picture at that scale is smaller than the
+ *      view, source 0, 0 centres it.  The source may go past the picture's
+ *      edges (negative, or beyond the far side), as far as leaves one
+ *      picture pixel in view; the view is the surround colour where the
+ *      picture does not cover it.  Remembered if no texture view is open.
  *  ModeGetTextureZoom: the scale and the source as shown.
  *  ModeSetPaint: may a pen-down in the view run the current tool?  On for
  *      the texture view when the mode starts.  A pen-down in the texture

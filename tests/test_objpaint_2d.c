@@ -202,14 +202,14 @@ static bool ends_with(const char* s, const char* tail)
 typedef struct {
 	int kind;
 	int answer;
-	char path[1024]; /* for PO_REQ_FILE */
+	char path[1024]; /* for PO_REQ_FILE and PO_REQ_STRING */
 } Answer;
 
 static Answer answers[16];
 static int answer_count;
 static int answer_ix;
 static char asked[16384]; /* "<kind>: <text>\n" per request */
-static int asked_n[4];    /* requests of each kind */
+static int asked_n[PO_REQ_STRING + 1]; /* requests of each kind */
 static int unexpected;    /* requests with no answer left, or of another kind */
 static char choice_buttons[256];
 
@@ -228,7 +228,8 @@ static void expect(int kind, int answer, const char* path)
 
 static int hook(const Po_request* req, void* data)
 {
-	static const char* const kinds[] = {"text", "choice", "question", "file"};
+	static const char* const kinds[] = {"text", "choice", "question", "file", "menu",
+										"list", "color", "number", "string"};
 	size_t n = strlen(asked);
 	int i;
 
@@ -249,7 +250,8 @@ static int hook(const Po_request* req, void* data)
 		++unexpected;
 		return 0;
 	}
-	if (req->kind == PO_REQ_FILE && answers[answer_ix].answer != 0) {
+	if ((req->kind == PO_REQ_FILE || req->kind == PO_REQ_STRING) &&
+		answers[answer_ix].answer != 0) {
 		snprintf(req->path, (size_t)req->path_size, "%s", answers[answer_ix].path);
 	}
 	return answers[answer_ix++].answer;
@@ -404,9 +406,39 @@ static void set_quiet(bool on)
 	}
 }
 
+/* The painter starts with no model when the flic holds none: a test that
+ * loads one has the first session pick Model > Load Model (its Qfile
+ * answer queued), which restarts main with the path. */
+static bool load_first;
+
+/* The painter starts with no model when the flic holds none: such a
+ * session picks Model > Load Model, whose file requester the hook
+ * answers, and main comes back with the model.  True if it did. */
+static bool load_from_empty_session(PocoActivation* activation)
+{
+	PocoCallbackValue v = poco_activation_get_global(activation, "have_model");
+
+	if (v.kind != POCO_CALLBACK_VALUE_INT || v.value.int_value != 0) {
+		return false;
+	}
+	set_quiet(false);
+	if (smode_begin(activation) >= Success) {
+		smode_dispatch_menu(101); /* Model > Load Model */
+		smode_end();
+	}
+	set_quiet(true);
+	return true;
+}
+
 static Errcode run_body(PocoActivation* activation, void* data)
 {
 	(void)data;
+	if (load_first) {
+		load_first = false;
+		if (load_from_empty_session(activation)) {
+			return Success;
+		}
+	}
 	act = activation;
 	set_quiet(false);
 	session_body(activation, sessions++);
@@ -464,6 +496,7 @@ static Errcode run_script(const char* body)
 
 static void test_setup(void)
 {
+	load_first = false;
 	step_count = 0;
 	saved_ptool = NULL;
 	reset_answers();
@@ -620,9 +653,10 @@ static void body_load(PocoActivation* activation, int session)
 	seen.end[session] = smode_end();
 }
 
-/* The quad's model: Qfile, then the flic replaced. */
+/* The quad's model: Model > Load Model's Qfile, then the flic replaced. */
 static void expect_fresh_quad(void)
 {
+	load_first = true;
 	expect(PO_REQ_FILE, 1, at("quad.obj"));
 	expect(PO_REQ_QUESTION, 1, NULL);
 }
@@ -661,6 +695,87 @@ MU_TEST(objpaint_main_loads_fixture_model_and_enters_the_mode)
 	mu_check(frame_is_fixture(1));
 }
 
+MU_TEST(objpaint_starts_with_no_model_and_asks_nothing)
+{
+	unsigned long before;
+
+	mu_check(begin());
+	before = undo_fixture_checksum();
+	memset(&seen, 0, sizeof(seen));
+	run_objpaint(body_load);
+	mu_assert_int_eq(0, unexpected);
+	mu_assert_int_eq(0, answer_ix);
+	mu_check(asked[0] == '\0'); /* not a requester */
+	mu_assert_int_eq(1, sessions);
+	mu_assert_int_eq(Success, seen.begin[0]);
+	mu_assert_int_eq(SMODE_LAYOUT_TEXTURE, seen.n[0]);
+	mu_check(!seen.ok[0]); /* the module is not attached */
+	mu_check(seen.ok[1]);  /* the 2D view shows the flic */
+	mu_check(strstr(seen.status[0], "No model") != NULL);
+	mu_check(seen.ok[3]);
+	mu_assert_int_eq(Success, seen.end[0]);
+	/* the flic and the saved state as they were */
+	mu_check(undo_fixture_checksum() == before);
+	mu_assert_int_eq(FIXTURE_FRAMES, undo_fixture_frame_count());
+	mu_assert_string_eq("", gvar("$objpaint.obj"));
+}
+
+/* A model with UVs and no material: no texture to paint on. */
+static const char notex_obj[] = "v 0 0 0\nv 1 0 0\nv 1 1 0\n"
+								"vt 0 0\nvt 1 0\nvt 1 1\n"
+								"f 1/1 2/2 3/3\n";
+
+MU_TEST(objpaint_blank_texture_size_is_one_requester)
+{
+	FILE* f;
+
+	mu_check(begin());
+	f = fopen(at("notex.obj"), "w");
+	mu_check(f != NULL);
+	if (f == NULL) {
+		return;
+	}
+	fputs(notex_obj, f);
+	fclose(f);
+	memset(&seen, 0, sizeof(seen));
+	load_first = true;
+	expect(PO_REQ_FILE, 1, at("notex.obj"));
+	expect(PO_REQ_CHOICE, 2, NULL);      /* Blank Texture */
+	expect(PO_REQ_STRING, 1, "40 x 20"); /* width and height together */
+	expect(PO_REQ_QUESTION, 1, NULL);    /* replace the flic */
+	run_objpaint(body_load);
+	mu_assert_int_eq(0, unexpected);
+	mu_assert_int_eq(4, answer_ix);
+	mu_assert_int_eq(1, asked_n[PO_REQ_STRING]);
+	mu_assert_int_eq(0, asked_n[PO_REQ_NUMBER]);
+	mu_check(strstr(asked, "string: Blank texture size, width x height") != NULL);
+	mu_assert_int_eq(Success, seen.begin[0]);
+	mu_assert_int_eq(40, vb.pencel->width);
+	mu_assert_int_eq(20, vb.pencel->height);
+	/* blank is black */
+	mu_assert_int_eq(0, (int)pj_get_dot(vb.pencel, 5, 5));
+	mu_check(vb.pencel->cmap->ctab[0].r == 0 && vb.pencel->cmap->ctab[0].g == 0 &&
+			 vb.pencel->cmap->ctab[0].b == 0);
+
+	/* a size that is not one is asked again */
+	reset_answers();
+	memset(&seen, 0, sizeof(seen));
+	clear_state();
+	load_first = true;
+	expect(PO_REQ_FILE, 1, at("notex.obj"));
+	expect(PO_REQ_CHOICE, 2, NULL);
+	expect(PO_REQ_STRING, 1, "wide");
+	expect(PO_REQ_STRING, 1, "16x5000");
+	expect(PO_REQ_STRING, 1, "16x8");
+	expect(PO_REQ_QUESTION, 1, NULL);
+	run_objpaint(body_load);
+	mu_assert_int_eq(0, unexpected);
+	mu_assert_int_eq(3, asked_n[PO_REQ_STRING]);
+	mu_check(strstr(asked, "string: Width x height, each a whole number") != NULL);
+	mu_assert_int_eq(16, vb.pencel->width);
+	mu_assert_int_eq(8, vb.pencel->height);
+}
+
 MU_TEST(objpaint_load_keeps_the_users_picture_settings_across_the_reset)
 {
 	/* ResizeReset alone puts the alpha setting and the colour back */
@@ -691,6 +806,7 @@ MU_TEST(objpaint_crop_warning_is_shown_and_cancel_loads_nothing)
 	mu_check(begin());
 	before = undo_fixture_checksum();
 	memset(&seen, 0, sizeof(seen));
+	load_first = true;
 	expect(PO_REQ_FILE, 1, at("crop.obj"));
 	expect(PO_REQ_CHOICE, 2, NULL); /* Cancel */
 	run_objpaint(body_load);
@@ -703,9 +819,11 @@ MU_TEST(objpaint_crop_warning_is_shown_and_cancel_loads_nothing)
 	mu_check(strstr(asked, "a.png:") == NULL);
 	mu_check(strstr(asked, "no longer land on the same parts of the image") != NULL);
 	mu_assert_string_eq("Continue|Cancel|", choice_buttons);
-	/* and nothing happened */
+	/* and nothing happened: the painter, with no model */
 	mu_assert_int_eq(0, asked_n[PO_REQ_QUESTION]);
-	mu_assert_int_eq(0, sessions);
+	mu_assert_int_eq(1, sessions);
+	mu_check(!seen.ok[0]); /* no view ops: the module is not attached */
+	mu_check(strstr(seen.status[0], "No model") != NULL);
 	mu_assert_int_eq(FIXTURE_FRAMES, undo_fixture_frame_count());
 	mu_assert_int_eq(UNDO_FIXTURE_WIDTH, vb.pencel->width);
 	mu_check(undo_fixture_checksum() == before);
@@ -713,6 +831,7 @@ MU_TEST(objpaint_crop_warning_is_shown_and_cancel_loads_nothing)
 
 	/* Continue loads it, cropped */
 	reset_answers();
+	load_first = true;
 	expect(PO_REQ_FILE, 1, at("crop.obj"));
 	expect(PO_REQ_CHOICE, 1, NULL);
 	expect(PO_REQ_QUESTION, 1, NULL);
@@ -770,20 +889,19 @@ MU_TEST(objpaint_state_is_written_at_exit_and_resume_skips_the_import)
 	mu_check(ends_with(gvar("$objpaint.tex.1"), "/b.bmp"));
 	mu_assert_string_eq("", gvar("$objpaint.tex.2"));
 	mu_assert_string_eq(
-		"wire=1 wire_rgb=dcdcdc dot_rgb=ff0000 surround_rgb=303030 "
+		"wire=1 wire_rgb=dcdcdc dot_rgb=ff0000 surround_rgb=000000 "
 		"backfaces=0 affine=0 grad_top=87ceeb grad_bottom=0047ab up_y=0 "
 		"isolate=0 active_wire_rgb=ffffff paint_backfaces=0 glancing=80 "
 		"seam_padding=1 limit=0 limit_angle=45 limit_dist=2 limit_connected=-1 "
 		"texel_brush=0",
 		gvar("$objpaint.state"));
 
-	/* the next run: no model asked for, no import */
+	/* the next run: straight back to it, nothing asked, no import */
 	reset_answers();
-	expect(PO_REQ_QUESTION, 1, NULL);
 	run_objpaint(body_look);
 	mu_assert_int_eq(0, unexpected);
-	mu_assert_int_eq(1, answer_ix);
-	mu_check(strstr(asked, "question: Continue painting quad.obj?\n") != NULL);
+	mu_assert_int_eq(0, answer_ix);
+	mu_assert_int_eq(0, asked_n[PO_REQ_QUESTION]);
 	mu_assert_int_eq(0, asked_n[PO_REQ_FILE]);
 	mu_check(strstr(asked, "Replace") == NULL);
 	mu_assert_int_eq(Success, seen.begin[0]);
@@ -802,31 +920,31 @@ MU_TEST(objpaint_resume_is_refused_when_flic_size_or_frame_count_differs)
 	run_objpaint(body_paint_and_quit);
 	mu_assert_int_eq(Success, seen.begin[0]);
 
-	/* a frame more: a fresh load of the saved model, the dot gone */
+	/* a frame more: the flic is no longer the model's textures.  The
+	 * painter opens with no model, asks nothing and changes nothing, and
+	 * the saved state stays for the model */
 	mu_check(run_script("SetFrameCount(3);") >= Success);
 	reset_answers();
-	expect(PO_REQ_QUESTION, 1, NULL);
 	run_objpaint(body_look);
 	mu_assert_int_eq(0, unexpected);
-	mu_check(strstr(asked, "Continue painting") == NULL);
-	mu_check(strstr(asked, "question: Replace the current flic with the 2 textures of quad.obj")
-			 != NULL);
+	mu_assert_int_eq(0, answer_ix);
+	mu_assert_int_eq(0, asked_n[PO_REQ_QUESTION]);
 	mu_assert_int_eq(Success, seen.begin[0]);
-	mu_assert_int_eq(0, seen.n[0]);
-	mu_assert_int_eq(2, undo_fixture_frame_count());
-	mu_check(frame_is_fixture(1));
+	mu_check(strstr(seen.status[0], "No model") != NULL);
+	mu_assert_int_eq(3, undo_fixture_frame_count());
+	mu_check(ends_with(gvar("$objpaint.obj"), "/quad.obj"));
+	mu_assert_string_eq("2", gvar("$objpaint.count"));
 
 	/* another size, the same frame count: the same */
 	mu_check(run_script("ResizeReset(30, 24); SetFrameCount(2);") >= Success);
 	mu_assert_int_eq(2, undo_fixture_frame_count());
 	reset_answers();
-	expect(PO_REQ_QUESTION, 1, NULL);
 	run_objpaint(body_look);
 	mu_assert_int_eq(0, unexpected);
-	mu_check(strstr(asked, "Continue painting") == NULL);
-	mu_check(strstr(asked, "question: Replace the current flic") != NULL);
-	mu_assert_int_eq(TEX_W, vb.pencel->width);
-	mu_check(frame_is_fixture(0));
+	mu_assert_int_eq(0, asked_n[PO_REQ_QUESTION]);
+	mu_check(strstr(seen.status[0], "No model") != NULL);
+	mu_assert_int_eq(30, vb.pencel->width);
+	mu_assert_string_eq("32 24", gvar("$objpaint.size"));
 }
 
 /* Session one picks Model > Load Model...; session two is the new model. */
@@ -961,7 +1079,7 @@ MU_TEST(objpaint_wireframe_item_toggles_the_overlay_and_its_checkmark)
 	mu_assert_int_eq(0, seen.n[3]);
 	mu_check(!seen.ok[5]);
 	mu_assert_string_eq(
-		"wire=0 wire_rgb=dcdcdc dot_rgb=ff0000 surround_rgb=303030 "
+		"wire=0 wire_rgb=dcdcdc dot_rgb=ff0000 surround_rgb=000000 "
 		"backfaces=0 affine=0 grad_top=87ceeb grad_bottom=0047ab up_y=0 "
 		"isolate=0 active_wire_rgb=ffffff paint_backfaces=0 glancing=80 "
 		"seam_padding=1 limit=0 limit_angle=45 limit_dist=2 limit_connected=-1 "
@@ -1224,6 +1342,8 @@ MU_TEST_SUITE(objpaint_2d_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
 	MU_RUN_TEST(objpaint_main_loads_fixture_model_and_enters_the_mode);
+	MU_RUN_TEST(objpaint_starts_with_no_model_and_asks_nothing);
+	MU_RUN_TEST(objpaint_blank_texture_size_is_one_requester);
 	MU_RUN_TEST(objpaint_load_keeps_the_users_picture_settings_across_the_reset);
 	MU_RUN_TEST(objpaint_crop_warning_is_shown_and_cancel_loads_nothing);
 	MU_RUN_TEST(objpaint_state_is_written_at_exit_and_resume_skips_the_import);

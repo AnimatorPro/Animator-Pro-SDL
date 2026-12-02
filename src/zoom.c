@@ -1356,6 +1356,87 @@ Errcode zoom_attach_view(Wndo* w, const Rectangle* box, SHORT scale, SHORT src_x
 	return Success;
 }
 
+/* floor(a / b) and ceil(a / b), b > 0 */
+static long floor_div_l(long a, long b)
+{
+	return a >= 0 ? a / b : -((-a + b - 1) / b);
+}
+
+static long ceil_div_l(long a, long b)
+{
+	return -floor_div_l(-a, b);
+}
+
+/* One axis of zoom_attach_view_at: the texels lo .. hi - 1 of a pencel
+ * size long, texel src at window point o, shown in a window side long.
+ * false when none is. */
+static bool attach_axis(long src, long o, long side, long size, long scale, long* lo, long* hi)
+{
+	*lo = src + ceil_div_l(-o, scale); /* the first texel starting at or right of 0 */
+	if (*lo < 0) {
+		*lo = 0;
+	}
+	*hi = src + ceil_div_l(side - o, scale);
+	if (*hi > size) {
+		*hi = size;
+	}
+	return *hi > *lo;
+}
+
+Errcode zoom_attach_view_at(Wndo* w, SHORT ox, SHORT oy, SHORT scale, SHORT src_x, SHORT src_y)
+{
+	long x0, x1, y0, y1, bx, by;
+
+	if (w == NULL) {
+		return Err_null_ref;
+	}
+	if (zview.attached) {
+		return Err_in_use;
+	}
+	if (scale < 1 || scale > 16 || w->width <= 0 || w->height <= 0) {
+		return Err_bad_input;
+	}
+	if (!attach_axis(src_x, ox, w->width, vb.pencel->width, scale, &x0, &x1) ||
+		!attach_axis(src_y, oy, w->height, vb.pencel->height, scale, &y0, &y1)) {
+		return Err_clipped;
+	}
+
+	unzoom();
+	zview.zoom_open = vs.zoom_open;
+	zview.zoomscale = vs.zoomscale;
+	zview.zcentx = vs.zcentx;
+	zview.zcenty = vs.zcenty;
+	zview.zrect = vl.zrect;
+	zview.attached = true;
+
+	vl.zrect.x = (SHORT)x0;
+	vl.zrect.y = (SHORT)y0;
+	vl.zrect.width = (SHORT)(x1 - x0);
+	vl.zrect.height = (SHORT)(y1 - y0);
+	/* where texel (x0, y0) lands, and the window the texels cover from it */
+	bx = ox + (x0 - src_x) * scale;
+	by = oy + (y0 - src_y) * scale;
+	zoom_box.x = (SHORT)bx;
+	zoom_box.y = (SHORT)by;
+	zoom_box.width = (SHORT)((x1 - x0) * scale < w->width - bx ? (x1 - x0) * scale : w->width - bx);
+	zoom_box.height =
+		(SHORT)((y1 - y0) * scale < w->height - by ? (y1 - y0) * scale : w->height - by);
+	zoom_box.next = NULL;
+
+	vs.zoomscale = scale;
+	zview.view_scale = scale;
+	vl.zoomwndo = w;
+	vs.zoom_open = 1;
+	zview.dirty.width = zview.dirty.height = 0;
+	zoom_it();
+	return Success;
+}
+
+void zoom_view_box(Rectangle* out)
+{
+	*out = *(Rectangle*)&(zoom_box.RECTSTART);
+}
+
 void zoom_detach_view(void)
 {
 	if (!zview.attached) {

@@ -56,7 +56,6 @@ Pull objpaint
 	"Next",301
 	"Previous",302
 	" Alpha",303
-	"Palette...",304
 	}
 }
 
@@ -88,15 +87,15 @@ image_file "Image File"
 blank "Blank Texture"
 cancel "Cancel"
 pick_image "Choose a texture image"
-blank_width "Blank texture width"
-blank_height "Blank texture height"
+blank_size "Blank texture size, width x height (1 to 4096 each)"
+blank_size_bad "Width x height, each a whole number from 1 to 4096, such as 256x256"
 crop_head "A flic has one size, so these textures will be cropped to %dx%d, keeping their bottom left corner:"
 crop_line "%s: %dx%d to %dx%d"
 crop_tail "The cropped image becomes the whole texture. The model's UVs still span the whole texture, so on these textures they no longer land on the same parts of the image."
 continue "Continue"
 replace "Replace the current flic with the %d textures of %s (%dx%d)? What is in the flic now is lost."
 import_failed "Could not read texture %s (error %d)."
-resume "Continue painting %s?"
+no_model "No model: Model > Load Model to open one"
 status "%s  texture %d of %d  %s"
 status_part "%s  texture %d of %d  %s  part %s"
 pick_part "Choose the part to work on"

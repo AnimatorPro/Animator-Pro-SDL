@@ -780,7 +780,7 @@ static void body_builtin(PocoActivation* activation)
 			if (in) {
 				seen.wrong[0] += (d & 0xFFFFFFu) != (pj_present_table()[ix] & 0xFFFFFFu);
 			} else {
-				seen.wrong[1] += (d & 0xFFFFFFu) != 0x303030u;
+				seen.wrong[1] += (d & 0xFFFFFFu) != SMODE_SURROUND_RGB;
 			}
 			if (wndo_dot_visible(w, (Coor)x, (Coor)y)) {
 				seen.wrong[2] += out_at(w->behind.x + x, w->behind.y + y) != (OPAQUE | d);
@@ -966,9 +966,9 @@ static void body_flatten(PocoActivation* activation)
 			seen.wrong[1] += got != ix; /* how many were changed */
 		}
 	}
-	/* the surround is the colour closest to (48, 48, 48) */
+	/* the surround is the colour closest to the surround's */
 	seen.got[0] = px[(size_t)(w->behind.y + box->y + 2) * scr()->width + w->behind.x + box->x - 3];
-	seen.want[0] = (uint32_t)closest_index(0x303030u, 0);
+	seen.want[0] = (uint32_t)closest_index(SMODE_SURROUND_RGB, 0);
 	seen.got[1] = px[(size_t)(w->behind.y + box->y) * scr()->width + w->behind.x + box->x];
 	seen.want[1] =
 		(uint32_t)closest_index(0x00F0E1D2u, idx_at(w->behind.x + box->x, w->behind.y + box->y));

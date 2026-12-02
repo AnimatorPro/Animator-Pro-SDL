@@ -84,7 +84,7 @@
 #define OP_WIRE_RGB 0xDCDCDCu
 #define OP_ACTIVE_WIRE_RGB 0xFFFFFFu
 #define OP_DOT_RGB 0xFF0000u
-#define OP_SURROUND_RGB 0x303030u
+#define OP_SURROUND_RGB 0x000000u
 
 /* The glancing cutoff's default (design 7.3), degrees. */
 #define OP_GLANCING_CUTOFF 80.0
@@ -189,7 +189,7 @@ int op_view_brush_footprint(const OpView* v, OpModel* m, int x, int y, const uin
 
 /* ObjGetState / ObjSetState: the view options and the camera as one line
  * of "key=value" words, "wire=1 wire_rgb=dcdcdc dot_rgb=ff0000
- * surround_rgb=303030 backfaces=0 affine=0 grad_top=87ceeb
+ * surround_rgb=000000 backfaces=0 affine=0 grad_top=87ceeb
  * grad_bottom=0047ab up_y=0 isolate=0 active_wire_rgb=ffffff
  * paint_backfaces=0 glancing=80 seam_padding=1 limit=0 limit_angle=45
  * limit_dist=2 limit_connected=-1 texel_brush=0" (colours in hex, glancing and the

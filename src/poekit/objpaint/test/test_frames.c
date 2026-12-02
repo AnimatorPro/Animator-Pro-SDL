@@ -577,10 +577,12 @@ MU_TEST(blank_texture_of_requested_size_is_assigned_to_every_material)
 			mu_assert_int_eq(OP_BLANK_FILL, m->textures[0].pixels[y * w + x]);
 		}
 	}
-	mu_assert_int_eq(255, cmap[OP_BLANK_FILL * 3]);
-	mu_assert_int_eq(255, cmap[OP_BLANK_FILL * 3 + 2]);
+	/* black */
+	mu_assert_int_eq(0, cmap[OP_BLANK_FILL * 3]);
+	mu_assert_int_eq(0, cmap[OP_BLANK_FILL * 3 + 1]);
+	mu_assert_int_eq(0, cmap[OP_BLANK_FILL * 3 + 2]);
 	mu_assert_int_eq(0, cmap[0] + cmap[1] + cmap[2]);
-	mu_check(m->textures[0].rgb[OP_BLANK_FILL] == 0xffffffu);
+	mu_check(m->textures[0].rgb[OP_BLANK_FILL] == 0x000000u);
 	mu_check(m->textures[0].rgb[255] == 0xffffffu); /* top of the grey ramp */
 	mu_check(m->island_map != NULL && m->tex_w == 12 && m->tex_h == 5);
 }
