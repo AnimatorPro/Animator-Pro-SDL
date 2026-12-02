@@ -116,6 +116,28 @@
  * characters holds at most 252 parentheses, so no script reaches it. */
 #define PO_MAX_PP_EXPRESSION_NESTING 256
 
+/* Constructs nested inside one another.  Each limit above holds for one
+ * construct; nesting several at once (statements, then a declaration's
+ * declarator or initializer, then expressions, ?: and casts, and a #if line
+ * read at the bottom) adds their stack together.  Each level therefore also
+ * adds its construct's cost below - about the most stack one level takes in
+ * any build, AddressSanitizer included, in bytes - and a compile whose
+ * nesting costs more than PO_MAX_NESTING_COST in all is refused.  One
+ * construct alone never reaches it, so the limits above are unchanged; the
+ * deepest combination it allows fits a 512 KB thread stack with room for
+ * the compile's own frames
+ * (poco_combined_nesting_fits_a_512k_thread_stack measures it).  Like the
+ * limits, it is a count, the same in every build. */
+#define PO_NEST_COST_STATEMENT 960
+#define PO_NEST_COST_EXPRESSION 2240
+#define PO_NEST_COST_UNARY 960
+#define PO_NEST_COST_CONDITIONAL 480
+#define PO_NEST_COST_DECLARATOR 2500
+#define PO_NEST_COST_STRUCT 3040
+#define PO_NEST_COST_INITIALIZER 1440
+#define PO_NEST_COST_PP_EXPRESSION 1024
+#define PO_MAX_NESTING_COST (448L * 1024)
+
 #define HASH_SIZE 256           /* hash table size, must change pocoutil.asm if this changes!!! */
 #define SZTOKE 512              /* max line length, token length */
 #define MAX_SYM_LEN 40          /* max significant chars in sym name */

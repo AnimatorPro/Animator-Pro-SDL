@@ -776,3 +776,10 @@ Changes made in each Poco version...
                       type, a shift has its promoted left operand's type (an
                       int shifted by a long count stays an int), and -c, ~c
                       and +c are ints.  Values were already computed as ints.
+                    > Constructs nested inside one another have a combined
+                      limit (PO_MAX_NESTING_COST), so that every construct at
+                      its own limit at once is refused rather than
+                      overflowing a 512 KB thread stack: it needed about 1.1
+                      MB under AddressSanitizer and 490 KB at -O3.  The ?:
+                      helpers are no longer inlined into the ?: recursion
+                      (a ?: chain at its limit took 212 KB at -O2, now 24 KB).

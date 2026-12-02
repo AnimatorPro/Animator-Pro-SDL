@@ -184,6 +184,7 @@ static Errcode compile_poco_sources_with_vm(
 	pcb->compile_err = Success;
 
 	memset(pcb->nesting, 0, sizeof(pcb->nesting));
+	pcb->nesting_cost = 0;
 
 	pcb->t.err_file = stdout;
 	pcb->t.library_dirs = vm != NULL ? vm->library_dirs : NULL;

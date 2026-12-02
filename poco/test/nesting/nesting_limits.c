@@ -21,6 +21,10 @@
  *   five-parens          ((((( ))))) compiles and runs
  *   stack-512k           every construct at its limit compiles on a 512 KB
  *                        thread; prints the stack each one used
+ *   combined-stack-512k  every construct nested inside the next at its
+ *                        limit is refused (the combined limit), and the
+ *                        deepest such nesting allowed compiles on a 512 KB
+ *                        thread; prints the stack each used
  *   reports-construct    one past the limit names the construct
  */
 #include <poco/poco.h>
@@ -29,6 +33,7 @@
 
 #include <pthread.h>
 #include <stdarg.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -267,6 +272,175 @@ static void gen_pp_parens(Text* t, int n)
 	text_add(t, "\nint main()\n{\n\treturn 1;\n}\n#endif\n");
 }
 
+/*----------------------------------------------------------------------------
+ * every construct at once.  a compile recurses through statements, a
+ * declaration's declarator or initializer, expressions, ?: chains and
+ * prefix operators in that order, and reads the next line - which may be a
+ * #if - at the bottom.  these scripts nest each one inside the next.  with
+ * every one at its own limit they pass the combined limit
+ * (PO_MAX_NESTING_COST); the deepest the combined limit allows must fit a
+ * 512 KB thread stack.
+ *--------------------------------------------------------------------------*/
+
+enum { PATH_CALLS, PATH_DECLARATOR, PATH_INITIALIZER };
+
+/* how deep each part goes; -1 is its own limit */
+typedef struct mix {
+	int path;
+	int statements; /* switch blocks around the innermost statement */
+	int middle;     /* declarator parentheses or initializer braces */
+	int expressions;
+	int conditionals;
+	int unary;
+	int pp_parens;
+} Mix;
+
+/* at its limit, everything around it taking the levels it must */
+static int part(int depth, int limit)
+{
+	return depth < 0 ? limit : depth;
+}
+
+/* x ? 1 : x ? 1 : ... (int)(int)...1, then a #if line read at that depth */
+static void add_innermost(Text* t, const Mix* m, bool constant)
+{
+	int pp = part(m->pp_parens, 252); /* as many as one #if line holds */
+
+	text_repeat(t, part(m->conditionals, PO_MAX_CONDITIONAL_NESTING),
+				constant ? "1 ? 1 :\n" : "x ? 1 :\n");
+	text_repeat(t, part(m->unary, PO_MAX_UNARY_NESTING), "(int)\n");
+	text_add(t, "1\n#if ");
+	text_repeat(t, pp, "(");
+	text_add(t, "1");
+	text_repeat(t, pp, ")");
+	text_add(t, "\n#endif\n");
+}
+
+static void gen_mix(Text* t, const Mix* m)
+{
+	/* the full expression and the ?: middle operands take one level each */
+	int exprs = part(m->expressions, PO_MAX_EXPRESSION_NESTING - 2);
+	/* a statement in the innermost block is at the statement limit; a
+	 * declaration takes one block of its own */
+	int stmts = part(m->statements, PO_MAX_STATEMENT_NESTING - 1 - (m->path != PATH_CALLS));
+	int middle, i;
+
+	if (m->path == PATH_INITIALIZER) {
+		middle = part(m->middle, PO_MAX_INITIALIZER_NESTING - 1);
+		text_add(t, "struct s1 { int a; };\n");
+		for (i = 2; i <= middle; i++) {
+			text_add(t, "struct s%d { struct s%d m; };\n", i, i - 1);
+		}
+	} else {
+		middle = part(m->middle, PO_MAX_DECLARATOR_NESTING - 1);
+	}
+	text_add(t, "%sint main()\n{\n\tint x = 0;\n", prelude);
+	text_repeat(t, stmts, "switch (x) { case 1:\n");
+	switch (m->path) {
+		case PATH_CALLS:
+			text_add(t, "return\n");
+			text_repeat(t, exprs, "f(\n");
+			add_innermost(t, m, false);
+			text_repeat(t, exprs, ")\n");
+			text_add(t, ";\n");
+			break;
+		case PATH_DECLARATOR:
+			text_add(t, "{\nint\n");
+			text_repeat(t, middle, "(\n");
+			text_add(t, "zz[\n");
+			text_repeat(t, exprs, "(\n");
+			add_innermost(t, m, true);
+			text_repeat(t, exprs, ")\n");
+			text_add(t, "]\n");
+			text_repeat(t, middle, ")\n");
+			text_add(t, ";\n}\n");
+			break;
+		default:
+			text_add(t, "{ struct s%d v =\n", middle);
+			text_repeat(t, middle, "{\n");
+			text_repeat(t, exprs, "f(\n");
+			add_innermost(t, m, false);
+			text_repeat(t, exprs, ")\n");
+			text_repeat(t, middle, "}\n");
+			text_add(t, ";\n}\n");
+			break;
+	}
+	text_repeat(t, stmts, "}\n");
+	text_add(t, "\treturn x;\n}\n");
+}
+
+/* each path with every part at its limit, and with one part varied by n */
+#define ALL_AT_LIMITS(path) {path, -1, -1, -1, -1, -1, -1}
+static const Mix full_mixes[] = {ALL_AT_LIMITS(PATH_CALLS), ALL_AT_LIMITS(PATH_DECLARATOR),
+								 ALL_AT_LIMITS(PATH_INITIALIZER)};
+
+static void gen_full_calls(Text* t, int n)
+{
+	(void)n;
+	gen_mix(t, &full_mixes[PATH_CALLS]);
+}
+
+static void gen_full_declarator(Text* t, int n)
+{
+	(void)n;
+	gen_mix(t, &full_mixes[PATH_DECLARATOR]);
+}
+
+static void gen_full_initializer(Text* t, int n)
+{
+	(void)n;
+	gen_mix(t, &full_mixes[PATH_INITIALIZER]);
+}
+
+/* every part not in keep scaled to n percent of its limit (at least 1) */
+enum { KEEP_STATEMENTS = 1, KEEP_MIDDLE = 2, KEEP_EXPRESSIONS = 4, KEEP_UNARY = 8 };
+
+static int scaled(int limit, int n)
+{
+	int v = limit * n / 100;
+
+	return v < 1 ? 1 : v;
+}
+
+static void gen_scaled(Text* t, int path, int keep, int n)
+{
+	Mix m = ALL_AT_LIMITS(path);
+	int lim_stmts = PO_MAX_STATEMENT_NESTING - 1 - (path != PATH_CALLS);
+	int lim_middle =
+		path == PATH_INITIALIZER ? PO_MAX_INITIALIZER_NESTING - 1 : PO_MAX_DECLARATOR_NESTING - 1;
+
+	if (!(keep & KEEP_STATEMENTS)) {
+		m.statements = scaled(lim_stmts, n);
+	}
+	if (!(keep & KEEP_MIDDLE)) {
+		m.middle = scaled(lim_middle, n);
+	}
+	if (!(keep & KEEP_EXPRESSIONS)) {
+		m.expressions = scaled(PO_MAX_EXPRESSION_NESTING - 2, n);
+	}
+	if (!(keep & KEEP_UNARY)) {
+		m.unary = scaled(PO_MAX_UNARY_NESTING, n);
+	}
+	m.conditionals = scaled(PO_MAX_CONDITIONAL_NESTING, n);
+	m.pp_parens = scaled(252, n);
+	gen_mix(t, &m);
+}
+
+#define SCALED(name, path, keep)          \
+	static void name(Text* t, int n)      \
+	{                                     \
+		gen_scaled(t, path, keep, n);     \
+	}
+SCALED(gen_calls_all, PATH_CALLS, 0)
+SCALED(gen_calls_statements, PATH_CALLS, KEEP_STATEMENTS)
+SCALED(gen_calls_expressions, PATH_CALLS, KEEP_EXPRESSIONS)
+SCALED(gen_calls_unary, PATH_CALLS, KEEP_UNARY)
+SCALED(gen_declarator_all, PATH_DECLARATOR, 0)
+SCALED(gen_declarator_middle, PATH_DECLARATOR, KEEP_MIDDLE)
+SCALED(gen_initializer_all, PATH_INITIALIZER, 0)
+SCALED(gen_initializer_middle, PATH_INITIALIZER, KEEP_MIDDLE)
+SCALED(gen_initializer_statements_middle, PATH_INITIALIZER, KEEP_STATEMENTS | KEEP_MIDDLE)
+
 typedef struct construct {
 	const char* name;
 	void (*gen)(Text* t, int n);
@@ -316,6 +490,35 @@ static const Construct constructs[] = {
 };
 
 #define CONSTRUCT_COUNT ((int)(sizeof(constructs) / sizeof(constructs[0])))
+
+#define COMBINED_ERROR "combined limit"
+
+/* every construct at its own limit, nested inside one another */
+static const Construct combined_full[] = {
+	{"statements+calls+?:+casts+#if", gen_full_calls, 1, 0, 1, COMBINED_ERROR},
+	{"statements+declarator+parens+?:+casts+#if", gen_full_declarator, 1, 0, 1, COMBINED_ERROR},
+	{"statements+initializer+calls+?:+casts+#if", gen_full_initializer, 1, 0, 1, COMBINED_ERROR},
+};
+
+#define COMBINED_FULL_COUNT ((int)(sizeof(combined_full) / sizeof(combined_full[0])))
+
+/* the same with one or two parts kept at their limits and the rest scaled
+ * down to n percent of theirs, n as large as the combined limit allows: the
+ * deepest nesting of each shape.  limit 101 bounds the bisection over n. */
+static const Construct combined[] = {
+	{"calls path, all scaled", gen_calls_all, 101, 0, 1, NULL},
+	{"calls path, statements at the limit", gen_calls_statements, 101, 0, 1, NULL},
+	{"calls path, calls at the limit", gen_calls_expressions, 101, 0, 1, NULL},
+	{"calls path, casts at the limit", gen_calls_unary, 101, 0, 1, NULL},
+	{"declarator path, all scaled", gen_declarator_all, 101, 0, 1, NULL},
+	{"declarator path, declarator at the limit", gen_declarator_middle, 101, 0, 1, NULL},
+	{"initializer path, all scaled", gen_initializer_all, 101, 0, 1, NULL},
+	{"initializer path, initializer at the limit", gen_initializer_middle, 101, 0, 1, NULL},
+	{"initializer path, statements and initializer", gen_initializer_statements_middle, 101, 0, 1,
+	 NULL},
+};
+
+#define COMBINED_COUNT ((int)(sizeof(combined) / sizeof(combined[0])))
 
 static int deepest(const Construct* c)
 {
@@ -497,6 +700,9 @@ static void memory_safe(void)
 	for (i = 0; i < CONSTRUCT_COUNT; i++) {
 		expect_compiles(&constructs[i], deepest(&constructs[i]));
 	}
+	for (i = 0; i < COMBINED_FULL_COUNT; i++) {
+		expect_refused(&combined_full[i], 1, COMBINED_ERROR);
+	}
 
 	gen_many_functions(&t, 2500);
 	out = compile_text("many functions", &t);
@@ -601,11 +807,12 @@ static void five_parens(void)
  *--------------------------------------------------------------------------*/
 
 #define STACK_LIMIT (512 * 1024)
-#define PAINTED_SIZE (1024 * 1024)
+#define PAINTED_SIZE (4 * 1024 * 1024) /* room to measure an overflow */
 #define PAINT 0xA5
 
 typedef struct stack_job {
 	const Construct* c;
+	int n;
 	Outcome out;
 } Stack_job;
 
@@ -613,7 +820,7 @@ static void* stack_job_run(void* arg)
 {
 	Stack_job* job = arg;
 
-	job->out = compile_construct(job->c, deepest(job->c));
+	job->out = compile_construct(job->c, job->n);
 	return NULL;
 }
 
@@ -639,7 +846,9 @@ static int run_thread(Stack_job* job, size_t size, void* stack)
 	return err;
 }
 
-static void stack_512k(void)
+/* compile each of list at depths[i] on a 512 KB thread, and report the
+ * stack each used */
+static void stack_check(const Construct* list, int count, const int* depths)
 {
 	unsigned char* block;
 	unsigned char* painted;
@@ -653,21 +862,14 @@ static void stack_512k(void)
 		return;
 	}
 	painted = block + (65536 - (uintptr_t)block % 65536) % 65536;
-	for (i = 0; i < CONSTRUCT_COUNT; i++) {
+	for (i = 0; i < count; i++) {
 		Stack_job job;
 		size_t used;
 		size_t low;
 
-		job.c = &constructs[i];
-		if (run_thread(&job, STACK_LIMIT, NULL) != 0) {
-			fail("could not run a thread with a 512 KB stack");
-			break;
-		}
-		if (job.out.status != POCO_STATUS_OK) {
-			fail("%s at %d did not compile on a 512 KB stack: %s", job.c->name, deepest(job.c),
-				 job.out.message);
-		}
-
+		job.c = &list[i];
+		job.n = depths[i];
+		/* measured first, so an overflow below still has its size printed */
 		memset(painted, PAINT, PAINTED_SIZE);
 		if (run_thread(&job, PAINTED_SIZE, painted) != 0) {
 			fail("could not run a thread on the painted stack");
@@ -679,14 +881,56 @@ static void stack_512k(void)
 		if (used > worst) {
 			worst = used;
 		}
-		printf("%-28s at %4d: %4zu KB of stack\n", job.c->name, deepest(job.c), used / 1024);
+		printf("%-44s at %4d: %4zu KB of stack\n", job.c->name, job.n, used / 1024);
 		if (used > STACK_LIMIT) {
-			fail("%s at %d used %zu bytes of stack, more than 512 KB", job.c->name, deepest(job.c),
-				 used);
+			fail("%s at %d used %zu bytes of stack, more than 512 KB", job.c->name, job.n, used);
+			continue; /* it would overflow the 512 KB thread */
+		}
+
+		if (run_thread(&job, STACK_LIMIT, NULL) != 0) {
+			fail("could not run a thread with a 512 KB stack");
+			break;
+		}
+		if (job.out.status != POCO_STATUS_OK) {
+			fail("%s at %d did not compile on a 512 KB stack: %s", job.c->name, job.n,
+				 job.out.message);
 		}
 	}
 	printf("worst: %zu KB of 512 KB\n", worst / 1024);
 	free(block);
+}
+
+static void stack_512k(void)
+{
+	int depths[CONSTRUCT_COUNT];
+	int i;
+
+	for (i = 0; i < CONSTRUCT_COUNT; i++) {
+		depths[i] = deepest(&constructs[i]);
+	}
+	stack_check(constructs, CONSTRUCT_COUNT, depths);
+}
+
+/* every construct nested inside the next: at their own limits together they
+ * pass the combined limit, and the deepest it allows fits 512 KB */
+static void combined_stack_512k(void)
+{
+	int depths[COMBINED_COUNT];
+	int i;
+
+	for (i = 0; i < COMBINED_FULL_COUNT; i++) {
+		expect_refused(&combined_full[i], 1, COMBINED_ERROR);
+	}
+	for (i = 0; i < COMBINED_COUNT; i++) {
+		const Construct* c = &combined[i];
+
+		depths[i] = deepest_compiling(c);
+		if (depths[i] < 1 || depths[i] >= 100) {
+			fail("%s: the combined limit stops it at %d%%, expected between 1%% and 99%%",
+				 c->name, depths[i]);
+		}
+	}
+	stack_check(combined, COMBINED_COUNT, depths);
 }
 
 int main(int argc, char** argv)
@@ -701,6 +945,7 @@ int main(int argc, char** argv)
 		{"same-in-every-build", same_in_every_build},
 		{"five-parens", five_parens},
 		{"stack-512k", stack_512k},
+		{"combined-stack-512k", combined_stack_512k},
 		{"reports-construct", reports_construct},
 	};
 

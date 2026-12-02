@@ -105,3 +105,14 @@ nested parenthesised declarators, 12 declarators modifying one type and 63
 nested structure definitions.  A compile with any one construct at its limit
 fits in a 512 KB thread stack, AddressSanitizer builds included, so a host
 can compile on a secondary thread.
+
+Constructs nested inside one another also have a combined limit, because
+their stack adds up: each level costs about what it takes on the stack in
+the hungriest build (an expression level the most, a `?:` level the least),
+and a compile whose nesting costs more than 448 KB in all fails with `nesting
+too deep: statements, expressions, declarations and #if nested inside one
+another pass the compiler's combined limit`.  No construct alone reaches it,
+and it too is a count, the same in every build.  Every construct at its own
+limit at once (255 `switch` blocks around 126 nested calls around 256 `?:`
+and 256 casts, say) passes it; anything it allows fits a 512 KB thread
+stack.

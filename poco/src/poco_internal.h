@@ -235,6 +235,7 @@ typedef struct poco_cb {
 	uint32_t libflags;
 	Poco_lib* builtin_lib;
 	int nesting[PO_NEST_COUNT]; /* current depth of each counted construct */
+	long nesting_cost;          /* their PO_NEST_COST_* summed (poco_limits.h) */
 	PreprocessorState t;
 	Tstack* curtoken;
 	Tstack* free_tokens;
