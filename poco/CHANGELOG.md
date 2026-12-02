@@ -754,7 +754,9 @@ Changes made in each Poco version...
                       of 300 was 44, and 256 && 1 was 0.
                     > A pointer that is not itself an lvalue can be indexed,
                       eg (c ? p : q)[i].
-                    > POCO_API_VERSION is 2.1.0.
+                    > POCO_API_VERSION is 2.1.0, and the CMake package version
+                      (project(Poco VERSION), PocoConfigVersion.cmake) follows
+                      it.
                     > A call to a variadic Poco function pops exactly what it
                       pushed: each variadic argument counted the size of the
                       argument before it, so v(1, 2, 3.0) left stack behind.
