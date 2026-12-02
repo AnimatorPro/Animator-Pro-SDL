@@ -277,7 +277,15 @@ REDO_POINTER_ARITHMETIC:
 	} else {
 		/*
 		 * 'normal' expression (ie, no pointer arithmetic)...
+		 *
+		 * the result type is C's: a shift has its promoted left operand's
+		 * type, any other arithmetic operator the usual arithmetic
+		 * conversions' type, so char and short operands give an int.
 		 */
+		bool is_shift = bi->ido_ops == po_lshift_ops || bi->ido_ops == po_rshift_ops;
+		TypeComp result_type = is_shift ? po_arith_type(&exp1->ctc)
+										: po_arith_common_type(&exp1->ctc, &exp0->ctc);
+
 		if (dot0 != dot1) {
 			if (dot0 == IDO_VOID || dot1 == IDO_VOID) {
 				po_say_fatal(pcb, "can't operate on a void");
@@ -288,10 +296,13 @@ REDO_POINTER_ARITHMETIC:
 				po_coerce_to_string(pcb, exp0);
 				po_coerce_to_string(pcb, exp1);
 			}
-#endif                            /* STRING_EXPERIMENT */
-			else if (dot0 > dot1) /* coerce num exp to larger type */
+#endif /* STRING_EXPERIMENT */
+			else if (is_shift && dot1 == IDO_INT && dot0 == IDO_LONG) {
+				/* an int shifted by a long count stays an int */
+				po_coerce_numeric_exp(pcb, exp0, dot1);
+			} else if (dot0 > dot1) { /* coerce num exp to larger type */
 				po_coerce_numeric_exp(pcb, exp1, dot0);
-			else {
+			} else {
 				po_coerce_numeric_exp(pcb, exp0, dot1);
 			}
 		}
@@ -307,6 +318,8 @@ REDO_POINTER_ARITHMETIC:
 		po_code_op(pcb, &(exp1->ecd), bi->ido_ops[dot0]);
 		if (bi->precedence == PREC_EQ || bi->precedence == PREC_COMPARE) {
 			po_set_base_type(pcb, &exp1->ctc, TYPE_INT, 0, NULL);
+		} else if (result_type != TYPE_END) {
+			po_set_base_type(pcb, &exp1->ctc, result_type, 0, NULL);
 		}
 		po_fold_const(pcb, exp1);
 	}

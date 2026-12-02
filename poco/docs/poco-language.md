@@ -18,6 +18,16 @@ leaves the result undecided, so `p != NULL && *p` never dereferences a null
 pointer.  The result is an `int`, `0` or `1`.  A constant left operand is
 decided at compile time, and a right operand it skips emits no code.
 
+## Arithmetic result types
+
+Operators give C's result types.  A `char` or `short` operand is promoted to
+`int`, so `sizeof(c + c)` is `sizeof(int)` for a `char c`, and so are `-c`,
+`~c` and `+c`.  Two arithmetic operands take the usual arithmetic conversions:
+the result has the wider operand's type (`int`, `long`, `float`, `double` in
+that order).  A shift has its promoted left operand's type: `i << 2L` is an
+`int`.  A comparison is an `int`.  A compound assignment computes in the
+promoted type and stores in its target's, so `c += 100` wraps as a `char`.
+
 ## The conditional operator `?:`
 
 `cond ? a : b` evaluates `cond`, then exactly one of `a` and `b`.  It has C's

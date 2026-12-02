@@ -398,6 +398,80 @@ bool po_set_base_type(Poco_cb* pcb, Type_info* ti, TypeComp tc, long dim, Struct
 }
 
 /*****************************************************************************
+ * the type an arithmetic operand has after C's integer promotions (char and
+ * short become int), or TYPE_END for an operand that is not an arithmetic
+ * scalar.
+ ****************************************************************************/
+TypeComp po_arith_type(const Type_info* ti)
+{
+	if (ti->comp_count != 1) {
+		return TYPE_END;
+	}
+	switch (ti->comp[0]) {
+		case TYPE_CHAR:
+		case TYPE_UCHAR:
+		case TYPE_SHORT:
+		case TYPE_USHORT:
+			return TYPE_INT;
+		case TYPE_INT:
+		case TYPE_UINT:
+		case TYPE_LONG:
+		case TYPE_ULONG:
+		case TYPE_FLOAT:
+		case TYPE_DOUBLE:
+			return ti->comp[0];
+		default:
+			return TYPE_END;
+	}
+}
+
+static int arith_rank(TypeComp t)
+{
+	switch (t) {
+		case TYPE_INT:
+			return 1;
+		case TYPE_UINT:
+			return 2;
+		case TYPE_LONG:
+			return 3;
+		case TYPE_ULONG:
+			return 4;
+		case TYPE_FLOAT:
+			return 5;
+		default: /* TYPE_DOUBLE */
+			return 6;
+	}
+}
+
+/*****************************************************************************
+ * the result type of C's usual arithmetic conversions on two operands, or
+ * TYPE_END when either is not an arithmetic scalar.
+ ****************************************************************************/
+TypeComp po_arith_common_type(const Type_info* a, const Type_info* b)
+{
+	TypeComp ta = po_arith_type(a), tb = po_arith_type(b);
+
+	if (ta == TYPE_END || tb == TYPE_END) {
+		return TYPE_END;
+	}
+	return arith_rank(ta) >= arith_rank(tb) ? ta : tb;
+}
+
+/*****************************************************************************
+ * apply C's integer promotions to the type of an operator's result: char
+ * and short become int.  the value is an int on the stack already; only the
+ * type, which sizeof and ?: see, changes.
+ ****************************************************************************/
+void po_promote_integer(Poco_cb* pcb, Type_info* ti)
+{
+	TypeComp t = po_arith_type(ti);
+
+	if (t != TYPE_END && t != ti->comp[0]) {
+		po_set_base_type(pcb, ti, t, 0, NULL);
+	}
+}
+
+/*****************************************************************************
  * copy type info data to another type_info structure.
  ****************************************************************************/
 bool po_copy_type(Poco_cb* pcb, Type_info* s, Type_info* d)

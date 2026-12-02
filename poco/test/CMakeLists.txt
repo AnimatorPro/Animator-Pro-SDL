@@ -1263,6 +1263,20 @@ set_tests_properties(poco_division_and_remainder_edge_cases PROPERTIES
     TIMEOUT 10
 )
 
+# C's integer promotions and usual arithmetic conversions for the result types
+# of arithmetic, shift, comparison and compound-assignment operators.
+add_test(
+    NAME poco_binary_operators_apply_the_integer_promotions
+    COMMAND $<TARGET_FILE:poco_cli>
+        "${CMAKE_CURRENT_SOURCE_DIR}/arith/integer_promotions.poc"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/arith"
+)
+set_tests_properties(poco_binary_operators_apply_the_integer_promotions PROPERTIES
+    PASS_REGULAR_EXPRESSION "poco_integer_promotions OK"
+    FAIL_REGULAR_EXPRESSION "FAIL:|Error"
+    TIMEOUT 10
+)
+
 # The public API version is 2.1.0: ?: is an additive language change.
 add_test(NAME poco_api_version_is_2_1_0 COMMAND $<TARGET_FILE:poco_cli> --version)
 set_tests_properties(poco_api_version_is_2_1_0 PROPERTIES
