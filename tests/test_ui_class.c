@@ -1747,9 +1747,8 @@ MU_TEST(marquee_in_zoom_window_is_ui_class_over_pic_pixels)
 	zy = zw->y + box->y;
 	mu_check(wrong_class(zx, zy, 8 * s, 8 * s, PJ_CLASS_PIC) == 0);
 
-	/* A marquee drawn into both windows. */
+	/* A marquee drawn into both windows (the checks below see it in each). */
 	vinit_marqihdr(&mh, 1, 1);
-	mu_check(mh.putdot == both_put_dot);
 	band.x = 1;
 	band.y = 2;
 	band.width = 6;
@@ -1963,6 +1962,46 @@ MU_TEST(size_polys_rubber_circle_is_ui_class_and_erases_clean)
 	mu_check(snap_diff(&before, NULL) == 0);
 	snap_free(&before);
 	mu_check(pj_class_current() == PJ_CLASS_PIC);
+}
+
+/* This fixture's pencel is smaller than the screen.  A rubber line to the
+ * window's edges and a rubber circle bigger than the pencel reach past it:
+ * they draw inside the pencel only, so the whole screen is as it was when
+ * they end (they left marquee dots around the pencel). */
+MU_TEST(rubber_axis_past_a_small_pencel_leaves_the_screen_as_it_was)
+{
+	Short_xy ends[2];
+	Snap before;
+	Errcode err;
+
+	mu_check(begin());
+	begin_rub(&before, 5, 5);
+	err = get_rub_axis(ends, swhite, sblack, PJ_CLASS_UI);
+	remove_driver();
+	mu_check(err >= Success);
+	mu_check(probe_runs == 1);
+	mu_check(probe_ui > 0);
+	mu_check(snap_diff(&before, NULL) == 0);
+	snap_free(&before);
+}
+
+MU_TEST(rubber_circle_bigger_than_the_pencel_leaves_the_screen_as_it_was)
+{
+	Short_xy cent;
+	SHORT diam;
+	Snap before;
+	Errcode err;
+
+	mu_check(begin());
+	begin_rub(&before, 5, 5); /* radius about 43: past every edge */
+	err = get_rub_circle(&cent, &diam, vb.screen->SWHITE, PJ_CLASS_UI);
+	remove_driver();
+	mu_check(err >= Success);
+	mu_check(diam / 2 > UNDO_FIXTURE_HEIGHT / 2);
+	mu_check(probe_runs == 1);
+	mu_check(probe_ui > 0);
+	mu_check(snap_diff(&before, NULL) == 0);
+	snap_free(&before);
 }
 
 /* tween.c tti_link */
@@ -3509,6 +3548,8 @@ MU_TEST_SUITE(ui_class_suite)
 	MU_RUN_TEST(full_zoom_redraw_keeps_pencel_ui_marks);
 	MU_RUN_TEST(mirror_axis_rubber_line_is_ui_class_and_erases_clean);
 	MU_RUN_TEST(size_polys_rubber_circle_is_ui_class_and_erases_clean);
+	MU_RUN_TEST(rubber_axis_past_a_small_pencel_leaves_the_screen_as_it_was);
+	MU_RUN_TEST(rubber_circle_bigger_than_the_pencel_leaves_the_screen_as_it_was);
 	MU_RUN_TEST(tween_link_rubber_vertex_is_ui_class_and_erases_clean);
 	MU_RUN_TEST(lasso_rubber_shape_is_ui_class_and_erases_clean);
 	MU_RUN_TEST(window_move_box_is_ui_class_and_the_window_lands_ui);

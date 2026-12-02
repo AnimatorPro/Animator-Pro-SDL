@@ -38,17 +38,49 @@ static int get_dowins(int bothwins)
 	return (DOFLI);
 }
 
+/* A pencel marqi draws inside the pencel only, where its erase (which
+ * restores from the pencel or undof) reaches.  The pencel window takes
+ * dots past its edges, onto the screen around it when it is smaller than
+ * the screen, and a rubber line to the window's edge or a circle bigger
+ * than the pencel left them there. */
+static bool in_pencel(Coor x, Coor y)
+{
+	return ((USHORT)x) < vb.pencel->width && ((USHORT)y) < vb.pencel->height;
+}
+
+static void pencel_put_dot(Raster* r, Pixel c, Coor x, Coor y)
+{
+	if (in_pencel(x, y)) {
+		pj_put_dot(r, c, x, y);
+	}
+}
+
+static void pencel_zoom_put_dot(Raster* r, Pixel c, Coor x, Coor y)
+{
+	if (in_pencel(x, y)) {
+		zoom_put_dot(r, c, x, y);
+	}
+}
+
+static void pencel_both_put_dot(Raster* r, Pixel c, Coor x, Coor y)
+{
+	if (in_pencel(x, y)) {
+		both_put_dot(r, c, x, y);
+	}
+}
+
 void cinit_marqihdr(Marqihdr* mh, Pixel oncolor, Pixel offcolor, bool bothwins)
 {
 	init_marqihdr(mh, (Wndo*)vb.pencel, NULL, oncolor, offcolor);
 	switch (get_dowins(bothwins)) {
 		case DOZOOM:
-			mh->putdot = zoom_put_dot;
+			mh->putdot = pencel_zoom_put_dot;
 			break;
 		case DOBOTH:
-			mh->putdot = both_put_dot;
+			mh->putdot = pencel_both_put_dot;
 			break;
-		default: /* set to put_dot by init_marqihdr */
+		default:
+			mh->putdot = pencel_put_dot;
 			break;
 	}
 }
