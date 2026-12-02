@@ -25,6 +25,10 @@ static int s_inner = 1 ? (0 && 1 / 0) + 4 : 5 / 0;
 int g_cond = 0 ? 1 / 0 : 6;
 enum { E_AND = 0 && 1 / 0, E_COND = 1 ? 7 : 1 / 0, E_OR = 1 || 1 / 0 };
 int sized[1 ? 4 : 1 / 0];
+int arr[4];
+static int s_sizeof = sizeof(1 / 0);         /* sizeof never evaluates */
+static int s_comma = 0 ? (1, 1 / 0) : 2;    /* a comma in the unselected arm */
+static int* s_index = &arr[0 ? 1 / 0 : 1]; /* a subscript's unselected arm */
 
 int calls = 0;
 int f(void) { calls++; return 0; }
@@ -43,6 +47,9 @@ main()
 	check(g_cond == 6, "global, unselected ?: arm");
 	check(E_AND == 0 && E_COND == 7 && E_OR == 1, "enum values");
 	check(sizeof(sized) == 4 * sizeof(int), "array size");
+	check(s_sizeof == sizeof(int), "sizeof operand");
+	check(s_comma == 2, "comma in the unselected arm");
+	check(s_index == &arr[1], "subscript with an unselected arm");
 
 	r = 1 || 1 / 0;
 	check(r == 1, "skipped || operand in code");
