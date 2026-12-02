@@ -154,9 +154,10 @@ static long pp_apply(SHORT ttype, long ret, long rhs)
 		case '-':
 			return ret - rhs;
 		case '/':
-			return rhs == 0 ? 0 : ret / rhs;
+			/* LONG_MIN / -1 traps on x86: negate, wrapping */
+			return rhs == 0 ? 0 : rhs == -1 ? (long)(0ul - (unsigned long)ret) : ret / rhs;
 		case '%':
-			return rhs == 0 ? 0 : ret % rhs;
+			return rhs == 0 || rhs == -1 ? 0 : ret % rhs;
 		default: /* '*' */
 			return ret * rhs;
 	}

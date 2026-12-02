@@ -1,0 +1,10 @@
+/* x % 0 at run time stops as x / 0 does, rather than trapping the host
+ * (x86) or giving x (arm64). */
+main()
+{
+	int z = 0;
+	long lz = 0L;
+
+	printf("%ld\n", 7L % lz);
+	printf("%d\n", 7 % z);
+}

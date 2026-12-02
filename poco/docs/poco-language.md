@@ -67,6 +67,9 @@ Where a constant is required (static initializers, array sizes, enum values,
 expression`.  In other code it runs as written, as in C, so `int x = 1 / 0;`
 in a function stops at run time with `Attempt to divide by zero`.
 
+`x % 0` is a division by zero too.  `INT_MIN / -1`, which overflows in C,
+gives `INT_MIN`, and `INT_MIN % -1` gives `0` (likewise for `long`).
+
 ## Nesting limits
 
 The compiler is recursive, so it limits how deeply each construct can nest.
