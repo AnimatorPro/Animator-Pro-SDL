@@ -49,6 +49,7 @@
 #include "idriver.h"
 #include "inks.h"
 #include "input.h"
+#include "jfile.h"
 #include "jimk.h"
 #include "mask.h"
 #include "menus.h"
@@ -63,6 +64,7 @@
 #include "rastcurs.h"
 #include "render.h"
 #include "smode.h"
+#include "u8file.h"
 #include "undo_fixture.h"
 #include "undo_redo/undo_redo.h"
 #include "vpsubs.h"
@@ -3012,7 +3014,8 @@ static Errcode run_objpaint(Poc_body body)
 
 	if (copy_file(OBJPAINT_POC, at("objpaint.poc")) < 0 ||
 		copy_file(OBJPAINT_MU, at("objpaint.mu")) < 0 ||
-		copy_file(OBJPAINT_EXPORT_POC, at("objpaint_export.poc")) < 0 ||
+		(pj_mkdir_utf8(at("objpaint")) != 0 && !pj_folder_exists(at("objpaint"))) ||
+		copy_file(OBJPAINT_EXPORT_POC, at("objpaint/export.poc")) < 0 ||
 		copy_file(OBJPAINT_POE, at("objpaint.poe")) < 0) {
 		return Err_create;
 	}

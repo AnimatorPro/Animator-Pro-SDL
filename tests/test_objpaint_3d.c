@@ -60,6 +60,7 @@
 #include "input.h"
 #include "input/idr_sdl.h"
 #include "idriver.h"
+#include "jfile.h"
 #include "jimk.h"
 #include "menus.h"
 #include "picdrive.h"
@@ -68,6 +69,7 @@
 #include "present.h"
 #include "qpoco.h"
 #include "smode.h"
+#include "u8file.h"
 #include "undo_fixture.h"
 #include "undo_redo/undo_redo.h"
 #include "wndo.h"
@@ -928,7 +930,8 @@ static int sp_stage(void)
 
 	if (copy_file(OBJPAINT_POC, sp_at("objpaint.poc")) < 0 ||
 		copy_file(OBJPAINT_MU, sp_at("objpaint.mu")) < 0 ||
-		copy_file(OBJPAINT_EXPORT_POC, sp_at("objpaint_export.poc")) < 0 ||
+		(pj_mkdir_utf8(sp_at("objpaint")) != 0 && !pj_folder_exists(sp_at("objpaint"))) ||
+		copy_file(OBJPAINT_EXPORT_POC, sp_at("objpaint/export.poc")) < 0 ||
 		copy_file(OBJPAINT_POE, sp_at("objpaint.poe")) < 0) {
 		return -1;
 	}

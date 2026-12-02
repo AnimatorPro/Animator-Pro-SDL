@@ -914,7 +914,7 @@ if (TARGET vpcore AND WITH_POCO AND TARGET objpaint)
 endif()
 
 ###############################################################################
-# objpaint.poe: objpaint_export.poc writes a fixture model's frames as texture
+# objpaint.poe: objpaint/export.poc writes a fixture model's frames as texture
 # files through the host's picture drivers and rewrites the MTL.
 ###############################################################################
 if (TARGET vpcore AND WITH_POCO AND TARGET objpaint)
@@ -930,8 +930,9 @@ if (TARGET vpcore AND WITH_POCO AND TARGET objpaint)
 	)
 	target_compile_definitions(test_objpaint_export PRIVATE CLIB_MEMORY
 		OBJPAINT_POE="$<TARGET_FILE:objpaint>"
-		OBJPAINT_EXPORT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint_export.poc"
-		OBJPAINT_EXPORT_RUN_POC="${CMAKE_SOURCE_DIR}/src/poekit/objpaint/test/objpaint_export_run.poc")
+		OBJPAINT_EXPORT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint/export.poc"
+		OBJPAINT_EXPORT_RUN_POC="${CMAKE_SOURCE_DIR}/src/poekit/objpaint/test/objpaint_export_run.poc"
+		RESOURCE_SRC_DIR="${CMAKE_SOURCE_DIR}/src/resource")
 	target_link_libraries(test_objpaint_export PRIVATE vpcore ani_poco_adapter miniz)
 	add_dependencies(test_objpaint_export objpaint)
 	add_test(NAME poco_objpaint_export COMMAND test_objpaint_export
@@ -992,7 +993,7 @@ if (TARGET vpcore AND WITH_POCO AND TARGET objpaint)
 		OBJPAINT_POE="$<TARGET_FILE:objpaint>"
 		OBJPAINT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint.poc"
 		OBJPAINT_MU="${CMAKE_SOURCE_DIR}/src/resource/objpaint.mu"
-		OBJPAINT_EXPORT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint_export.poc"
+		OBJPAINT_EXPORT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint/export.poc"
 		OBJPAINT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/objpaint")
 	target_link_libraries(test_objpaint_2d PRIVATE vpcore ani_poco_adapter miniz)
 	add_dependencies(test_objpaint_2d objpaint)
@@ -1022,7 +1023,7 @@ if (TARGET vpcore AND WITH_POCO AND TARGET objpaint)
 		OBJPAINT_POE="$<TARGET_FILE:objpaint>"
 		OBJPAINT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint.poc"
 		OBJPAINT_MU="${CMAKE_SOURCE_DIR}/src/resource/objpaint.mu"
-		OBJPAINT_EXPORT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint_export.poc"
+		OBJPAINT_EXPORT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint/export.poc"
 		OBJPAINT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/objpaint")
 	target_link_libraries(test_objpaint_3d PRIVATE vpcore ani_poco_adapter)
 	add_dependencies(test_objpaint_3d objpaint)
@@ -1052,7 +1053,7 @@ if (TARGET vpcore AND WITH_POCO AND TARGET objpaint)
 		OBJPAINT_POE="$<TARGET_FILE:objpaint>"
 		OBJPAINT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint.poc"
 		OBJPAINT_MU="${CMAKE_SOURCE_DIR}/src/resource/objpaint.mu"
-		OBJPAINT_EXPORT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint_export.poc"
+		OBJPAINT_EXPORT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint/export.poc"
 		OBJPAINT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/objpaint")
 	target_link_libraries(test_objpaint_paint PRIVATE vpcore ani_poco_adapter miniz)
 	add_dependencies(test_objpaint_paint objpaint)

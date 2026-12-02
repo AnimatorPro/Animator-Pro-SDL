@@ -1,7 +1,8 @@
-/* objpaint_export.poc - Export Textures and Export Current for objpaint.poc.
+/* objpaint/export.poc - Export Textures and Export Current for objpaint.poc.
  *
  * Included by the script that loads objpaint.poe; it asks nothing of the
- * user.  The caller shows export_plan's list in its confirmation and, on OK,
+ * user.  It lives in a subfolder so the Poco menu, which lists only the
+ * resource folder's own *.poc files, does not offer it as a script.  The caller shows export_plan's list in its confirmation and, on OK,
  * calls export_textures.
  *
  * Each texture is a frame.  For each one exported: SetFrame to it, pick the

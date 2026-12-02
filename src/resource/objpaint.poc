@@ -53,7 +53,7 @@
 #include <errcodes.h>
 
 /* export_plan() and export_textures(). */
-#include "objpaint_export.poc"
+#include "objpaint/export.poc"
 
 /* Menu bar items: the numbers in OBJPAINT.MU. */
 #define ITEM_LOAD 101

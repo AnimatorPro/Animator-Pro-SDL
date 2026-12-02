@@ -1,4 +1,4 @@
-/* test_objpaint_export.c - objpaint_export.poc in the headless Animator
+/* test_objpaint_export.c - objpaint/export.poc in the headless Animator
  * fixture: the real objpaint.poe loads a fixture model, the script turns its
  * textures into frames and exports them through the host's picture drivers
  * (objpaint_export_run.poc).  The tests then read what was written: the
@@ -28,6 +28,7 @@
 #include "u8file.h"
 #include "undo_fixture.h"
 #include "undo_redo/undo_redo.h"
+#include "wildlist.h"
 
 static void* quiet_token;
 
@@ -183,7 +184,8 @@ static int run(const RunSpec* spec, char* report, size_t size)
 
 	report[0] = '\0';
 	if (copy_file(OBJPAINT_POE, at("objpaint.poe"), NULL) < 0 ||
-		copy_file(OBJPAINT_EXPORT_POC, at("objpaint_export.poc"), NULL) < 0) {
+		(pj_mkdir_utf8(at("objpaint")) != 0 && !pj_folder_exists(at("objpaint"))) ||
+		copy_file(OBJPAINT_EXPORT_POC, at("objpaint/export.poc"), NULL) < 0) {
 		return -1;
 	}
 	snprintf(define, sizeof(define),
@@ -966,6 +968,47 @@ MU_TEST(picture_writers_write_to_utf8_names)
 	free(png.pixels);
 }
 
+/* The Poco menu lists resource_dir's *.POC (mainpull.c).  Every file it
+ * lists must be a runnable script: the export code, which objpaint.poc
+ * includes, lives in a subfolder so it is not offered as a script. */
+MU_TEST(poco_menu_lists_only_runnable_scripts)
+{
+	Names* list = NULL;
+	Names* n;
+	char path[1024];
+	char line[512];
+	int listed = 0;
+	int without_main = 0;
+
+	mu_assert_int_eq(Success, build_wild_list(&list, RESOURCE_SRC_DIR, "*.POC", false));
+	for (n = list; n != NULL; n = n->next) {
+		FILE* f;
+		int has_main = 0;
+
+		snprintf(path, sizeof(path), "%s/%s", RESOURCE_SRC_DIR, n->name);
+		f = fopen(path, "r");
+		mu_check(f != NULL);
+		if (f == NULL) {
+			continue;
+		}
+		listed++;
+		while (fgets(line, sizeof(line), f) != NULL) {
+			if (strncmp(line, "main(", 5) == 0 || strncmp(line, "int main(", 9) == 0 ||
+				strncmp(line, "void main(", 10) == 0) {
+				has_main = 1;
+			}
+		}
+		fclose(f);
+		if (!has_main) {
+			fprintf(stderr, "Poco menu lists %s, which has no main\n", n->name);
+			without_main++;
+		}
+	}
+	free_wild_list(&list);
+	mu_check(listed > 0);
+	mu_assert_int_eq(0, without_main);
+}
+
 MU_TEST_SUITE(objpaint_export_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -980,6 +1023,7 @@ MU_TEST_SUITE(objpaint_export_suite)
 	MU_RUN_TEST(export_into_an_unwritable_directory_fails_and_writes_nothing);
 	MU_RUN_TEST(failed_picture_write_is_reported_only_by_the_script);
 	MU_RUN_TEST(picture_writers_write_to_utf8_names);
+	MU_RUN_TEST(poco_menu_lists_only_runnable_scripts);
 #ifdef __linux__
 	MU_RUN_TEST(png_writer_reports_a_failed_close);
 #endif

@@ -1,4 +1,4 @@
-/* objpaint_export_run.poc - objpaint_export.poc in the headless fixture:
+/* objpaint_export_run.poc - objpaint/export.poc in the headless fixture:
  * load a model, turn its textures into frames as objpaint.poc does, then
  * export them.
  *
@@ -15,7 +15,7 @@
 
 #pragma poco library "objpaint.poe"
 
-#include "objpaint_export.poc"
+#include "objpaint/export.poc"
 
 int errors = 0;
 FILE *report;
