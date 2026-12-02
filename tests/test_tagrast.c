@@ -7,9 +7,12 @@
  * pj_* entry points where there are any, and many touch the raster edges.
  */
 
+#define _DARWIN_C_SOURCE /* MAP_ANON (tests/ is built on Apple only) */
 #include "minunit.h"
 
 #include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 #include "rastcall.h"
 #include "rastlib.h"
@@ -690,6 +693,53 @@ MU_TEST(tagrast_default_class_is_pic)
 	mu_check(pj_tagrast_class_plane(NULL) == NULL);
 }
 
+/* A mask whose last byte is the last readable byte before a guard page:
+ * expanding it must not read on (mask1line and mask2line read the byte
+ * after a line that ended on a byte boundary, one past the bitmap). */
+MU_TEST(mask_blits_read_no_byte_past_the_mask)
+{
+	enum { MW = 16, MH = 3, MBPR = MW / 8 };
+	long page = sysconf(_SC_PAGESIZE);
+	UBYTE* region;
+	UBYTE* m;
+	Raster* targets[2];
+	int t, x, y;
+
+	region = mmap(NULL, (size_t)page * 2, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+	mu_check(region != MAP_FAILED);
+	if (region == MAP_FAILED) {
+		return;
+	}
+	mu_check(mprotect(region + page, (size_t)page, PROT_NONE) == 0);
+	m = region + page - MBPR * MH;
+	for (y = 0; y < MH; y++) {
+		m[y * MBPR] = 0x81;
+		m[y * MBPR + 1] = (UBYTE)(0x01 << y);
+	}
+	targets[0] = (Raster*)&plain;
+	targets[1] = (Raster*)&tag;
+	for (t = 0; t < 2; t++) {
+		pj_set_rect(targets[t], 1, 0, 0, W, H);
+		pj_mask1blit(m, MBPR, 0, 0, targets[t], 0, 0, MW, MH, 7);
+		for (y = 0; y < MH; y++) {
+			for (x = 0; x < MW; x++) {
+				int on = (m[y * MBPR + (x >> 3)] & (0x80 >> (x & 7))) != 0;
+
+				mu_assert_int_eq(on ? 7 : 1, pj_get_dot(targets[t], x, y));
+			}
+		}
+		pj_mask2blit(m, MBPR, 0, 0, targets[t], 0, 0, MW, MH, 8, 9);
+		for (y = 0; y < MH; y++) {
+			for (x = 0; x < MW; x++) {
+				int on = (m[y * MBPR + (x >> 3)] & (0x80 >> (x & 7))) != 0;
+
+				mu_assert_int_eq(on ? 8 : 9, pj_get_dot(targets[t], x, y));
+			}
+		}
+	}
+	munmap(region, (size_t)page * 2);
+}
+
 MU_TEST_SUITE(tagrast_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -701,6 +751,7 @@ MU_TEST_SUITE(tagrast_suite)
 	MU_RUN_TEST(tagrast_plain_to_tagged_takes_current_class);
 	MU_RUN_TEST(tagrast_class_scope_stack_nests_and_restores);
 	MU_RUN_TEST(tagrast_default_class_is_pic);
+	MU_RUN_TEST(mask_blits_read_no_byte_past_the_mask);
 }
 
 int main(int argc, char* argv[])

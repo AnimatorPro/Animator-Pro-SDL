@@ -100,7 +100,9 @@ static void mask1line(UBYTE* mbytes, UBYTE bit1, Pixel* lbuf, Coor width, const 
 			*lbuf++ = oncolor;
 		}
 
-		if ((bit1 >>= 1) == 0) {
+		/* the next byte only if a pixel of it is wanted: a line ending at
+		 * the end of a byte must not read past the bitmap */
+		if ((bit1 >>= 1) == 0 && width > 0) {
 			bit1 = 0x80;
 			byte = *mbytes++;
 		}
@@ -156,7 +158,9 @@ static void mask1line(UBYTE* mbytes, UBYTE bit1, Ucoor width, const Raster* dest
 			PUT_DOT(dest, oncolor, dest_x, dest_y);
 		}
 		dest_x++;
-		if ((bit1 >>= 1) == 0) {
+		/* the next byte only if a pixel of it is wanted: a line ending at
+		 * the end of a byte must not read past the bitmap */
+		if ((bit1 >>= 1) == 0 && width > 0) {
 			bit1 = 0x80;
 			byte = *mbytes++;
 		}
@@ -202,7 +206,9 @@ static void mask2line(UBYTE* mbytes, UBYTE bit1, Pixel* lbuf, Ucoor width, const
 			*lbuf++ = offcolor;
 		}
 
-		if ((bit1 >>= 1) == 0) {
+		/* the next byte only if a pixel of it is wanted: a line ending at
+		 * the end of a byte must not read past the bitmap */
+		if ((bit1 >>= 1) == 0 && width > 0) {
 			bit1 = 0x80;
 			byte = *mbytes++;
 		}
