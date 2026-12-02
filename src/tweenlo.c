@@ -255,10 +255,12 @@ static void find_inter_points(Tw_tlist* tls)
 static void lshift_vertices(Short_xyz* v, int count, int shift)
 /* Scale up the xyz values of all vertices by a power of 2 */
 {
+	int mul = 1 << shift; /* multiply: a left shift of a negative is undefined */
+
 	while (--count >= 0) {
-		v->x <<= shift;
-		v->y <<= shift;
-		v->z <<= shift;
+		v->x = (SHORT)(v->x * mul);
+		v->y = (SHORT)(v->y * mul);
+		v->z = (SHORT)(v->z * mul);
 		v += 1;
 	}
 }
