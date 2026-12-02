@@ -32,3 +32,16 @@ add_test(
 set_tests_properties(poco_colorutl_functional PROPERTIES
     TIMEOUT 15
 )
+
+# rexlib_header (Setup_Pocorex) is not exported: two copies of the module
+# loaded at once would both define it (an ASan odr-violation).
+if(UNIX AND CMAKE_NM)
+    add_test(
+        NAME colorutl_keeps_rexlib_header_to_itself
+        COMMAND ${CMAKE_COMMAND}
+            -DNM=${CMAKE_NM}
+            -DMODULE=$<TARGET_FILE:colorutl>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/verify-no-shared-header.cmake
+    )
+    set_tests_properties(colorutl_keeps_rexlib_header_to_itself PROPERTIES TIMEOUT 15)
+endif()
