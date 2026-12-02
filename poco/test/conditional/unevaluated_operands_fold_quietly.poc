@@ -1,0 +1,65 @@
+/* A constant operand C never evaluates may be one that cannot be evaluated
+ * (1 / 0): a skipped && or || operand, or the unselected arm of a constant
+ * ?:.  It compiles quietly, in static initializers, enum values, array
+ * sizes and case labels as well as in code, and never runs. */
+/* check() ends the run with an out-of-bounds store when a case fails, so the
+ * CLI exits non-zero and the failing case is printed first. */
+void check(int ok, char* what)
+{
+	int trap[1];
+	int i = 1;
+
+	if (!ok) {
+		printf("FAIL: %s\n", what);
+		trap[i] = 0;
+	}
+}
+
+static int s_cond = 0 ? 1 / 0 : 2;
+static int s_and = 0 && 1 / 0;
+static int s_or = 1 || 1 / 0;
+static int s_mod = 1 ? 3 : 1 % 0;
+static double s_double = 1 ? 1.5 : 1 / 0;
+static int s_nested = 0 && (1 / 0 || 2 / 0);
+static int s_inner = 1 ? (0 && 1 / 0) + 4 : 5 / 0;
+int g_cond = 0 ? 1 / 0 : 6;
+enum { E_AND = 0 && 1 / 0, E_COND = 1 ? 7 : 1 / 0, E_OR = 1 || 1 / 0 };
+int sized[1 ? 4 : 1 / 0];
+
+int calls = 0;
+int f(void) { calls++; return 0; }
+
+main()
+{
+	int r, n;
+
+	check(s_cond == 2, "static, unselected ?: arm");
+	check(s_and == 0, "static, skipped && operand");
+	check(s_or == 1, "static, skipped || operand");
+	check(s_mod == 3, "static, unselected % arm");
+	check(s_double == 1.5, "static double, unselected ?: arm");
+	check(s_nested == 0, "static, operands nested in a skipped operand");
+	check(s_inner == 4, "static, a skipped operand inside the selected arm");
+	check(g_cond == 6, "global, unselected ?: arm");
+	check(E_AND == 0 && E_COND == 7 && E_OR == 1, "enum values");
+	check(sizeof(sized) == 4 * sizeof(int), "array size");
+
+	r = 1 || 1 / 0;
+	check(r == 1, "skipped || operand in code");
+	r = (0 && 5 / 0) + 10;
+	check(r == 10, "skipped && operand in code");
+	r = 0 ? 1 / 0 : f() + 3;
+	check(r == 3 && calls == 1, "unselected arm in code, the selected one runs");
+	n = 0;
+	switch (3) {
+		case 0 ? 1 / 0 : 3:
+			n = 1;
+			break;
+	}
+	check(n == 1, "case label");
+	/* a non-constant condition keeps both arms: only the taken one runs */
+	r = calls ? 8 : 1 / 0;
+	check(r == 8, "non-constant condition, the other arm never runs");
+
+	printf("unevaluated_constant_operands_fold_quietly OK\n");
+}

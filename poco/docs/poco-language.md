@@ -56,6 +56,17 @@ usable wherever C wants a constant: static and global initializers
 `#if` accepts `?:` with the same precedence and associativity:
 `#if defined(LEVEL) ? LEVEL > 1 : 0`.
 
+## Constants that cannot be evaluated
+
+As in C, an operand that is never evaluated may be a constant that cannot be,
+such as `1 / 0`: a right operand of `&&` or `||` skipped by a constant left
+operand, or the arm of a constant `?:` that is not selected.  `int g = 0 ? 1 /
+0 : 2;`, `0 && 1 / 0` and `1 || 1 / 0` compile quietly and are constant.
+Where a constant is required (static initializers, array sizes, enum values,
+`case` labels), an evaluated one is an error, `cannot evaluate constant
+expression`.  In other code it runs as written, as in C, so `int x = 1 / 0;`
+in a function stops at run time with `Attempt to divide by zero`.
+
 ## Nesting limits
 
 The compiler is recursive, so it limits how deeply each construct can nest.

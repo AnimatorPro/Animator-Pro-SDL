@@ -1,0 +1,6 @@
+/* The right operand of && is evaluated when the left is true. */
+static int g = 1 && 1 / 0;
+
+main()
+{
+}

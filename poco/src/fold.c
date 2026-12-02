@@ -40,7 +40,6 @@ void po_fold_const(Poco_cb* pcb, Exp_frame* exp)
 {
 	SHORT csize;
 	Code_buf* cb;
-	Errcode err;
 	char fold_stack[16 * sizeof(double)] = {0};
 	const Poco_program_code fold_code = {.stack_size = sizeof(fold_stack)};
 	PocoActivation foldenv = {
@@ -58,10 +57,18 @@ void po_fold_const(Poco_cb* pcb, Exp_frame* exp)
 
 	cb = &exp->ecd;
 	po_code_op(pcb, cb, OP_END);
-	if (Success > (err = po_run_ops(&foldenv, cb->code_buf, NULL))) {
-		pcb->global_err = err;
-		po_say_fatal(pcb, "cannot evaluate constant expression");
-		PO_CHECK_ABORT_VOID(pcb);
+	PO_CHECK_ABORT_VOID(pcb);
+	if (Success > po_run_ops(&foldenv, cb->code_buf, NULL)) {
+		/* As in C, a constant operand that cannot be evaluated (1 / 0) is
+		 * an error only where it is evaluated: it may yet be an operand C
+		 * never evaluates, a skipped && or || operand or the unselected arm
+		 * of a constant ?:, which drops it.  Keep its code, no longer
+		 * constant, and let a context that needs a constant report it
+		 * (po_need_foldable()); anywhere else it runs as written. */
+		po_backup_code(pcb, cb, sizeof(int));
+		exp->pure_const = false;
+		exp->fold_failed = true;
+		return;
 	}
 	csize = po_get_type_size(&exp->ctc);
 	clear_code_buf(pcb, cb);
@@ -70,6 +77,19 @@ void po_fold_const(Poco_cb* pcb, Exp_frame* exp)
 
 	//	printf("Did it, now it looks like:\n");
 	//	po_dump_codebuf(pcb, &exp->ecd);
+}
+
+bool po_need_foldable(Poco_cb* pcb, Exp_frame* exp)
+/*****************************************************************************
+ * where a constant is required, report a constant operand that could not be
+ * evaluated (po_fold_const()).  returns false when it reported one.
+ ****************************************************************************/
+{
+	if (exp->fold_failed) {
+		po_say_fatal(pcb, "cannot evaluate constant expression");
+		return false;
+	}
+	return true;
 }
 
 int po_eval_const_expression(Poco_cb* pcb, Exp_frame* exp)
@@ -88,7 +108,7 @@ int po_eval_const_expression(Poco_cb* pcb, Exp_frame* exp)
 		.stack_size = sizeof(fold_stack),
 	};
 
-	if (!exp->pure_const) {
+	if (!exp->pure_const && po_need_foldable(pcb, exp)) {
 		po_say_fatal(pcb, "integer constant expression required");
 	}
 	PO_CHECK_ABORT(pcb, 0);

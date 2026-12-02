@@ -87,6 +87,7 @@ typedef struct exp_frame {
 	PoBoolean includes_assignment;
 	PoBoolean pure_const;
 	PoBoolean left_complex;
+	PoBoolean fold_failed; /* holds a constant operand that cannot be evaluated */
 } Exp_frame;
 
 typedef struct line_data {
