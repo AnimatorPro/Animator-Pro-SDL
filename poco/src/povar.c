@@ -522,6 +522,7 @@ void po_get_array(Poco_cb* pcb, Exp_frame* e)
 	/* have computed parts of array expression common to left and right side... */
 	po_concatenate_code(pcb, &e->left, &iex->ecd); /* this is all for left side */
 	po_concatenate_code(pcb, &e->ecd, &iex->ecd);  /* Right side still needs a OP_XREF */
+	e->fold_failed |= iex->fold_failed; /* an index that cannot be evaluated */
 	if ((op = ref_op(pcb, ti)) < 0) {
 		goto TRASHIT;
 	}

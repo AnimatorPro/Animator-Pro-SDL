@@ -1,0 +1,6 @@
+/* A prefix operator's operand is evaluated. */
+static int g = -(1 / 0) + !(2 / 0);
+
+main()
+{
+}

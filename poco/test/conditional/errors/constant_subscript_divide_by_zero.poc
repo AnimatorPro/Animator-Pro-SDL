@@ -1,0 +1,7 @@
+/* An array subscript in an address constant is evaluated. */
+int arr[4];
+static int *p = &arr[1 / 0];
+
+main()
+{
+}

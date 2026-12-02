@@ -1,0 +1,7 @@
+/* ... a subscript of a structure member too. */
+struct S { int a[4]; } s;
+static int *p = &s.a[1 / 0];
+
+main()
+{
+}

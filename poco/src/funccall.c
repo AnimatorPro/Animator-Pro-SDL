@@ -302,6 +302,7 @@ static PO_NOINLINE bool finish_call(Poco_cb* pcb, Exp_frame* e, Func_frame* fff,
 	exp = ca->param_exps;
 	while (exp != NULL) {
 		po_concatenate_code(pcb, &e->ecd, &exp->ecd);
+		e->fold_failed |= exp->fold_failed;
 		exp = exp->next;
 	}
 

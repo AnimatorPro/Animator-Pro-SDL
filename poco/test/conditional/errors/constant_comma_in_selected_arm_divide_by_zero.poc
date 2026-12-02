@@ -1,0 +1,6 @@
+/* A comma inside the selected arm of a constant ?: is evaluated. */
+static int g = 1 ? (0, 1 / 0) : 2;
+
+main()
+{
+}

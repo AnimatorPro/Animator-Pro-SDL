@@ -34,7 +34,15 @@ elseif(GROUP STREQUAL "constant")
         "constant_case_divide_by_zero.poc@cannot evaluate constant expression"
         "constant_selected_arm_divide_by_zero.poc@cannot evaluate constant expression"
         "constant_evaluated_operand_divide_by_zero.poc@cannot evaluate constant expression"
-        "constant_modulo_by_zero.poc@cannot evaluate constant expression")
+        "constant_modulo_by_zero.poc@cannot evaluate constant expression"
+        "constant_comma_divide_by_zero.poc@cannot evaluate constant expression"
+        "constant_comma_in_selected_arm_divide_by_zero.poc@cannot evaluate constant expression"
+        "constant_subscript_divide_by_zero.poc@cannot evaluate constant expression"
+        "constant_member_subscript_divide_by_zero.poc@cannot evaluate constant expression"
+        "constant_pointer_offset_divide_by_zero.poc@cannot evaluate constant expression"
+        "constant_cast_divide_by_zero.poc@cannot evaluate constant expression"
+        "constant_unary_divide_by_zero.poc@cannot evaluate constant expression"
+        "constant_left_of_and_divide_by_zero.poc@cannot evaluate constant expression")
 elseif(GROUP STREQUAL "runtime")
     # These compile, as in C, and stop at run time with the message given.
     set(cases

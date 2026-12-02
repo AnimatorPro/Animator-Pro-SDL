@@ -902,6 +902,7 @@ static PO_NOINLINE void plus_equals(Poco_cb* pcb, Exp_frame* e, Symbol* var,
 		}
 		po_code_op(pcb, &val_eee.ecd, op_group[e->ctc.ido_type]);
 		po_concatenate_code(pcb, &e->ecd, &val_eee.ecd);
+		e->fold_failed |= val_eee.fold_failed;
 		assign_after_value(pcb, e, var);
 	} else {
 		po_coerce_numeric_exp(pcb, &val_eee, e->ctc.ido_type);
@@ -1348,6 +1349,8 @@ static PO_NOINLINE void get_comma_operand(Poco_cb* pcb, Exp_frame* e)
 	e->var = NULL;
 	e->left_complex = false;
 	e->pure_const = false;
+	/* both operands are evaluated: either may hold a constant that cannot be */
+	e->fold_failed |= ef->fold_failed;
 	e->includes_assignment += ef->includes_assignment;
 	e->includes_function += ef->includes_function;
 	po_dispose_expframe(pcb, ef);
