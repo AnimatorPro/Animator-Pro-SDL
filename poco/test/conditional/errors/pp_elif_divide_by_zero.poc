@@ -1,0 +1,9 @@
+/* #elif after a false #if is evaluated, as in C: 1 / 0 is an error. */
+#if 0
+#elif 1 / 0
+int x;
+#endif
+
+main()
+{
+}
