@@ -75,7 +75,9 @@ operand, or the arm of a constant `?:` that is not selected.  `int g = 0 ? 1 /
 Where a constant is required (static initializers, array sizes, enum values,
 `case` labels), an evaluated one is an error, `cannot evaluate constant
 expression`.  In other code it runs as written, as in C, so `int x = 1 / 0;`
-in a function stops at run time with `Attempt to divide by zero`.
+in a function stops at run time with `Attempt to divide by zero`.  `#if`
+follows the same rule: `#if 1 / 0` is an error, `division by zero in #if`,
+but `#if 0 && 1 / 0` and `#if 1 ? 2 : 1 / 0` are not.
 
 `x % 0` is a division by zero too.  `INT_MIN / -1`, which overflows in C,
 gives `INT_MIN`, and `INT_MIN % -1` gives `0` (likewise for `long`).

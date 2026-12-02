@@ -42,7 +42,11 @@ elseif(GROUP STREQUAL "constant")
         "constant_pointer_offset_divide_by_zero.poc@cannot evaluate constant expression"
         "constant_cast_divide_by_zero.poc@cannot evaluate constant expression"
         "constant_unary_divide_by_zero.poc@cannot evaluate constant expression"
-        "constant_left_of_and_divide_by_zero.poc@cannot evaluate constant expression")
+        "constant_left_of_and_divide_by_zero.poc@cannot evaluate constant expression"
+        "pp_divide_by_zero.poc@division by zero in #if"
+        "pp_modulo_by_zero.poc@division by zero in #if"
+        "pp_evaluated_operand_divide_by_zero.poc@division by zero in #if"
+        "pp_selected_arm_divide_by_zero.poc@division by zero in #if")
 elseif(GROUP STREQUAL "runtime")
     # These compile, as in C, and stop at run time with the message given.
     set(cases
