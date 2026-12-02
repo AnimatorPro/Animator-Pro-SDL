@@ -54,6 +54,7 @@
 #include "pentools.h"
 #include "picdrive.h"
 #include "pocolib.h"
+#include "poly.h"
 #include "qpoco.h"
 #include "rastcurs.h"
 #include "render.h"
@@ -1943,6 +1944,115 @@ MU_TEST(grid_snaps_in_screen_space_and_cycle_draw_cycles_in_3d)
 }
 
 /*----------------------------------------------------------------------------
+ * Poly in the 3D view keeps the user's shape
+ *--------------------------------------------------------------------------*/
+
+/* The user's last shape, in pencel coordinates, before the session. */
+static const SHORT user_poly[3][2] = {{5, 7}, {40, 9}, {21, 30}};
+
+static void save_user_poly(void)
+{
+	LLpoint pts[3];
+	Poly p;
+	int i;
+
+	for (i = 0; i < 3; i++) {
+		pts[i].x = user_poly[i][0];
+		pts[i].y = user_poly[i][1];
+		pts[i].z = 0;
+		pts[i].next = &pts[(i + 1) % 3];
+	}
+	p.pt_count = 3;
+	p.clipped_list = &pts[0];
+	p.reserved = 0;
+	p.polymagic = 0;
+	save_poly(poly_name, &p);
+}
+
+/* Is poly_name the user's shape? */
+static bool is_user_poly(void)
+{
+	Poly p;
+	LLpoint* pt;
+	bool same;
+	int i;
+
+	memset(&p, 0, sizeof(p));
+	if (load_a_poly(poly_name, &p) < Success) {
+		return false;
+	}
+	same = p.pt_count == 3;
+	pt = p.clipped_list;
+	for (i = 0; same && i < 3; i++, pt = pt->next) {
+		same = pt->x == user_poly[i][0] && pt->y == user_poly[i][1];
+	}
+	free_polypoints(&p);
+	return same;
+}
+
+static void body_poly(void)
+{
+	int x[3], y[3], i;
+
+	if (!open_session(PPT)) {
+		return;
+	}
+	use_tool(POLYF_PTOOL, opq_INKID);
+	vs.fillp = 1;
+	seen.undo[0] = undo_stack_count();
+	/* a filled triangle over texels (3, 3), (12, 3), (7, 11): three
+	 * clicks, then the right button closes it */
+	texel_point(3, 3, &x[0], &y[0]);
+	texel_point(12, 3, &x[1], &y[1]);
+	texel_point(7, 11, &x[2], &y[2]);
+	for (i = 0; i < 3; i++) {
+		add_click(x[i], y[i]);
+	}
+	add_step(x[2], y[2], MBRIGHT, NULL);
+	add_step(x[2], y[2], 0, NULL);
+	add_step(x[2], y[2], 0, NULL);
+	run_loop();
+	seen.undo[1] = undo_stack_count();
+	read_texture(&seen.tex[0]);
+	smode_end();
+}
+
+MU_TEST(poly_stroke_in_3d_keeps_the_users_poly_file)
+{
+	int changed, wrong;
+
+	/* the user has a shape: the stroke paints, and the shape is still theirs */
+	mu_check(begin());
+	memset(&seen, 0, sizeof(seen));
+	save_user_poly();
+	mu_check(is_user_poly());
+	run_model(body_poly, SMODE_LAYOUT_PROXY, false);
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(seen.open);
+	count_changes(&seen.tex[0], 3, 3, 12, 11, PEN_C, &changed, &wrong);
+	mu_check(changed > 20);
+	mu_assert_int_eq((int)seen.undo[0] + 1, (int)seen.undo[1]);
+	mu_check(is_user_poly());
+	mu_check(!pj_exists("=:AATEMP3D.PLY"));
+
+	/* no shape before: none after */
+	if (ptool_saved) {
+		vl.ptool = saved_ptool;
+		ptool_saved = false;
+	}
+	undo_cleanup();
+	undo_fixture_cleanup();
+	mu_check(begin());
+	memset(&seen, 0, sizeof(seen));
+	pj_delete(poly_name);
+	run_model(body_poly, SMODE_LAYOUT_PROXY, false);
+	mu_assert_int_eq(Success, body_begin);
+	count_changes(&seen.tex[0], 3, 3, 12, 11, PEN_C, &changed, &wrong);
+	mu_check(changed > 20);
+	mu_check(!pj_exists(poly_name));
+}
+
+/*----------------------------------------------------------------------------
  * No paint path reads direct
  *--------------------------------------------------------------------------*/
 
@@ -2492,6 +2602,7 @@ MU_TEST_SUITE(objpaint_paint_suite)
 	MU_RUN_TEST(split_layout_texture_view_updates_at_each_flush);
 	MU_RUN_TEST(grid_snaps_in_screen_space_and_cycle_draw_cycles_in_3d);
 	MU_RUN_TEST(no_3d_paint_path_reads_the_direct_buffer);
+	MU_RUN_TEST(poly_stroke_in_3d_keeps_the_users_poly_file);
 	MU_RUN_TEST(objpaint_3d_stroke_round_trips_through_export);
 	MU_RUN_TEST(objpaint_refused_click_on_another_texture_offers_to_switch_frames);
 }

@@ -1521,6 +1521,39 @@ static bool ink_refused(void)
 	return vl.ink != NULL && (vl.ink->needs & INK_NEEDS_ALT) != 0;
 }
 
+/* Poly, Curve and Shape save their shape to poly_name, in the view's
+ * coordinates here.  The user's shape (Use Last Poly, Edit Poly, Save
+ * Polygon) is kept aside for the stroke and put back after it, and a
+ * shape the stroke left where there was none is removed. */
+static char poly_kept_name[] = "=:AATEMP3D.PLY";
+
+typedef enum { POLY_NONE, POLY_KEPT, POLY_UNTOUCHED } Poly_keep;
+
+static Poly_keep keep_poly(void)
+{
+	pj_delete(poly_kept_name);
+	if (!pj_exists(poly_name)) {
+		return POLY_NONE;
+	}
+	/* if it cannot be kept, leave it alone, as before */
+	return pj_copyfile(poly_name, poly_kept_name) >= Success ? POLY_KEPT : POLY_UNTOUCHED;
+}
+
+static void restore_poly(Poly_keep kept)
+{
+	switch (kept) {
+		case POLY_KEPT:
+			pj_copyfile(poly_kept_name, poly_name);
+			pj_delete(poly_kept_name);
+			break;
+		case POLY_NONE:
+			pj_delete(poly_name);
+			break;
+		default:
+			break;
+	}
+}
+
 /* Run the current pen tool on the proxy view's index image. */
 static void proxy_stroke(Wndo* w)
 {
@@ -1528,6 +1561,7 @@ static void proxy_stroke(Wndo* w)
 	Pentool* pt = vl.ptool;
 	Errcode err;
 	bool refused;
+	Poly_keep poly;
 
 	memset(&paint, 0, sizeof(paint));
 	if ((err = alloc_paint_buffers(w)) < Success) {
@@ -1544,7 +1578,9 @@ static void proxy_stroke(Wndo* w)
 	pentool_stroke_flush = stroke_flush;
 	pentool_stroke_begin = stroke_begin;
 	smode_set_in_tool(true);
+	poly = keep_poly();
 	err = pt->doptool(pt, w);
+	restore_poly(poly);
 	stroke_flush(); /* the last stroke */
 	pentool_stroke_flush = NULL;
 	pentool_stroke_begin = NULL;
