@@ -37,6 +37,18 @@ static int* s_index = &arr[0 ? 1 / 0 : 1]; /* a subscript's unselected arm */
 #if !(1 || 1 % 0) || (0 ? 1 / 0 : 0) || !(1 ? 1 : 1 / 0)
 #error #if: a skipped || operand or an unselected ?: arm
 #endif
+/* nor is a #if or #elif inside a skipped group evaluated */
+#define FOO 10
+#ifdef BAR
+#if FOO % BAR == 0
+#error #if inside a skipped #ifdef
+#endif
+#endif
+#if 0
+#if 1 / 0
+#elif 2 / 0
+#endif
+#endif
 
 int calls = 0;
 int f(void) { calls++; return 0; }

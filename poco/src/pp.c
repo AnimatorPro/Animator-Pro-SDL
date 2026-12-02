@@ -1795,7 +1795,10 @@ static void feed_preproc(Poco_cb* pcb, char* line, char* word_buf)
 			con->next = pcb->t.ifdef_stack;
 			pcb->t.ifdef_stack = con;
 
-			if (0 == (con->state = pp_if(pcb, line, word_buf))) {
+			/* inside a skipped group the expression is not evaluated, as
+			 * in C: the group is false, and so is everything in it */
+			if (pcb->t.out_of_it > 0 || 0 == (con->state = pp_if(pcb, line, word_buf))) {
+				con->state = false;
 				pcb->t.out_of_it++;
 			}
 		}
@@ -1815,11 +1818,14 @@ static void feed_preproc(Poco_cb* pcb, char* line, char* word_buf)
 					con->state = false;
 					con->else_state = PP_DONE_ELIF;
 					++pcb->t.out_of_it;
-				} else {
+				} else if (pcb->t.out_of_it == 1) {
+					/* the group's own false branch is all that is skipped:
+					 * C evaluates this #elif */
 					if (0 != (con->state = pp_if(pcb, line, word_buf))) {
 						--pcb->t.out_of_it;
 					}
 				}
+				/* else an enclosing group is skipped: not evaluated */
 			} else if (con->else_state == PP_DONE_ELSE) {
 				pp_say_fatal(pcb, elif_after_else);
 			}

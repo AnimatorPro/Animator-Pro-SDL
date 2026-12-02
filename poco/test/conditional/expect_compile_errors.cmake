@@ -46,7 +46,8 @@ elseif(GROUP STREQUAL "constant")
         "pp_divide_by_zero.poc@division by zero in #if"
         "pp_modulo_by_zero.poc@division by zero in #if"
         "pp_evaluated_operand_divide_by_zero.poc@division by zero in #if"
-        "pp_selected_arm_divide_by_zero.poc@division by zero in #if")
+        "pp_selected_arm_divide_by_zero.poc@division by zero in #if"
+        "pp_elif_divide_by_zero.poc@division by zero in #if")
 elseif(GROUP STREQUAL "runtime")
     # These compile, as in C, and stop at run time with the message given.
     set(cases
