@@ -120,8 +120,16 @@ static int pp_precedence(SHORT ttype)
 	}
 }
 
-static long pp_apply(SHORT ttype, long ret, long rhs)
+static long pp_apply(Poco_cb* pcb, SHORT ttype, long ret, long rhs)
 {
+	if ((ttype == '/' || ttype == '%') && rhs == 0) {
+		/* as in C: an error, unless C never evaluates the operand (a
+		 * skipped && or || operand, the unselected arm of ?:) */
+		if (pcb->pp_eval_skipped == 0) {
+			pp_say_fatal(pcb, "division by zero in #if");
+		}
+		return 0;
+	}
 	switch (ttype) {
 		case TOK_LOR:
 			return rhs || ret;
@@ -155,9 +163,9 @@ static long pp_apply(SHORT ttype, long ret, long rhs)
 			return ret - rhs;
 		case '/':
 			/* LONG_MIN / -1 traps on x86: negate, wrapping */
-			return rhs == 0 ? 0 : rhs == -1 ? (long)(0ul - (unsigned long)ret) : ret / rhs;
+			return rhs == -1 ? (long)(0ul - (unsigned long)ret) : ret / rhs;
 		case '%':
-			return rhs == 0 || rhs == -1 ? 0 : ret % rhs;
+			return rhs == -1 ? 0 : ret % rhs;
 		default: /* '*' */
 			return ret * rhs;
 	}
@@ -185,7 +193,18 @@ static long pp_binary(Poco_cb* pcb, int min_precedence)
 			pcb->pp_eval_reuse = 1;
 			return ret;
 		}
-		ret = pp_apply(op, ret, pp_binary(pcb, prec + 1));
+		{
+			/* the right operand of && after a false left, or of || after
+			 * a true one, is never evaluated */
+			bool skip = (op == TOK_LAND && ret == 0) || (op == TOK_LOR && ret != 0);
+			long rhs;
+
+			pcb->pp_eval_skipped += skip;
+			rhs = pp_binary(pcb, prec + 1);
+			pcb->pp_eval_skipped -= skip;
+			PO_CHECK_ABORT(pcb, 0);
+			ret = pp_apply(pcb, op, ret, rhs);
+		}
 	}
 }
 
@@ -217,13 +236,19 @@ static long parse_pp_conditional(Poco_cb* pcb)
 		pcb->pp_eval_reuse = 1;
 		return cond;
 	}
+	/* only the selected arm is evaluated: a division by zero in the other
+	 * is no error */
+	pcb->pp_eval_skipped += cond == 0;
 	a = pp_conditional(pcb);
+	pcb->pp_eval_skipped -= cond == 0;
 	PO_CHECK_ABORT(pcb, 0);
 	if (!pp_token(pcb) || pcb->pp_eval_ttype != ':') {
 		pp_say_fatal(pcb, "missing : in ?: expression");
 		PO_CHECK_ABORT(pcb, 0);
 	}
+	pcb->pp_eval_skipped += cond != 0;
 	b = pp_conditional(pcb);
+	pcb->pp_eval_skipped -= cond != 0;
 	return cond ? a : b;
 }
 
@@ -263,6 +288,7 @@ long po_pp_eval(Poco_cb* pcb, char* line, char* buf)
 	}
 
 	pcb->pp_eval_reuse = 0;
+	pcb->pp_eval_skipped = 0;
 	pcb->pp_eval_lbuf = line;
 	pcb->pp_eval_tok = buf;
 	return (pp_exp(pcb));

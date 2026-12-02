@@ -255,6 +255,7 @@ typedef struct poco_cb {
 	char* pp_eval_lbuf;            /* Preprocessor evaluator input cursor */
 	char* pp_eval_tok;             /* Preprocessor evaluator token buffer */
 	bool pp_eval_reuse;            /* Reuse the current preprocessor token */
+	int pp_eval_skipped;           /* inside #if operands C never evaluates */
 	SHORT pp_eval_ttype;           /* Current preprocessor evaluator token type */
 	const char* current_unit_name; /* Current translation-unit identity */
 	size_t current_unit_index;
