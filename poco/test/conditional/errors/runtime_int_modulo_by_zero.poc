@@ -1,0 +1,7 @@
+/* int x % 0 at run time stops as x / 0 does. */
+main()
+{
+	int z = 0;
+
+	printf("%d\n", 7 % z);
+}

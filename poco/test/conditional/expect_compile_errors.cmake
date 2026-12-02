@@ -47,7 +47,9 @@ elseif(GROUP STREQUAL "runtime")
     # These compile, as in C, and stop at run time with the message given.
     set(cases
         "runtime_divide_by_zero.poc@Attempt to divide by zero near line 5 of runtime_divide_by_zero.poc"
-        "runtime_modulo_by_zero.poc@Attempt to divide by zero near line 8 of runtime_modulo_by_zero.poc")
+        "runtime_modulo_by_zero.poc@Attempt to divide by zero near line 8 of runtime_modulo_by_zero.poc"
+        "runtime_int_modulo_by_zero.poc@Attempt to divide by zero near line 6 of runtime_int_modulo_by_zero.poc"
+        "runtime_char_short_modulo_by_zero.poc@Attempt to divide by zero near line 7 of runtime_char_short_modulo_by_zero.poc")
 else()
     message(FATAL_ERROR "unknown GROUP '${GROUP}'")
 endif()
