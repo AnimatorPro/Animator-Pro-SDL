@@ -93,7 +93,7 @@ static int po_ffi_variadic_push_op(IdoType ido_type)
  ****************************************************************************/
 int po_get_param_size(Poco_cb* pcb, SHORT ido_type, bool allow_struct)
 {
-	int psize;
+	int psize = 0; /* what an error returns; the compile is aborted */
 
 	switch (ido_type) {
 		case IDO_INT:

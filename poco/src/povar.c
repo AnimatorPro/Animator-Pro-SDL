@@ -48,7 +48,7 @@ static void no_struct_assign(Poco_cb* pcb)
  ****************************************************************************/
 SHORT po_find_local_assign(Poco_cb* pcb, Type_info* ti)
 {
-	SHORT aop;
+	SHORT aop = OP_BAD; /* what an error returns; the compile is aborted */
 
 	if (ti->comp_count == 1) {
 		switch (ti->comp[0]) {
@@ -101,7 +101,7 @@ SHORT po_find_local_assign(Poco_cb* pcb, Type_info* ti)
  ****************************************************************************/
 static SHORT find_global_assign(Poco_cb* pcb, Type_info* ti)
 {
-	SHORT aop;
+	SHORT aop = OP_BAD; /* what an error returns; the compile is aborted */
 
 	if (ti->comp_count == 1) {
 		switch (ti->comp[0]) {
@@ -256,7 +256,7 @@ bool po_check_ido_table(Poco_cb* pcb)
  ****************************************************************************/
 static SHORT find_global_use(Poco_cb* pcb, Type_info* ti)
 {
-	SHORT op;
+	SHORT op = OP_BAD; /* what an error returns; the compile is aborted */
 
 	if (ti->ido_type == IDO_POINTER) {
 		op = OP_GLO_PVAR;
@@ -306,7 +306,7 @@ ERR:
  ****************************************************************************/
 SHORT po_find_local_use(Poco_cb* pcb, Type_info* ti)
 {
-	SHORT op;
+	SHORT op = OP_BAD; /* what an error returns; the compile is aborted */
 
 	if (ti->ido_type == IDO_POINTER) {
 		op = OP_LOC_PVAR;
