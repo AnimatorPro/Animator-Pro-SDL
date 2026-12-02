@@ -129,6 +129,23 @@ bool check_input_paced(ULONG flags)
 	return ret;
 }
 
+static bool quit_requested;
+
+void pj_request_quit(void)
+{
+	quit_requested = true;
+}
+
+bool pj_quit_pending(void)
+{
+	return quit_requested;
+}
+
+void pj_clear_quit(void)
+{
+	quit_requested = false;
+}
+
 /* pause for a couple of milliseconds */
 void wait_millis(int millis)
 {

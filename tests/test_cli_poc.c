@@ -8,8 +8,10 @@
 
 #include "minunit.h"
 
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/types.h>
 
 #include <SDL3/SDL.h>
 
@@ -18,6 +20,8 @@
 #endif
 
 #define RUN_LIMIT_MS 60000
+/* how long ani may take to stop once signalled */
+#define SIGNAL_LIMIT_MS 10000
 
 static char dir[1024], prefs[1024], script[1024], marker[1024], done[1024];
 
@@ -51,9 +55,13 @@ static bool write_text(const char* path, const char* text)
 	return fclose(f) == 0;
 }
 
-/* ani with args (after its name), stopped once stop_on exists if that is
- * not NULL.  Its exit code; -1 if it did not exit by itself. */
-static int run_ani(const char* const* args, const char* stop_on, bool* stopped)
+/* ani with args (after its name).  Once stop_on exists (if not NULL) it is
+ * sent signal sig, or killed if sig is 0; *stopped says stop_on appeared,
+ * and *exited (if not NULL) that ani then exited of itself, within
+ * SIGNAL_LIMIT_MS of the signal.  Its exit code; -1 if it did not exit by
+ * itself. */
+static int run_ani_signal(const char* const* args, const char* stop_on, int sig, bool* stopped,
+						  bool* exited)
 {
 	const char* argv[8];
 	SDL_Environment* env = SDL_CreateEnvironment(true);
@@ -63,6 +71,9 @@ static int run_ani(const char* const* args, const char* stop_on, bool* stopped)
 	int i, code = -1;
 
 	*stopped = false;
+	if (exited != NULL) {
+		*exited = false;
+	}
 	argv[0] = ANI_EXE;
 	for (i = 0; args[i] != NULL && i < 6; i++) {
 		argv[i + 1] = args[i];
@@ -94,13 +105,71 @@ static int run_ani(const char* const* args, const char* stop_on, bool* stopped)
 		}
 		SDL_Delay(20);
 	}
-	if (*stopped || code == -1) {
+	if (*stopped && sig != 0) {
+		pid_t pid = (pid_t)SDL_GetNumberProperty(SDL_GetProcessProperties(p), SDL_PROP_PROCESS_PID_NUMBER, 0);
+
+		t0 = SDL_GetTicks();
+		if (pid > 0 && kill(pid, sig) == 0) {
+			while (SDL_GetTicks() - t0 < SIGNAL_LIMIT_MS) {
+				if (SDL_WaitProcess(p, false, &code)) {
+					if (exited != NULL) {
+						*exited = true;
+					}
+					break;
+				}
+				SDL_Delay(20);
+			}
+		}
+		if (exited == NULL || !*exited) {
+			code = -1;
+		}
+	}
+	if (code == -1 || (*stopped && (exited == NULL || !*exited))) {
 		SDL_KillProcess(p, true);
 		SDL_WaitProcess(p, true, NULL);
 		code = -1;
 	}
 	SDL_DestroyProcess(p);
 	return code;
+}
+
+static int run_ani(const char* const* args, const char* stop_on, bool* stopped)
+{
+	return run_ani_signal(args, stop_on, 0, stopped, NULL);
+}
+
+/* A script that writes the file the test waits for, then ani is at Home. */
+static bool write_done_script(void)
+{
+	char text[2048];
+
+	snprintf(text, sizeof(text), "void main(void)\n{\n\tFILE *f = fopen(\"%s\", \"w\");\n\tfclose(f);\n}\n",
+			 done);
+	return write_text(script, text);
+}
+
+/* SIGTERM to a headless ani waiting at Home stops it (SDL used to turn the
+ * signal into a quit event that nothing read, so only SIGKILL did). */
+MU_TEST(sigterm_stops_a_headless_ani)
+{
+	const char* args[] = {"-poc", script, NULL};
+	bool stopped, exited;
+
+	mu_check(write_done_script());
+	run_ani_signal(args, done, SIGTERM, &stopped, &exited);
+	mu_check(stopped);
+	mu_check(exited);
+}
+
+MU_TEST(sigint_stops_a_headless_ani)
+{
+	const char* args[] = {"-poc", script, NULL};
+	bool stopped, exited;
+
+	mu_check(write_done_script());
+	run_ani_signal(args, done, SIGINT, &stopped, &exited);
+	mu_check(stopped);
+	mu_check(exited);
 }
 
 MU_TEST(ani_dash_poc_runs_the_named_script)
@@ -144,6 +213,8 @@ MU_TEST_SUITE(cli_poc_suite)
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
 	MU_RUN_TEST(ani_dash_poc_runs_the_named_script);
 	MU_RUN_TEST(an_unknown_switch_stops_ani_with_an_error);
+	MU_RUN_TEST(sigterm_stops_a_headless_ani);
+	MU_RUN_TEST(sigint_stops_a_headless_ani);
 }
 
 int main(void)

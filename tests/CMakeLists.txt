@@ -246,6 +246,27 @@ if (TARGET vpcore)
 endif()
 
 if (TARGET vpcore)
+	add_executable(test_input_events
+		test_input_events.c
+		undo_fixture.c
+	)
+	target_include_directories(test_input_events PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src/input
+		${CMAKE_SOURCE_DIR}/src/pj_sdl
+	)
+	target_compile_definitions(test_input_events PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_input_events PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_input_events PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_input_events COMMAND test_input_events
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_input_events PROPERTIES TIMEOUT 60)
+endif()
+
+if (TARGET vpcore)
 	add_executable(test_undo_stack
 		test_undo_stack.c
 		undo_fixture.c

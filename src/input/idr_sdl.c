@@ -219,6 +219,13 @@ static Errcode sdl_idr_input(Idriver* idr)
 				pj_present_invalidate();
 				break;
 
+			case SDL_EVENT_QUIT:
+				/* SIGTERM, SIGINT or the close button: Home asks the
+				 * usual Quit question; the key wakes the loop waiting */
+				pj_request_quit();
+				idr->key_code = QUITKEY;
+				break;
+
 			case SDL_EVENT_WINDOW_EXPOSED:
 			case SDL_EVENT_WINDOW_SHOWN:
 			case SDL_EVENT_WINDOW_RESTORED:

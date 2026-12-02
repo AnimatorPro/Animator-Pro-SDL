@@ -527,6 +527,14 @@ bool home_dokeys(void)
 {
 	Keyequiv* kf;
 
+	if (pj_quit_pending()) {
+		/* SIGTERM, SIGINT or the window's close button: the Quit question */
+		pj_clear_quit();
+		hide_mp();
+		qquit();
+		show_mp();
+		return true;
+	}
 	if (!JSTHIT(KEYHIT)) {
 		return check_toggle_menu();
 	}

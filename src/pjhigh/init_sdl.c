@@ -206,6 +206,19 @@ Errcode init_pj_startup(Argparse_list* more_args, Do_aparse do_others, int argc,
 	return Success;
 }
 
+/* Whether SDL is to run without a display (SDL_VIDEODRIVER dummy or
+ * offscreen), known before SDL_Init. */
+static bool headless_requested(void)
+{
+	const char* driver = SDL_GetHint(SDL_HINT_VIDEO_DRIVER);
+
+	if (driver == NULL) {
+		driver = SDL_getenv("SDL_VIDEODRIVER");
+	}
+	return driver != NULL &&
+		   (SDL_strcasecmp(driver, "dummy") == 0 || SDL_strcasecmp(driver, "offscreen") == 0);
+}
+
 Errcode open_pj_startup_screen(Errcode (*init_with_screen)(void* data), void* data)
 {
 	Screen_mode* open_mode;
@@ -217,6 +230,14 @@ Errcode open_pj_startup_screen(Errcode (*init_with_screen)(void* data), void* da
 	/* Register as a regular foreground GUI app so the window can take focus
 	 * over the launching terminal on macOS. Must be set before SDL_Init. */
 	SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "0");
+
+	/* With a display, SIGTERM and SIGINT arrive as SDL_EVENT_QUIT and Home
+	 * asks the Quit question.  Without one nobody can answer it: leave the
+	 * signals their default action, so a headless run (a test, a script
+	 * run) stops when it is told to. */
+	if (headless_requested()) {
+		SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+	}
 
 	SDL_Init(flags);
 
