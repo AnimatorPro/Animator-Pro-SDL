@@ -3,6 +3,7 @@
 #include "minunit.h"
 
 #include "undo_fixture.h"
+#include "input.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -71,12 +72,48 @@ MU_TEST(fixture_prefs_dir_outlives_each_test)
 	}
 }
 
+/* A test whose start was skipped still runs its teardown, which gives
+ * back the error-box screen it never took: that must leave the screen
+ * alone (it set it to NULL, and the fixture's shutdown then crashed in
+ * cleanup_wait_wndo).  This file's shutdown runs after it. */
+MU_TEST(teardown_without_its_start_leaves_the_input_screen)
+{
+	void* screen;
+
+	mu_check(undo_fixture_init(NFRAMES) >= 0);
+	screen = icb.input_screen;
+	mu_check(screen != NULL);
+	undo_fixture_cleanup();
+	/* the next test's start never runs; its teardown does */
+	undo_fixture_errors_to_stderr(false, NULL);
+	mu_check(icb.input_screen == screen);
+}
+
+/* Errors to stderr nest: the screen comes back with the outer undo. */
+MU_TEST(errors_to_stderr_nests)
+{
+	void* screen;
+	void *outer, *inner;
+
+	mu_check(undo_fixture_init(NFRAMES) >= 0);
+	screen = icb.input_screen;
+	outer = undo_fixture_errors_to_stderr(true, NULL);
+	inner = undo_fixture_errors_to_stderr(true, NULL);
+	mu_check(icb.input_screen == NULL);
+	undo_fixture_errors_to_stderr(false, inner);
+	mu_check(icb.input_screen == NULL);
+	undo_fixture_errors_to_stderr(false, outer);
+	mu_check(icb.input_screen == screen);
+}
+
 MU_TEST_SUITE(undo_fixture_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
 	MU_RUN_TEST(fixture_boots_headless_with_temp_flic);
 	MU_RUN_TEST(fixture_seek_and_checksum_round_trip);
 	MU_RUN_TEST(fixture_prefs_dir_outlives_each_test);
+	MU_RUN_TEST(errors_to_stderr_nests);
+	MU_RUN_TEST(teardown_without_its_start_leaves_the_input_screen);
 }
 
 int main(void)

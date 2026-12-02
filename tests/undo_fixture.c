@@ -45,6 +45,10 @@ char* cl_poco_name;
 char* cl_flic_name;
 
 static bool booted;
+/* How many errors_to_stderr(true) are not yet undone, and the input
+ * screen the first of them took away. */
+static int quiet_depth;
+static void* quiet_screen;
 static bool flic_open;
 static char fixture_dir[PATH_MAX];
 static char prefs_dir[PATH_MAX];
@@ -285,6 +289,11 @@ void undo_fixture_cleanup(void)
 void undo_fixture_shutdown(void)
 {
 	undo_fixture_cleanup();
+	if (quiet_depth > 0) {
+		/* errors still to stderr: the screen goes back for its cleanup */
+		quiet_depth = 1;
+		undo_fixture_errors_to_stderr(false, NULL);
+	}
 	if (booted) {
 		cleanup_all(Success);
 		booted = false;
@@ -505,12 +514,19 @@ int undo_fixture_age_undo_flics(const char* suffix, long seconds)
 
 void* undo_fixture_errors_to_stderr(bool on, void* token)
 {
+	(void)token; /* the fixture keeps the screen itself */
 	if (on) {
-		void* saved = icb.input_screen;
-
+		if (quiet_depth++ == 0) {
+			quiet_screen = icb.input_screen;
+		}
 		icb.input_screen = NULL;
-		return saved;
+		return quiet_screen;
 	}
-	icb.input_screen = token;
+	/* A test's teardown may undo what its start never did (the start was
+	 * skipped or failed): there is nothing to give back then. */
+	if (quiet_depth > 0 && --quiet_depth == 0) {
+		icb.input_screen = quiet_screen;
+		quiet_screen = NULL;
+	}
 	return NULL;
 }
