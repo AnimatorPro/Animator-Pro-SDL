@@ -46,6 +46,9 @@ main()
 	check(sizeof(-c) == sizeof(int) && sizeof(~c) == sizeof(int) && sizeof(+s) == sizeof(int),
 		  "sizeof of -char, ~char, +short");
 	check(-c == -100 && ~c == -101, "-char and ~char");
+	check(sizeof(!c) == sizeof(int) && sizeof(!s) == sizeof(int), "sizeof of !char, !short");
+	check(sizeof(c && c) == sizeof(int) && sizeof(c || s) == sizeof(int), "sizeof of && and ||");
+	check(!c == 0 && (c && s) == 1, "! and && values");
 
 	/* the usual arithmetic conversions */
 	check(sizeof(c + l) == sizeof(long) && sizeof(l + c) == sizeof(long), "char and long");
