@@ -33,7 +33,14 @@
  * objpaint_poc_3d.png, objpaint_poc_2d.png and objpaint_poc_mixed.png: the
  * three layouts with the wireframe on and the left part active, and
  * objpaint_poc_refit_mixed.png: the Mixed layout after the 3D one, the
- * script's framing fitted to the narrower view. */
+ * script's framing fitted to the narrower view.
+ *
+ * Live drags: the script's drag loops poll PhysicalPollInput, which shows
+ * each rendered frame with the cursor on it and, with nothing new, waits a
+ * few milliseconds (a fake clock here) instead of spinning; the menu loop's
+ * wait presents nothing while nothing changes; a ModeRedraw that only
+ * re-renders does not copy the window into ref again.  Presents are
+ * counted through pj_sdl_set_present_hook. */
 
 #define INPUT_INTERNALS
 #include "minunit.h"
@@ -51,10 +58,12 @@
 #include "errcodes.h"
 #include "golden_frame.h"
 #include "input.h"
+#include "input/idr_sdl.h"
 #include "idriver.h"
 #include "jimk.h"
 #include "menus.h"
 #include "picdrive.h"
+#include "pj_sdl/pj_sdl.h"
 #include "pocolib.h"
 #include "present.h"
 #include "qpoco.h"
@@ -162,6 +171,8 @@ static void sp_teardown(void);
 
 static void test_teardown(void)
 {
+	pj_sdl_set_present_hook(NULL, NULL);
+	pj_set_input_wait_hook(NULL);
 	sp_teardown();
 	smode_set_runner(NULL, NULL);
 	undo_cleanup();
@@ -1048,6 +1059,16 @@ typedef struct {
 
 static Sp_step sp_steps[32];
 static int sp_step_count, sp_step_ix;
+/* After the steps: with sp_hold_until >= 0, sp_hold_buttons at the last
+ * step's place until the fake clock reaches it (or SP_HOLD_CAP polls),
+ * then sp_after_buttons.  sp_polls counts every read. */
+#define SP_HOLD_CAP 5000
+static long sp_hold_until = -1;
+static LONG sp_hold_buttons, sp_after_buttons;
+static int sp_polls, sp_hold_polls;
+/* The fake clock: pj_wait_input_event() advances it instead of waiting. */
+static long sp_fake_ms;
+static int sp_waits;
 static LONG sp_pos[3], sp_min[3], sp_max[3], sp_clipmax[3];
 static UBYTE sp_flags[3];
 static Idriver sp_drv;
@@ -1060,14 +1081,28 @@ static Errcode sp_input(Idriver* idr)
 	idr->buttons = 0;
 	idr->key_code = 0;
 	SDL_SetModState(SDL_KMOD_NONE);
+	++sp_polls;
 	if (sp_step_ix < sp_step_count) {
 		const Sp_step* st = &sp_steps[sp_step_ix++];
 
 		sp_pos[0] = st->x;
 		sp_pos[1] = st->y;
 		idr->buttons = st->buttons;
+	} else if (sp_hold_until >= 0) {
+		if (sp_fake_ms < sp_hold_until && sp_hold_polls < SP_HOLD_CAP) {
+			++sp_hold_polls;
+			idr->buttons = sp_hold_buttons;
+		} else {
+			idr->buttons = sp_after_buttons;
+		}
 	}
 	return Success;
+}
+
+static void sp_fake_wait(int millis)
+{
+	sp_fake_ms += millis;
+	++sp_waits;
 }
 
 static Idr_library sp_lib = {NULL, NULL, sp_input, NULL};
@@ -1115,6 +1150,8 @@ static void sp_remove_driver(void)
 	icb.state = icb.hitstate = 0;
 	icb.inkey = 0;
 	sp_driver_installed = false;
+	sp_hold_until = -1;
+	sp_hold_buttons = sp_after_buttons = 0;
 }
 
 /* A pen-down at window point (x, y) of view with mods, dragged by (dx, dy)
@@ -1138,6 +1175,93 @@ static bool sp_drag(int view, int x, int y, int dx, int dy, int mods)
 	sp_remove_driver();
 	smode_drain();
 	return used;
+}
+
+/* The views' render counts as sp_drag_path's dispatch returned. */
+static unsigned long sp_dispatch_renders[SMODE_VIEW_COUNT];
+
+/* As sp_drag, through n moves of (dx, dy) from (x, y) (n < 30), then one
+ * still read with the pen down and the release. */
+static bool sp_drag_path(int view, int x, int y, int n, int dx, int dy, int mods)
+{
+	Rectangle r;
+	bool used = false;
+	int i;
+
+	smode_view_rect(view, &r);
+	sp_step_count = 0;
+	sp_step_ix = 0;
+	for (i = 1; i <= n; i++) {
+		sp_steps[sp_step_count++] =
+			(Sp_step){(SHORT)(r.x + x + i * dx), (SHORT)(r.y + y + i * dy), MBPEN};
+	}
+	sp_steps[sp_step_count++] =
+		(Sp_step){(SHORT)(r.x + x + n * dx), (SHORT)(r.y + y + n * dy), MBPEN};
+	sp_steps[sp_step_count++] = (Sp_step){(SHORT)(r.x + x + n * dx), (SHORT)(r.y + y + n * dy), 0};
+	sp_install_driver(r.x + x, r.y + y);
+	smode_dispatch_click(view, x, y, SMODE_BUTTON_PEN, mods, &used);
+	for (i = 0; i < SMODE_VIEW_COUNT; i++) {
+		sp_dispatch_renders[i] = smode_view_renders(i);
+	}
+	sp_remove_driver();
+	smode_drain();
+	return used;
+}
+
+/* The presents: how many, and at each the views' render counts and the
+ * cursor sprite (sp_pr_vis[i] false if none was drawn). */
+#define SP_PR_CAP 64
+static int sp_presents;
+static unsigned long sp_pr_renders[SP_PR_CAP][SMODE_VIEW_COUNT];
+static bool sp_pr_vis[SP_PR_CAP];
+static int sp_pr_x[SP_PR_CAP], sp_pr_y[SP_PR_CAP];
+
+static void sp_on_present(void* data)
+{
+	int i;
+
+	(void)data;
+	if (sp_presents < SP_PR_CAP) {
+		for (i = 0; i < SMODE_VIEW_COUNT; i++) {
+			sp_pr_renders[sp_presents][i] = smode_view_renders(i);
+		}
+		sp_pr_vis[sp_presents] =
+			pj_present_cursor_sprite_at(&sp_pr_x[sp_presents], &sp_pr_y[sp_presents]) != 0;
+	}
+	++sp_presents;
+}
+
+/* Present what is pending, then count presents from zero. */
+static void sp_count_presents(void)
+{
+	present_changes();
+	sp_presents = 0;
+	pj_sdl_set_present_hook(sp_on_present, NULL);
+}
+
+static void sp_stop_presents(void)
+{
+	pj_sdl_set_present_hook(NULL, NULL);
+}
+
+/* Was every render of view from after `from` to `to` presented: some
+ * present saw each count? */
+static bool sp_every_render_presented(int view, unsigned long from, unsigned long to)
+{
+	unsigned long k;
+	int i;
+
+	for (k = from + 1; k <= to; k++) {
+		for (i = 0; i < sp_presents && i < SP_PR_CAP; i++) {
+			if (sp_pr_renders[i][view] == k) {
+				break;
+			}
+		}
+		if (i == sp_presents || i == SP_PR_CAP) {
+			return false;
+		}
+	}
+	return true;
 }
 
 /* The cursor over window point (x, y) of view, for mode_key. */
@@ -2248,6 +2372,344 @@ MU_TEST(objpaint_camera_and_layout_survive_quit_and_resume)
 	mu_check(same_camera(&sp.cam[1], &sp.cam[0]));
 }
 
+/*---------------------------------------------------------- live drags */
+
+#define NAV_MOVES 10
+
+/* Does view's ref hold its window's indices? */
+static bool sp_ref_matches(int view)
+{
+	Wndo* w = smode_view_wndo(view);
+	uint32_t* direct;
+	UBYTE* ref;
+	UBYTE* row;
+	bool same = true;
+	int y;
+
+	if (w == NULL || smode_view_buffers(view, &direct, &ref) < Success ||
+		(row = malloc((size_t)w->width)) == NULL) {
+		return false;
+	}
+	for (y = 0; y < w->height && same; y++) {
+		pj_get_hseg(w, row, 0, (Coor)y, w->width);
+		same = memcmp(row, ref + (size_t)y * w->width, (size_t)w->width) == 0;
+	}
+	free(row);
+	return same;
+}
+
+/* An Alt drag in the 3D view: what it rendered and presented, where the
+ * cursor was at each present, and the ref copies. */
+static void body_nav_present(PocoActivation* activation, int session)
+{
+	Wndo* p;
+	unsigned long r0, reads0;
+	int i;
+
+	if (!sp_open(activation, session)) {
+		return;
+	}
+	smode_dispatch_menu(ITEM_3D);
+	smode_drain();
+	if ((p = smode_view_wndo(SMODE_VIEW_PROXY)) == NULL) {
+		return;
+	}
+	smode_redraw(SMODE_VIEW_PROXY); /* ref as the window is now */
+	r0 = smode_view_renders(SMODE_VIEW_PROXY);
+	reads0 = smode_view_ref_reads(SMODE_VIEW_PROXY);
+	sp_count_presents();
+	sp.ok[0] =
+		sp_drag_path(SMODE_VIEW_PROXY, p->width / 2, p->height / 2, NAV_MOVES, 3, 1, SMODE_ALT);
+	sp_stop_presents();
+	sp.n[0] = (int)(sp_dispatch_renders[SMODE_VIEW_PROXY] - r0);
+	sp.n[1] = sp_presents;
+	sp.ok[1] =
+		sp_every_render_presented(SMODE_VIEW_PROXY, r0, sp_dispatch_renders[SMODE_VIEW_PROXY]);
+	/* the cursor at each present of a move: drawn, one move on from the
+	 * last (the first present may show the click before any move) */
+	sp.ok[2] = sp_presents >= NAV_MOVES && sp_presents <= SP_PR_CAP;
+	for (i = sp_presents - NAV_MOVES; sp.ok[2] && i < sp_presents; i++) {
+		sp.ok[2] = sp_pr_vis[i] &&
+				   (i == sp_presents - NAV_MOVES ||
+					(sp_pr_x[i] - sp_pr_x[i - 1] == 3 && sp_pr_y[i] - sp_pr_y[i - 1] == 1));
+	}
+	/* navigation leaves the window alone: no ref copy */
+	sp.n[2] = (int)(smode_view_ref_reads(SMODE_VIEW_PROXY) - reads0);
+	sp.ok[3] = sp_ref_matches(SMODE_VIEW_PROXY);
+	/* a write to the window: the next ModeRedraw copies it */
+	reads0 = smode_view_ref_reads(SMODE_VIEW_PROXY);
+	pj_put_dot((Raster*)p, 5, (Coor)(p->width / 3), (Coor)(p->height / 3));
+	smode_redraw(SMODE_VIEW_PROXY);
+	sp.n[3] = (int)(smode_view_ref_reads(SMODE_VIEW_PROXY) - reads0);
+	sp.ok[4] = sp_ref_matches(SMODE_VIEW_PROXY);
+	sp_quit();
+}
+
+MU_TEST(drag_in_the_3d_view_presents_every_rendered_frame)
+{
+	mu_check(sp_begin());
+	memset(&sp, 0, sizeof(sp));
+	sp_run(body_nav_present);
+	mu_check(sp_fresh_ok());
+	mu_assert_int_eq(Success, sp.begin[0]);
+	mu_check(sp.ok[0]);
+	mu_assert_int_eq(NAV_MOVES, sp.n[0]); /* one render per move */
+	mu_check(sp.n[1] > 0);
+	mu_check(sp.ok[1]);                 /* each one presented */
+	mu_check(sp.n[1] <= NAV_MOVES + 1); /* and not more than once */
+}
+
+MU_TEST(cursor_moves_on_screen_during_a_navigation_drag)
+{
+	mu_check(sp_begin());
+	memset(&sp, 0, sizeof(sp));
+	sp_run(body_nav_present);
+	mu_assert_int_eq(Success, sp.begin[0]);
+	mu_check(sp.ok[2]);
+}
+
+MU_TEST(proxy_moderedraw_skips_the_ref_copy_when_the_window_is_unchanged)
+{
+	mu_check(sp_begin());
+	memset(&sp, 0, sizeof(sp));
+	sp_run(body_nav_present);
+	mu_assert_int_eq(Success, sp.begin[0]);
+	mu_assert_int_eq(NAV_MOVES, sp.n[0]);
+	mu_assert_int_eq(0, sp.n[2]);
+	mu_check(sp.ok[3]);
+	mu_assert_int_eq(1, sp.n[3]);
+	mu_check(sp.ok[4]);
+}
+
+/* Alt+Shift and Alt+Ctrl drags in the 2D view of the Mixed layout. */
+static void body_2d_present(PocoActivation* activation, int session)
+{
+	Wndo* t;
+	unsigned long r0;
+	int s0, x0, y0, s1, x1, y1;
+
+	if (!sp_open(activation, session)) {
+		return;
+	}
+	smode_dispatch_menu(ITEM_MIXED);
+	smode_drain();
+	if ((t = smode_view_wndo(SMODE_VIEW_TEXTURE)) == NULL) {
+		return;
+	}
+	smode_set_texture_zoom(8, 2, 2);
+	smode_drain();
+	/* pan: a texel a move */
+	smode_texture_zoom(&s0, &x0, &y0);
+	r0 = smode_view_renders(SMODE_VIEW_TEXTURE);
+	sp_count_presents();
+	sp.ok[0] = sp_drag_path(SMODE_VIEW_TEXTURE, t->width / 2, t->height / 2, 6, -8, -4,
+							SMODE_ALT | SMODE_SHIFT);
+	sp_stop_presents();
+	smode_texture_zoom(&s1, &x1, &y1);
+	sp.ok[1] = s1 == s0 && x1 == x0 + 6; /* y is at its limit */
+	sp.n[0] = (int)(sp_dispatch_renders[SMODE_VIEW_TEXTURE] - r0);
+	sp.n[1] = sp_presents;
+	sp.ok[2] =
+		sp_every_render_presented(SMODE_VIEW_TEXTURE, r0, sp_dispatch_renders[SMODE_VIEW_TEXTURE]);
+	/* zoom: out a step a move, 8 to 6, 4, 3 */
+	r0 = smode_view_renders(SMODE_VIEW_TEXTURE);
+	sp_count_presents();
+	sp.ok[3] = sp_drag_path(SMODE_VIEW_TEXTURE, t->width - 4, t->height / 2, 3, -32, 0,
+							SMODE_ALT | SMODE_CTRL);
+	sp_stop_presents();
+	smode_texture_zoom(&s1, &x1, &y1);
+	sp.n[2] = s1;
+	sp.n[3] = (int)(sp_dispatch_renders[SMODE_VIEW_TEXTURE] - r0);
+	sp.n[4] = sp_presents;
+	sp.ok[4] =
+		sp_every_render_presented(SMODE_VIEW_TEXTURE, r0, sp_dispatch_renders[SMODE_VIEW_TEXTURE]);
+	sp_quit();
+}
+
+MU_TEST(pan_and_zoom_drags_in_the_2d_view_present_while_dragging)
+{
+	mu_check(sp_begin());
+	memset(&sp, 0, sizeof(sp));
+	sp_run(body_2d_present);
+	mu_check(sp_fresh_ok());
+	mu_assert_int_eq(Success, sp.begin[0]);
+	mu_check(sp.ok[0]);
+	mu_check(sp.ok[1]);
+	mu_check(sp.n[0] >= 6);
+	mu_check(sp.n[1] >= 6);
+	mu_check(sp.ok[2]);
+	mu_check(sp.ok[3]);
+	mu_assert_int_eq(3, sp.n[2]);
+	mu_check(sp.n[3] >= 3);
+	mu_check(sp.n[4] >= 3);
+	mu_check(sp.ok[4]);
+}
+
+/* PhysicalPollInput's C side, with the pen up: still, a ModeRedraw, a
+ * move. */
+static void body_poll_present(PocoActivation* activation, int session)
+{
+	Wndo* p;
+	Rectangle r;
+	int i, x, y;
+
+	if (!sp_open(activation, session)) {
+		return;
+	}
+	smode_dispatch_menu(ITEM_3D);
+	smode_drain();
+	if ((p = smode_view_wndo(SMODE_VIEW_PROXY)) == NULL) {
+		return;
+	}
+	smode_view_rect(SMODE_VIEW_PROXY, &r);
+	x = r.x + p->width / 2;
+	y = r.y + p->height / 2;
+	sp_step_count = 0;
+	for (i = 0; i < 12; i++) {
+		sp_steps[sp_step_count++] = (Sp_step){(SHORT)x, (SHORT)y, 0};
+	}
+	sp_steps[sp_step_count++] = (Sp_step){(SHORT)(x + 5), (SHORT)y, 0};
+	sp_steps[sp_step_count++] = (Sp_step){(SHORT)(x + 5), (SHORT)y, 0};
+	sp_steps[sp_step_count++] = (Sp_step){(SHORT)(x + 5), (SHORT)y, 0};
+	sp_step_ix = 0;
+	sp_install_driver(x, y);
+	pj_set_input_wait_hook(sp_fake_wait);
+	check_input(ANY_INPUT); /* the cursor at x, y */
+	sp_count_presents();
+	for (i = 0; i < 5; i++) {
+		check_input_paced(ANY_INPUT); /* nothing changes */
+	}
+	sp.n[0] = sp_presents;
+	smode_redraw(SMODE_VIEW_PROXY);
+	check_input_paced(ANY_INPUT); /* presents the new picture */
+	sp.n[1] = sp_presents;
+	for (i = 0; i < 4; i++) {
+		check_input_paced(ANY_INPUT); /* nothing again */
+	}
+	sp.n[2] = sp_presents;
+	check_input_paced(ANY_INPUT); /* reads the move */
+	check_input_paced(ANY_INPUT); /* presents the cursor there */
+	check_input_paced(ANY_INPUT);
+	sp.n[3] = sp_presents;
+	sp_stop_presents();
+	pj_set_input_wait_hook(NULL);
+	sp_remove_driver();
+	sp_quit();
+}
+
+MU_TEST(physical_poll_input_presents_only_when_something_changed)
+{
+	mu_check(sp_begin());
+	memset(&sp, 0, sizeof(sp));
+	sp_run(body_poll_present);
+	mu_assert_int_eq(Success, sp.begin[0]);
+	mu_assert_int_eq(0, sp.n[0]);
+	mu_assert_int_eq(1, sp.n[1]);
+	mu_assert_int_eq(1, sp.n[2]);
+	mu_assert_int_eq(2, sp.n[3]);
+}
+
+/* An Alt drag that stops with the pen down for a second of the fake
+ * clock: how many polls that took. */
+static void body_still_drag(PocoActivation* activation, int session)
+{
+	Wndo* p;
+	Rectangle r;
+	bool used = false;
+	int x, y;
+
+	if (!sp_open(activation, session)) {
+		return;
+	}
+	smode_dispatch_menu(ITEM_3D);
+	smode_drain();
+	if ((p = smode_view_wndo(SMODE_VIEW_PROXY)) == NULL) {
+		return;
+	}
+	smode_view_rect(SMODE_VIEW_PROXY, &r);
+	x = p->width / 2;
+	y = p->height / 2;
+	sp_step_count = 0;
+	sp_steps[sp_step_count++] = (Sp_step){(SHORT)(r.x + x + 4), (SHORT)(r.y + y), MBPEN};
+	sp_step_ix = 0;
+	sp_install_driver(r.x + x, r.y + y);
+	sp_fake_ms = 0;
+	sp_waits = sp_polls = sp_hold_polls = 0;
+	sp_hold_until = 1000;
+	sp_hold_buttons = MBPEN;
+	sp_after_buttons = 0;
+	pj_set_input_wait_hook(sp_fake_wait);
+	smode_dispatch_click(SMODE_VIEW_PROXY, x, y, SMODE_BUTTON_PEN, SMODE_ALT, &used);
+	pj_set_input_wait_hook(NULL);
+	sp.ok[0] = used;
+	sp.n[0] = sp_hold_polls;
+	sp.n[1] = (int)sp_fake_ms;
+	sp_remove_driver();
+	smode_drain();
+	sp_quit();
+}
+
+MU_TEST(a_drag_loop_does_not_busy_spin)
+{
+	mu_check(sp_begin());
+	memset(&sp, 0, sizeof(sp));
+	sp_run(body_still_drag);
+	mu_assert_int_eq(Success, sp.begin[0]);
+	mu_check(sp.ok[0]);
+	/* a second of the pen held still: at most a poll every few ms */
+	mu_check(sp.n[1] >= 1000);
+	mu_check(sp.n[0] > 0);
+	mu_check(sp.n[0] <= 1000 / 2);
+}
+
+/* The menu loop's wait with the mouse still for a second of the fake
+ * clock, then a click. */
+static void body_idle(PocoActivation* activation, int session)
+{
+	Wndo* t;
+	Rectangle r;
+
+	if (!sp_open(activation, session)) {
+		return;
+	}
+	if ((t = smode_view_wndo(SMODE_VIEW_TEXTURE)) == NULL) {
+		return;
+	}
+	smode_view_rect(SMODE_VIEW_TEXTURE, &r);
+	sp_step_count = 0;
+	sp_step_ix = 0;
+	sp_install_driver(r.x + t->width / 2, r.y + t->height / 2);
+	check_input(ANY_INPUT);
+	sp_fake_ms = 0;
+	sp_waits = sp_polls = sp_hold_polls = 0;
+	sp_hold_until = 1000;
+	sp_hold_buttons = 0;
+	sp_after_buttons = MBPEN;
+	pj_set_input_wait_hook(sp_fake_wait);
+	sp_count_presents();
+	wait_input(ANY_CLICK);
+	sp_stop_presents();
+	pj_set_input_wait_hook(NULL);
+	sp.n[0] = sp_presents;
+	sp.n[1] = sp_hold_polls;
+	sp.n[2] = (int)sp_fake_ms;
+	sp_remove_driver();
+	sp_quit();
+}
+
+MU_TEST(idle_menu_loop_does_not_present_when_nothing_changed)
+{
+	mu_check(sp_begin());
+	memset(&sp, 0, sizeof(sp));
+	sp_run(body_idle);
+	mu_assert_int_eq(Success, sp.begin[0]);
+	/* the screen as the wait began, then nothing for a second */
+	mu_check(sp.n[0] <= 1);
+	mu_check(sp.n[2] >= 1000);
+	mu_check(sp.n[1] > 0);
+	mu_check(sp.n[1] <= 1000 / 2);
+}
+
 MU_TEST_SUITE(objpaint_3d_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -2271,6 +2733,13 @@ MU_TEST_SUITE(objpaint_3d_suite)
 	MU_RUN_TEST(objpaint_camera_and_layout_survive_quit_and_resume);
 	MU_RUN_TEST(objpaint_paint_menu_sets_limit_mode_and_radio_checkmarks);
 	MU_RUN_TEST(objpaint_paint_options_survive_quit_and_resume);
+	MU_RUN_TEST(drag_in_the_3d_view_presents_every_rendered_frame);
+	MU_RUN_TEST(cursor_moves_on_screen_during_a_navigation_drag);
+	MU_RUN_TEST(proxy_moderedraw_skips_the_ref_copy_when_the_window_is_unchanged);
+	MU_RUN_TEST(pan_and_zoom_drags_in_the_2d_view_present_while_dragging);
+	MU_RUN_TEST(physical_poll_input_presents_only_when_something_changed);
+	MU_RUN_TEST(a_drag_loop_does_not_busy_spin);
+	MU_RUN_TEST(idle_menu_loop_does_not_present_when_nothing_changed);
 }
 
 int main(void)

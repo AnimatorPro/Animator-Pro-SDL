@@ -356,6 +356,12 @@ void discard_input(void);
 bool is_pressure(void);
 
 bool check_input(ULONG checkflags);
+/* Present what changed on screen since it was last presented (the cursor
+ * drawn where it is), as a loop between check_input() calls must. */
+void present_changes(void);
+/* PhysicalPollInput: present_changes(), check_input(), and when no input
+ * came, wait a few milliseconds for some, so a polling loop does not spin. */
+bool check_input_paced(ULONG checkflags);
 void wait_input(ULONG waitflags);
 void mac_wait_input(ULONG waitflags, ULONG recflags);
 Errcode vsync_wait_input(ULONG waitflags, SHORT fields);

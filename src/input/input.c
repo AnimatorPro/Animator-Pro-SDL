@@ -8,9 +8,11 @@
 #include "input.h"
 
 #include "errcodes.h"
+#include "idr_sdl.h"
 #include "idriver.h"
 #include "imath.h"
 #include "jimk.h"
+#include "present.h"
 #include "rastcall.h"
 
 Global_icb icb;
@@ -36,6 +38,95 @@ static void mwaits(void)
 	wait_sync();
 
 #endif /* INPUT_MACROS */
+}
+
+/* How long a loop that found no input waits for some, in milliseconds. */
+#define INPUT_PACE_MILLIS 4
+
+/* Whether the last poll saw anything new: a move, a key, a button going
+ * down or up. */
+static bool input_arrived(void)
+{
+	return (icb.state & (MMOVE | KEYHIT)) != 0 || ((icb.state ^ icb.ostate) & (MBPEN | MBRIGHT)) != 0;
+}
+
+/* Wait a little for input to arrive, unless a macro is supplying it. */
+static void pace_input(void)
+{
+#ifdef INPUT_MACROS
+	if (icb.macro_mode == USE_MACRO) {
+		return;
+	}
+#endif /* INPUT_MACROS */
+	pj_wait_input_event(INPUT_PACE_MILLIS);
+}
+
+/* The sync of a loop waiting for input: present what changed, and when
+ * nothing was presented and no input came, wait a little for some rather
+ * than spin. */
+static void idle_sync(void)
+{
+	bool pending = pj_present_pending();
+
+	mwaits();
+	if (pending && !pj_present_pending()) {
+		return; /* presented */
+	}
+	if (!input_arrived()) {
+		pace_input();
+	}
+}
+
+/* Draw or undraw the cursor where the next present will not count it as
+ * a change: around a poll, it goes back off before anything shows. */
+static void quiet_cursor(bool draw)
+{
+	pj_present_ignore_writes(1);
+	if (draw) {
+		DRAWCURSOR();
+	} else {
+		UNDRAWCURSOR();
+	}
+	pj_present_ignore_writes(0);
+}
+
+void present_changes(void)
+{
+	static Cursorhdr* shown_curs;
+	static SHORT shown_cx, shown_cy;
+	bool presenting;
+
+	if (!icb.mset.on || icb.mcurs_up != 0) {
+		wait_sync();
+		return;
+	}
+	/* a cursor drawn into the screen changes it where it moved to */
+	if (icb.curs != shown_curs || icb.cx != shown_cx || icb.cy != shown_cy) {
+		pj_present_invalidate();
+	}
+	quiet_cursor(true);
+	++icb.mcurs_up;
+	presenting = pj_present_pending();
+	wait_sync();
+	if (presenting && !pj_present_pending()) {
+		shown_curs = icb.curs;
+		shown_cx = icb.cx;
+		shown_cy = icb.cy;
+	}
+	quiet_cursor(false);
+	--icb.mcurs_up;
+}
+
+bool check_input_paced(ULONG flags)
+{
+	bool ret;
+
+	present_changes();
+	ret = check_input(flags);
+	if (!input_arrived()) {
+		pace_input();
+	}
+	return ret;
 }
 
 /* pause for a couple of milliseconds */
@@ -570,10 +661,10 @@ bool check_input(ULONG flags)
 
 	icb.waithit = flags;
 	if (icb.mset.on && (icb.mcurs_up == 0)) {
-		DRAWCURSOR();
+		quiet_cursor(true);
 		++icb.mcurs_up;
 		ret = _poll_input(0);
-		UNDRAWCURSOR();
+		quiet_cursor(false);
 		--icb.mcurs_up;
 	} else {
 		ret = _poll_input(1);
@@ -595,11 +686,13 @@ void wait_input(ULONG waitflags)
 	}
 
 	icb.waithit = waitflags;
+	/* Whatever the caller did before waiting shows at least once. */
+	pj_present_invalidate();
 	for (;;) {
 		if (_poll_input(do_cursor)) {
 			break;
 		}
-		mwaits();
+		idle_sync();
 	}
 	icb.waithit = 0;
 
@@ -826,8 +919,9 @@ int anim_wait_input(ULONG waitflags, ULONG forceflags, int maxfields, FUNC func,
 	}
 
 
+	pj_present_invalidate(); /* as wait_input() */
 	for (;;) {
-		mwaits(); /* leave cursor up and wait a field */
+		idle_sync(); /* leave cursor up and wait a field */
 
 		if (fcount-- == 0) {
 			/* count used up do function but check input with no mouse */

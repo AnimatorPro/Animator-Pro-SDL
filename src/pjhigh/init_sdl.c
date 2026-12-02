@@ -6,6 +6,7 @@
 #include <assert.h>
 #include <errno.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/stat.h>
 
 #ifndef _MSC_VER
@@ -14,6 +15,7 @@
 
 #include "aaconfig.h"
 #include "argparse.h"
+#include "errcodes.h"
 #include "jimk.h"
 #include "msfile.h"
 #include "pj_sdl.h"
@@ -53,16 +55,104 @@ static int dir_exists(const char* const path)
 }
 
 /*--------------------------------------------------------------*/
+/* The command line: the caller's switches and do_others, with  */
+/* the startup switches of the DOS version (startup.c).          */
+/*--------------------------------------------------------------*/
+
+static Do_aparse others;
+
+static Errcode set_config_name(Argparse_list* ap, int argc, char** argv, int position)
+{
+	(void)ap;
+	(void)position;
+	if (vb.config_name != NULL || argc < 2 || *argv[1] == '-') {
+		return Err_bad_input;
+	}
+	vb.config_name = argv[1];
+	return 1;
+}
+
+/* -m and -mem take a size: memory is not limited here. */
+static Errcode skip_memory(Argparse_list* ap, int argc, char** argv, int position)
+{
+	(void)ap;
+	(void)argv;
+	(void)position;
+	return argc < 2 ? Err_bad_input : 1;
+}
+
+/* -drv and -d take a driver and a mode: there is only the SDL driver. */
+static Errcode skip_vdriver(Argparse_list* ap, int argc, char** argv, int position)
+{
+	(void)ap;
+	(void)argv;
+	(void)position;
+	return argc < 3 ? Err_bad_input : 2;
+}
+
+static Errcode rethelp(Argparse_list* ap, int argc, char** argv, int position)
+{
+	(void)ap;
+	(void)argc;
+	(void)argv;
+	(void)position;
+	return Err_reported;
+}
+
+/* What no switch takes: macOS's own arguments (-psn_..., and -NS... or
+ * -Apple... with a value, as Xcode passes) are skipped; the rest is the
+ * caller's. */
+static Errcode other_arg(Argparse_list* ap, int argc, char** argv, int position)
+{
+	const char* arg = argv[0];
+
+	if (strncmp(arg, "-psn_", 5) == 0) {
+		return 0;
+	}
+	if (strncmp(arg, "-NS", 3) == 0 || strncmp(arg, "-Apple", 6) == 0) {
+		return argc < 2 ? 0 : 1;
+	}
+	return others != NULL ? others(ap, argc, argv, position) : Err_bad_input;
+}
+
+static Errcode parse_command_line(Argparse_list* more_args, Do_aparse do_others, int argc,
+								  char** argv)
+{
+	static Argparse_list apl[] = {
+		ARGP(apl, 0, "-?", rethelp),
+		ARGP(apl, 1, "?", rethelp),
+		ARGP(apl, 2, "/?", rethelp),
+		ARGP(apl, 3, "-drv", skip_vdriver),
+		ARGP(apl, 4, "-d", skip_vdriver),
+		ARGP(apl, 5, "-cfg", set_config_name),
+		ARGP(apl, 6, "-c", set_config_name),
+		ARGP(apl, 7, "-m", skip_memory),
+		ARGP(apl, APLAST, "-mem", skip_memory),
+	};
+
+	vb.config_name = NULL;
+	if (argc < 2 || argv == NULL) {
+		return Success;
+	}
+	apl[Array_els(apl) - 1].next = more_args;
+	others = do_others;
+	if (parse_args(apl, other_arg, argc, argv) < Success) {
+		fprintf(stderr,
+				"usage: %s [-poc script.poc] [-flic file.flc] [-cfg config] [file.flc | "
+				"script.poc]\n",
+				argv[0] != NULL ? argv[0] : "ani");
+		return Err_reported;
+	}
+	return Success;
+}
+
+/*--------------------------------------------------------------*/
 
 Errcode init_pj_startup(Argparse_list* more_args, Do_aparse do_others, int argc, char** argv,
 						char* help_key, char* menufile_name)
 {
 	bool force_config;
 	Errcode err;
-	(void)more_args;
-	(void)do_others;
-	(void)argc;
-	(void)argv;
 	(void)help_key;
 
 	vb.ivmode = -1;
@@ -94,6 +184,10 @@ Errcode init_pj_startup(Argparse_list* more_args, Do_aparse do_others, int argc,
 	}
 
 	if (err < Success) {
+		return err;
+	}
+
+	if ((err = parse_command_line(more_args, do_others, argc, argv)) < Success) {
 		return err;
 	}
 

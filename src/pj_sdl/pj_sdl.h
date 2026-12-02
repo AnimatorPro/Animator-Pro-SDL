@@ -37,6 +37,12 @@ struct SDL_FRect pj_sdl_fit_surface(const struct SDL_Surface* source, int target
 typedef void (*pj_sdl_compose_func)(void* pixels, int pitch);
 void pj_sdl_flip_window_surface(pj_sdl_compose_func compose);
 
+/* For tests: fn(data) runs after every present (NULL: none). */
+void pj_sdl_set_present_hook(void (*fn)(void* data), void* data);
+
+/* Whether SDL runs on a driver with no display (dummy, offscreen). */
+bool pj_sdl_headless(void);
+
 
 const char* pj_sdl_resources_path();
 const char* pj_sdl_preferences_path();

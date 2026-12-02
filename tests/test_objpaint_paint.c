@@ -43,6 +43,7 @@
 
 #include "brush.h"
 #include "errcodes.h"
+#include "fli.h"
 #include "flicel.h"
 #include "golden_frame.h"
 #include "idriver.h"
@@ -991,6 +992,101 @@ MU_TEST(one_3d_stroke_is_one_undo_step_and_undo_restores_texels_and_views)
 	mu_assert_int_eq(0, wrong);
 	mu_check(seen.px[6] == rgb_of(PEN_C));
 	mu_check(seen.px[7] == rgb_of(PEN_C));
+}
+
+/*----------------------------------------------------------------------------
+ * The views' refs follow their windows
+ *--------------------------------------------------------------------------*/
+
+/* Does view's ref hold its window's indices? */
+static bool ref_matches(int view)
+{
+	Wndo* w = smode_view_wndo(view);
+	uint32_t* direct;
+	UBYTE* ref;
+	UBYTE* row;
+	bool same = true;
+	int y;
+
+	if (w == NULL || smode_view_buffers(view, &direct, &ref) < Success ||
+		(row = malloc((size_t)w->width)) == NULL) {
+		return false;
+	}
+	for (y = 0; y < w->height && same; y++) {
+		pj_get_hseg(w, row, 0, (Coor)y, w->width);
+		same = memcmp(row, ref + (size_t)y * w->width, (size_t)w->width) == 0;
+	}
+	free(row);
+	return same;
+}
+
+/* ModeRedraw of both views, then whether both refs match: ok[k]. */
+static void redraw_and_match(int k)
+{
+	smode_redraw(SMODE_VIEW_PROXY);
+	smode_redraw(SMODE_VIEW_TEXTURE);
+	seen.ok[k] = ref_matches(SMODE_VIEW_PROXY) && ref_matches(SMODE_VIEW_TEXTURE);
+}
+
+static void probe_ref_painted(void)
+{
+	redraw_and_match(0);
+	read_texture(&seen.tex[0]);
+}
+
+static void probe_ref_undone(void)
+{
+	redraw_and_match(1);
+	read_texture(&seen.tex[1]);
+}
+
+static void body_ref_sync(void)
+{
+	int pts[2 * 10], i, x, y;
+
+	if (!open_session(PPT)) {
+		return;
+	}
+	use_tool(DRAW_PTOOL, opq_INKID);
+	for (i = 0; i < 10; i++) {
+		texel_point(3 + i, ROW, &pts[2 * i], &pts[2 * i + 1]);
+	}
+	add_drag(pts, 10, NULL);
+	x = pts[18];
+	y = pts[19];
+	add_step(x, y, 0, probe_ref_painted);
+	add_key(x, y, '\b', SDL_KMOD_NONE); /* Undo */
+	add_step(x, y, 0, probe_ref_undone);
+	run_loop();
+	/* the next frame, its texture the views' */
+	next_frame(NULL);
+	smode_drain();
+	seen.n[0] = vs.frame_ix;
+	redraw_and_match(2);
+	smode_end();
+}
+
+MU_TEST(ref_still_matches_the_window_after_stroke_undo_and_frame_change)
+{
+	VFUNC saved_undoit = vl.undoit;
+	int changed, wrong;
+
+	mu_check(begin());
+	memset(&seen, 0, sizeof(seen));
+	vl.undoit = stack_undo;
+	run_model(body_ref_sync, SMODE_LAYOUT_SPLIT, false);
+	vl.undoit = saved_undoit;
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(seen.open);
+	/* it painted, then undid */
+	count_changes(&seen.tex[0], 3, ROW, 12, ROW, PEN_C, &changed, &wrong);
+	mu_assert_int_eq(10, changed);
+	count_changes(&seen.tex[1], 0, 0, -1, -1, -1, &changed, &wrong);
+	mu_assert_int_eq(0, changed);
+	mu_assert_int_eq(1, seen.n[0]);
+	mu_check(seen.ok[0]);
+	mu_check(seen.ok[1]);
+	mu_check(seen.ok[2]);
 }
 
 /*----------------------------------------------------------------------------
@@ -3133,6 +3229,7 @@ MU_TEST_SUITE(objpaint_paint_suite)
 	MU_RUN_TEST(an_ink_of_each_class_in_3d_changes_only_the_face_and_undoes_byte_for_byte);
 	MU_RUN_TEST(objpaint_3d_stroke_round_trips_through_export);
 	MU_RUN_TEST(objpaint_refused_click_on_another_texture_offers_to_switch_frames);
+	MU_RUN_TEST(ref_still_matches_the_window_after_stroke_undo_and_frame_change);
 }
 
 int main(void)

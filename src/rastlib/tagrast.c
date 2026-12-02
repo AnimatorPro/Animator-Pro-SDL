@@ -15,6 +15,7 @@
 
 #include "errcodes.h"
 #include "memory.h"
+#include "present.h"
 #include "rastcall.ih"
 #include "tagrast.h"
 
@@ -134,6 +135,14 @@ static Raster* as_bytemap(Raster* r, Raster* sh)
 	return is_tagged(r) ? ishadow(r, sh) : r;
 }
 
+/* A write to r: when r is the screen, it needs presenting again. */
+static void written(const Raster* r)
+{
+	if (screen_lib_loaded && r->lib == &screen_lib) {
+		pj_present_screen_written();
+	}
+}
+
 static void fill_class(Raster* r, Coor x, Coor y, Ucoor w, Ucoor h)
 {
 	Raster sh;
@@ -151,6 +160,7 @@ static void t_put_dot(Raster* r, Pixel c, Coor x, Coor y)
 {
 	Raster sh;
 
+	written(r);
 	bym()->put_dot(ishadow(r, &sh), c, x, y);
 	bym()->put_dot(cshadow(r, &sh), cur(), x, y);
 }
@@ -159,6 +169,7 @@ static void t_cput_dot(Raster* r, Pixel c, Coor x, Coor y)
 {
 	Raster sh;
 
+	written(r);
 	bym()->cput_dot(ishadow(r, &sh), c, x, y);
 	bym()->cput_dot(cshadow(r, &sh), cur(), x, y);
 }
@@ -167,6 +178,7 @@ static void t_put_hseg(Raster* r, Pixel* buf, Coor x, Coor y, Ucoor w)
 {
 	Raster sh;
 
+	written(r);
 	bym()->put_hseg(ishadow(r, &sh), buf, x, y, w);
 	bym()->set_hline(cshadow(r, &sh), cur(), x, y, w);
 }
@@ -175,6 +187,7 @@ static void t_put_vseg(Raster* r, Pixel* buf, Coor x, Coor y, Ucoor h)
 {
 	Raster sh;
 
+	written(r);
 	bym()->put_vseg(ishadow(r, &sh), buf, x, y, h);
 	bym()->set_vline(cshadow(r, &sh), cur(), x, y, h);
 }
@@ -183,6 +196,7 @@ static void t_put_rectpix(Raster* r, Pixel* buf, Coor x, Coor y, Ucoor w, Ucoor 
 {
 	Raster sh;
 
+	written(r);
 	bym()->put_rectpix(ishadow(r, &sh), buf, x, y, w, h);
 	fill_class(r, x, y, w, h);
 }
@@ -191,6 +205,7 @@ static void t_set_hline(Raster* r, Pixel c, Coor x, Coor y, Ucoor w)
 {
 	Raster sh;
 
+	written(r);
 	bym()->set_hline(ishadow(r, &sh), c, x, y, w);
 	bym()->set_hline(cshadow(r, &sh), cur(), x, y, w);
 }
@@ -199,6 +214,7 @@ static void t_set_vline(Raster* r, Pixel c, Coor x, Coor y, Ucoor h)
 {
 	Raster sh;
 
+	written(r);
 	bym()->set_vline(ishadow(r, &sh), c, x, y, h);
 	bym()->set_vline(cshadow(r, &sh), cur(), x, y, h);
 }
@@ -207,6 +223,7 @@ static void t_set_rect(Raster* r, Pixel c, Coor x, Coor y, Ucoor w, Ucoor h)
 {
 	Raster sh;
 
+	written(r);
 	bym()->set_rect(ishadow(r, &sh), c, x, y, w, h);
 	fill_class(r, x, y, w, h);
 }
@@ -215,6 +232,7 @@ static void t_set_rast(Raster* r, Pixel c)
 {
 	Raster sh;
 
+	written(r);
 	bym()->set_rast(ishadow(r, &sh), c);
 	bym()->set_rast(cshadow(r, &sh), cur());
 }
@@ -225,6 +243,7 @@ static void t_xor_rect(Raster* r, Pixel c, Coor x, Coor y, Ucoor w, Ucoor h)
 {
 	Raster sh;
 
+	written(r);
 	bym()->xor_rect(ishadow(r, &sh), c, x, y, w, h);
 	fill_class(r, x, y, w, h);
 }
@@ -236,6 +255,7 @@ static void t_mask1blit(UBYTE* m, unsigned int mbpr, Coor mx, Coor my, Raster* r
 {
 	Raster sh;
 
+	written(r);
 	bym()->mask1blit(m, mbpr, mx, my, ishadow(r, &sh), rx, ry, w, h, on);
 	bym()->mask1blit(m, mbpr, mx, my, cshadow(r, &sh), rx, ry, w, h, cur());
 }
@@ -246,6 +266,7 @@ static void t_mask2blit(UBYTE* m, unsigned int mbpr, Coor mx, Coor my, Raster* r
 {
 	Raster sh;
 
+	written(r);
 	bym()->mask2blit(m, mbpr, mx, my, ishadow(r, &sh), rx, ry, w, h, on, off);
 	fill_class(r, rx, ry, w, h);
 }
@@ -256,16 +277,19 @@ static void t_mask2blit(UBYTE* m, unsigned int mbpr, Coor mx, Coor my, Raster* r
  * the changed runs for the delta formats. */
 static void t_unbrun_rect(Raster* r, void* buf, LONG psz, Coor x, Coor y, Ucoor w, Ucoor h)
 {
+	written(r);
 	pj_get_grc_lib()->unbrun_rect(r, buf, psz, x, y, w, h);
 }
 
 static void t_unlccomp_rect(Raster* r, void* buf, LONG psz, Coor x, Coor y, Ucoor w, Ucoor h)
 {
+	written(r);
 	pj_get_grc_lib()->unlccomp_rect(r, buf, psz, x, y, w, h);
 }
 
 static Errcode t_unss2_rect(Raster* r, void* buf, LONG psz, Coor x, Coor y, Ucoor w, Ucoor h)
 {
+	written(r);
 	return pj_get_grc_lib()->unss2_rect(r, buf, psz, x, y, w, h);
 }
 
@@ -290,6 +314,7 @@ static Errcode blit_k(int k, Raster* s, Coor sx, Coor sy, Raster* d, Coor dx, Co
 {
 	Raster a, b;
 
+	written(d);
 	if (!(byte_layout(s) && byte_layout(d))) {
 		return pj_get_grc_lib()->blitrect[k](s, sx, sy, d, dx, dy, w, h);
 	}
@@ -309,6 +334,8 @@ static void swap_k(int k, Raster* ra, Coor ax, Coor ay, Raster* rb, Coor bx, Coo
 {
 	Raster a, b;
 
+	written(ra);
+	written(rb);
 	if (!(byte_layout(ra) && byte_layout(rb))) {
 		pj_get_grc_lib()->swaprect[k](ra, ax, ay, rb, bx, by, w, h);
 		return;
@@ -368,6 +395,7 @@ static Errcode tblit_k(int k, Raster* s, Coor sx, Coor sy, Raster* d, Coor dx, C
 	UBYTE* sc = pj_tagrast_class_plane(s);
 	UBYTE* dc = pj_tagrast_class_plane(d);
 
+	written(d);
 	if (!byte_layout(s) && dc != NULL) {
 		return tblit_from_other(s, sx, sy, d, dx, dy, w, h, tcolor);
 	}
@@ -407,6 +435,7 @@ static Errcode zoom_k(int k, Raster* s, Coor sx, Coor sy, Raster* d, Coor dx, Co
 	Raster a, b;
 	Errcode err;
 
+	written(d);
 	if (!(byte_layout(s) && byte_layout(d))) {
 		return pj_get_grc_lib()->zoomblit[k](s, sx, sy, d, dx, dy, w, h, zx, zy);
 	}
@@ -427,6 +456,7 @@ static Errcode xor_k(int k, Raster* s, Raster* d)
 {
 	Raster a, b;
 
+	written(d);
 	if (!(byte_layout(s) && byte_layout(d))) {
 		return pj_get_grc_lib()->xor_rast[k](s, d);
 	}

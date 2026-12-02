@@ -7,4 +7,10 @@ struct idriver;
 
 extern Errcode init_sdl_idriver(struct idriver* idr);
 
+/* Wait up to millis for input to arrive, without taking it. */
+void pj_wait_input_event(int millis);
+
+/* For tests: fn(millis) is the wait instead (NULL: the real one). */
+void pj_set_input_wait_hook(void (*fn)(int millis));
+
 #endif

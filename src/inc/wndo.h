@@ -434,10 +434,12 @@ void build_all_clips(Wscreen* ws, USHORT full_update);
 int wndo_class(const Wndo* w);
 
 /* Run stmt, a drawing call into window w, in w's class unless a caller's
- * class scope is open (pj_class_default_enter; include tagrast.h). */
+ * class scope is open (pj_class_default_enter; include tagrast.h), and counted
+ * as a screen write (pj_present_screen_written; include present.h). */
 #define WNDO_CLASSED(w, stmt)                                         \
 	do {                                                              \
 		int wndo_prev_class_ = pj_class_default_enter(wndo_class(w)); \
+		pj_present_screen_written();                                  \
 		stmt;                                                         \
 		pj_class_default_leave(wndo_prev_class_);                     \
 	} while (0)

@@ -59,7 +59,9 @@ typedef struct {
 	UBYTE* ref;
 	UBYTE* row; /* the presentation loop's visibility scratch */
 	Pj_present_view pv;
-	bool layered; /* pv is registered with the presentation loop */
+	bool layered;             /* pv is registered with the presentation loop */
+	bool ref_read;            /* ref holds the window as of ref_writes */
+	unsigned long ref_writes; /* pj_present_screen_writes() then */
 } View_picture;
 
 static struct {
@@ -75,6 +77,8 @@ static struct {
 	long live_last;               /* when it last rendered */
 	Wndo* w[SMODE_VIEW_COUNT];
 	View_picture pic[SMODE_VIEW_COUNT];
+	unsigned long ref_reads[SMODE_VIEW_COUNT]; /* for tests */
+	unsigned long renders[SMODE_VIEW_COUNT];
 } views;
 
 /* The brush ring over the proxy view, its points in the window's
@@ -312,8 +316,15 @@ Errcode smode_view_refresh(int view)
 	if (w == NULL || p->ref == NULL) {
 		return Err_not_found;
 	}
-	for (y = 0; y < w->height; y++) {
-		pj_get_hseg(w, p->ref + (size_t)y * w->width, 0, (Coor)y, w->width);
+	/* Navigation re-renders without touching the window: no window write
+	 * since the last copy, no copy. */
+	if (!p->ref_read || p->ref_writes != pj_present_screen_writes()) {
+		for (y = 0; y < w->height; y++) {
+			pj_get_hseg(w, p->ref + (size_t)y * w->width, 0, (Coor)y, w->width);
+		}
+		p->ref_read = true;
+		p->ref_writes = pj_present_screen_writes();
+		views.ref_reads[view]++;
 	}
 	if (module_renders()) {
 		render_module(view, 0);
@@ -321,8 +332,20 @@ Errcode smode_view_refresh(int view)
 		render_builtin(view);
 	}
 	draw_divider(view);
+	views.renders[view]++;
 	views.stale[view] = false;
+	pj_present_invalidate();
 	return Success;
+}
+
+unsigned long smode_view_ref_reads(int view)
+{
+	return view_ok(view) ? views.ref_reads[view] : 0;
+}
+
+unsigned long smode_view_renders(int view)
+{
+	return view_ok(view) ? views.renders[view] : 0;
 }
 
 static void mark_stale(void)
@@ -519,8 +542,10 @@ bool smode_views_live_refresh(long now)
 	/* The proxy's window and ref hold the fill: only the picture changes. */
 	render_module(SMODE_VIEW_PROXY, 0);
 	draw_divider(SMODE_VIEW_PROXY);
+	views.renders[SMODE_VIEW_PROXY]++;
 	views.stale[SMODE_VIEW_PROXY] = false;
 	views.live_last = now;
+	pj_present_invalidate();
 	return true;
 }
 

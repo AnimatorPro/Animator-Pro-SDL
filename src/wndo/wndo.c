@@ -10,6 +10,7 @@
 #include "memory.h"
 #include "ptrmacro.h"
 #include "reqlib.h"
+#include "present.h"
 #include "tagrast.h"
 #include "wndo.h"
 

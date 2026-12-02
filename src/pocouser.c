@@ -249,7 +249,7 @@ static void po_physical_wait_click(int* x, int* y, int* left, int* right, int* k
 static void po_physical_poll_input(int* x, int* y, int* left, int* right, int* key)
 {
 	if (check_input_ptrs(x, y, left, right, key)) {
-		check_input(ANY_INPUT);
+		check_input_paced(ANY_INPUT);
 		set_input_values(x, y, left, right, key);
 	}
 }

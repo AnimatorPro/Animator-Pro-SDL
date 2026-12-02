@@ -1039,3 +1039,23 @@ if (TARGET vpcore AND WITH_POCO AND TARGET objpaint)
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(poco_objpaint_paint PROPERTIES TIMEOUT 120)
 endif()
+
+###############################################################################
+# The real ani's command line: -poc runs the named script, an unknown switch
+# is refused.
+###############################################################################
+if (TARGET ani AND WITH_POCO)
+	add_executable(test_cli_poc test_cli_poc.c)
+	target_include_directories(test_cli_poc PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+	)
+	target_compile_definitions(test_cli_poc PRIVATE
+		ANI_EXE="$<TARGET_FILE:ani>"
+		ANI_SRC_DIR="${CMAKE_SOURCE_DIR}/src"
+		CLI_POC_DIR="${CMAKE_CURRENT_BINARY_DIR}/cli_poc")
+	target_link_libraries(test_cli_poc PRIVATE SDL3-static)
+	add_dependencies(test_cli_poc ani)
+	add_test(NAME cli_poc COMMAND test_cli_poc
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(cli_poc PROPERTIES TIMEOUT 180)
+endif()

@@ -4,6 +4,7 @@
 #include "memory.h"
 #define WNDO_INTERNALS
 #include "wndo.h"
+#include "present.h"
 #include "tagrast.h"
 
 /**************************************************************/

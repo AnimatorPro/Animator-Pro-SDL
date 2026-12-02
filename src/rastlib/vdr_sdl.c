@@ -188,6 +188,12 @@ static Errcode sdl_open_graphics(Vdevice* vd, Raster* r, LONG w, LONG h, USHORT 
 		SDL_Log("Could not create renderer: %s", SDL_GetError());
 		return Err_no_renderer;
 	}
+	/* Presents wait for the display's refresh, so a loop that presents runs
+	 * at most at its rate.  Not on the headless drivers, which have no
+	 * display to wait for. */
+	if (!pj_sdl_headless() && !SDL_SetRenderVSync(renderer, 1)) {
+		SDL_Log("No vsync: %s", SDL_GetError());
+	}
 
 	/* Index plane and class plane in one buffer, rows of exactly w bytes:
 	 * the class plane starts at pixels + w * h.  calloc leaves every pixel
@@ -303,8 +309,14 @@ static void sdl_compose(void* pixels, int pitch)
 					   (int)vsync_raster->hw.bm.bpr);
 }
 
+/* The sync: present the screen if anything on it changed since it was
+ * last presented (present.h). */
 static void sdl_wait_vsync(Raster* r)
 {
+	if (!pj_present_pending()) {
+		return;
+	}
+	pj_present_shown();
 	vsync_raster = r;
 	pj_sdl_flip_window_surface(sdl_compose);
 }

@@ -283,7 +283,9 @@ Errcode smode_redraw(int view);
  * Err_not_found (and NULLs) if the view is not open. */
 Errcode smode_view_buffers(int view, uint32_t** direct, UBYTE** ref);
 
-/* Render view's picture and copy its window into ref.  With no module the
+/* Render view's picture and copy its window into ref (not when nothing has
+ * written to a window since the last copy: pj_present_screen_writes).  With
+ * no module the
  * built-in renderer runs: the window through the screen palette inside the
  * texture, SMODE_SURROUND_RGB around it (all of a proxy view).  The divider
  * is drawn over the result.  Done when the view opens, on a pan or zoom, on
@@ -293,6 +295,11 @@ Errcode smode_view_buffers(int view, uint32_t** direct, UBYTE** ref);
 #define SMODE_SURROUND_RGB 0x303030u
 Errcode smode_view_refresh(int view);
 void smode_views_refresh(void);
+
+/* For tests: how many times view's window has been copied into its ref,
+ * and its picture rendered, since the session began. */
+unsigned long smode_view_ref_reads(int view);
+unsigned long smode_view_renders(int view);
 
 /* The native view service (design 4.13): the C channel between the views
  * and a native module.  While a session is open the host registers an

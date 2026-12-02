@@ -128,6 +128,40 @@ void pj_present_set_cursor_sprite(const uint8_t* image, int w, int h, int hot_x,
 /* For tests: whether the cursor sprite is drawn now. */
 int pj_present_cursor_sprite_visible(void);
 
+/* For tests: where the cursor sprite's image is drawn (its top left);
+ * false, and nothing stored, when it is not drawn. */
+int pj_present_cursor_sprite_at(int* x, int* y);
+
+/* Whether the screen needs presenting.  Anything that changes what
+ * pj_present_compose() would make calls pj_present_invalidate(): the
+ * palette and UI table, view layers coming and going (here), every write
+ * to the screen raster or to a window on it (pj_present_screen_written,
+ * from the tagged screen library and the window library), and the owners
+ * of view pictures when they change them.  The cursor sprite and the
+ * views' rings are compared with the ones last presented instead, so
+ * hiding and showing them again in the same place changes nothing. */
+void pj_present_invalidate(void);
+
+/* A write to the screen or to a window on it: invalidates, and counts. */
+void pj_present_screen_written(void);
+
+/* Between pj_present_ignore_writes(1) and pj_present_ignore_writes(0)
+ * (they nest), screen writes neither invalidate nor count: a cursor drawn
+ * and taken off again in the same place changes nothing. */
+void pj_present_ignore_writes(int on);
+
+/* How many pj_present_screen_written() calls there have been: unchanged
+ * means no window's pixels changed in between. */
+unsigned long pj_present_screen_writes(void);
+
+/* Whether anything changed since pj_present_shown(): invalidated, or the
+ * cursor sprite is not the one presented.  Brings the UI table up to date
+ * first. */
+int pj_present_pending(void);
+
+/* The screen as it is now is being presented. */
+void pj_present_shown(void);
+
 /* For tests: the table pj_present_compose() reads, and how many times it
  * has been rebuilt. */
 const uint32_t* pj_present_table(void);

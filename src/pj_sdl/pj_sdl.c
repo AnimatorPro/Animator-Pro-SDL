@@ -116,6 +116,23 @@ SDL_FRect pj_sdl_fit_surface(const SDL_Surface* source, const int target_w, cons
 }
 
 /*--------------------------------------------------------------*/
+static void (*present_hook)(void* data);
+static void* present_hook_data;
+
+void pj_sdl_set_present_hook(void (*fn)(void* data), void* data)
+{
+	present_hook = fn;
+	present_hook_data = data;
+}
+
+bool pj_sdl_headless(void)
+{
+	const char* driver = SDL_GetCurrentVideoDriver();
+
+	return driver != NULL && (strcmp(driver, "dummy") == 0 || strcmp(driver, "offscreen") == 0);
+}
+
+/*--------------------------------------------------------------*/
 void pj_sdl_flip_window_surface(pj_sdl_compose_func compose)
 {
 	void* pixels = NULL;
@@ -145,6 +162,9 @@ void pj_sdl_flip_window_surface(pj_sdl_compose_func compose)
 	SDL_RenderClear(renderer);
 	SDL_RenderTexture(renderer, render_target, &source_rect, &target_rect);
 	SDL_RenderPresent(renderer);
+	if (present_hook != NULL) {
+		present_hook(present_hook_data);
+	}
 }
 
 /*--------------------------------------------------------------*/

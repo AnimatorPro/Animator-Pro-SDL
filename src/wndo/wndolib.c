@@ -2,6 +2,7 @@
 #include <string.h>
 #include "rastlib.h"
 #include "memory.h"
+#include "present.h"
 #define WNDO_INTERNALS
 #include "wndo.h"
 #include "tagrast.h"

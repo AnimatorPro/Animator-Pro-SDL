@@ -31,12 +31,22 @@ static struct {
 
 static int layer_count;
 
-static struct {
+typedef struct {
 	const uint8_t* image;
 	int w, h;
 	int x, y; /* screen position of the image's top left */
 	int visible;
-} sprite;
+} Sprite;
+
+static Sprite sprite;
+
+/* Present scheduling: invalidated since the last present, the sprite then,
+ * and the count of screen writes. */
+static int stale = 1;
+static Sprite shown_sprite;
+static uint32_t shown_rings;
+static unsigned long screen_writes;
+static int writes_ignored;
 
 /*--------------------------------------------------------------*/
 /* Table.                                                       */
@@ -58,6 +68,7 @@ void pj_present_set_palette(int start, int count, const uint8_t* rgb)
 		}
 	}
 	rebuilds++;
+	stale = 1;
 	if (ui_refresh != NULL) {
 		ui_refresh();
 	}
@@ -78,6 +89,7 @@ void pj_present_set_ui_table(const uint32_t ui[256])
 		memcpy(&table[256], ui_rgb, sizeof(ui_rgb));
 	}
 	rebuilds++;
+	stale = 1;
 }
 
 void pj_present_set_ui_refresh(void (*fn)(void))
@@ -107,6 +119,7 @@ int pj_present_add_view_layer(Pj_present_layer_fn fn, void* data)
 	layers[layer_count].fn = fn;
 	layers[layer_count].data = data;
 	layer_count++;
+	stale = 1;
 	return 0;
 }
 
@@ -118,6 +131,7 @@ void pj_present_remove_view_layer(Pj_present_layer_fn fn, void* data)
 		if (layers[i].fn == fn && layers[i].data == data) {
 			memmove(&layers[i], &layers[i + 1], (size_t)(layer_count - i - 1) * sizeof(layers[0]));
 			layer_count--;
+			stale = 1;
 			return;
 		}
 	}
@@ -389,6 +403,91 @@ void pj_present_set_cursor_sprite(const uint8_t* image, int w, int h, int hot_x,
 int pj_present_cursor_sprite_visible(void)
 {
 	return sprite.visible;
+}
+
+int pj_present_cursor_sprite_at(int* x, int* y)
+{
+	if (!sprite.visible) {
+		return 0;
+	}
+	*x = sprite.x;
+	*y = sprite.y;
+	return 1;
+}
+
+/*--------------------------------------------------------------*/
+/* Present scheduling.                                          */
+/*--------------------------------------------------------------*/
+
+void pj_present_invalidate(void)
+{
+	stale = 1;
+}
+
+void pj_present_screen_written(void)
+{
+	if (writes_ignored > 0) {
+		return;
+	}
+	stale = 1;
+	screen_writes++;
+}
+
+void pj_present_ignore_writes(int on)
+{
+	writes_ignored += on ? 1 : -1;
+}
+
+unsigned long pj_present_screen_writes(void)
+{
+	return screen_writes;
+}
+
+static int same_sprite(const Sprite* a, const Sprite* b)
+{
+	if (a->visible != b->visible) {
+		return 0;
+	}
+	return !a->visible ||
+		   (a->image == b->image && a->w == b->w && a->h == b->h && a->x == b->x && a->y == b->y);
+}
+
+/* The views' rings, hashed (FNV-1a): a ring cleared and taken again at
+ * the same place is the same ring. */
+static uint32_t rings_hash(void)
+{
+	uint32_t h = 2166136261u;
+	int i, j;
+
+	for (i = 0; i < layer_count; i++) {
+		const Pj_present_view* v = layers[i].data;
+
+		if (layers[i].fn != pj_present_view_layer || v == NULL || v->ring == NULL) {
+			continue;
+		}
+		h = (h ^ (uint32_t)i) * 16777619u;
+		for (j = 0; j < v->ring_count; j++) {
+			h = (h ^ (uint32_t)v->ring[j].x) * 16777619u;
+			h = (h ^ (uint32_t)v->ring[j].y) * 16777619u;
+			h = (h ^ v->ring[j].rgb) * 16777619u;
+		}
+	}
+	return h;
+}
+
+int pj_present_pending(void)
+{
+	if (ui_refresh != NULL) {
+		ui_refresh();
+	}
+	return stale || !same_sprite(&sprite, &shown_sprite) || rings_hash() != shown_rings;
+}
+
+void pj_present_shown(void)
+{
+	stale = 0;
+	shown_sprite = sprite;
+	shown_rings = rings_hash();
 }
 
 static void draw_sprite(uint32_t* out, int out_pitch, int w, int h)
