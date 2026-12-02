@@ -61,12 +61,14 @@ static Poly bl_poly = {
 typedef LONG fpoint;
 
 #define FSHIFT 8
-#define FVAL(a) ((long)(a) << FSHIFT)
+/* scale by multiplying: a left shift of a negative value is undefined */
+#define FSCALE (1L << FSHIFT)
+#define FVAL(a) ((long)(a) * FSCALE)
 #define FINT(a) ((int)((a) >> FSHIFT))
 #define FADD(a, b) ((a) + (b))
 #define FSUB(a, b) ((a) - (b))
 #define FMUL(a, b) (((a) * (b)) >> FSHIFT)
-#define FDIV(a, b) (((a << FSHIFT) + b / 2) / b)
+#define FDIV(a, b) ((((a) * FSCALE) + (b) / 2) / (b))
 #define MAXFP (((ULONG)~0) >> 1)
 #define MINFP (~MAXFP)
 

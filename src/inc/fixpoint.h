@@ -23,8 +23,9 @@ typedef long fixpoint;
 
 fixpoint fixpoint_div(fixpoint a, fixpoint b);
 
-/* Convert from int to fixpoint */
-#define FVAL(a) ((long)(a) << FIXPOINT_SHIFT)
+/* Convert from int to fixpoint (by multiplying: a left shift of a negative
+ * value is undefined) */
+#define FVAL(a) ((long)(a) * FIXPOINT_ONE)
 /* Convert from fixpoint to int. */
 #define FINT(a) ((int)((a) >> FIXPOINT_SHIFT))
 

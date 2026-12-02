@@ -9,6 +9,7 @@
    We use these to group together messages where we don't want to
    put a million of them in individual text things.
  */
+#include <stdint.h>
 #include <string.h>
 #include "jimk.h"
 #include "commonst.h"
@@ -189,7 +190,6 @@ struct sctload {
 	struct sctlist* empty;
 	struct sctlist* filled;
 	int num_filled;
-	char* origin;
 	struct sctlist* item; /* for error report */
 	USHORT flags;
 };
@@ -252,7 +252,8 @@ static Errcode load_name_scatter(Swork* swork, void* data)
 		if (!(sl->flags & SCT_DIRECT)) {
 			toload = (char**)(*toload);
 		}
-		*toload = sl->origin + dstart;
+		/* the offset into the buffer, until it is allocated */
+		*toload = (char*)(uintptr_t)dstart;
 
 
 		if (prev) {
@@ -353,7 +354,7 @@ error: /* note success gets you here too */
 			*toload = NULL;
 		} else /* If Success adjust pointers for allocated buffer origin */
 		{
-			*toload += ((char*)(*allocd) - sl.origin);
+			*toload = (char*)(*allocd) + (uintptr_t)(*toload);
 		}
 		sl.filled = sl.filled->next;
 	}
