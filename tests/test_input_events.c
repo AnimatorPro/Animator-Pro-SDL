@@ -14,6 +14,7 @@
 #include "pj_sdl.h"
 #include "present.h"
 #include "undo_fixture.h"
+#include "vpsubs.h"
 
 static void test_setup(void)
 {
@@ -316,6 +317,38 @@ MU_TEST(headless_presents_have_no_interval)
 	mu_assert_int_eq(0, pj_sdl_present_interval());
 }
 
+/* What the picture's colour 5 was in the table when the screen was
+ * presented. */
+static uint32_t presented_colour5;
+
+static void note_colour5(void* data)
+{
+	(void)data;
+	presented_colour5 = pj_present_table()[5] & 0xFFFFFFu;
+	presents_seen++;
+}
+
+/* A new colour map shows in the frame that presents it, not a frame later:
+ * a present in the old colours is the odd-coloured frame ani showed on
+ * starting, when the restored picture was presented before its palette. */
+MU_TEST(see_cmap_presents_the_new_colours)
+{
+	Rgb3* c;
+
+	mu_check(undo_fixture_init(1) >= 0);
+	presents_seen = 0;
+	pj_sdl_set_present_hook(note_colour5, NULL);
+	c = vb.screen->wndo.cmap->ctab + 5;
+	c->r = 0x12;
+	c->g = 0x34;
+	c->b = 0x56;
+	pj_present_invalidate();
+	see_cmap();
+	pj_sdl_set_present_hook(NULL, NULL);
+	mu_assert_int_eq(1, presents_seen);
+	mu_assert_int_eq(0x123456, (int)presented_colour5);
+}
+
 MU_TEST_SUITE(input_events_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -330,6 +363,7 @@ MU_TEST_SUITE(input_events_suite)
 	MU_RUN_TEST(vsync_wait_input_returns_when_the_input_comes);
 	MU_RUN_TEST(presents_are_held_to_the_refresh_interval);
 	MU_RUN_TEST(headless_presents_have_no_interval);
+	MU_RUN_TEST(see_cmap_presents_the_new_colours);
 }
 
 int main(void)

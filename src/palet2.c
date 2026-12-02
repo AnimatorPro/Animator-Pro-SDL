@@ -565,8 +565,8 @@ static void ccolor_from_sliders(void* data, Button* button)
 	rgb->r = r;
 	rgb->g = g;
 	rgb->b = b;
-	wait_sync();
 	pj_set_colors(vb.screen, vs.ccolor, 1, (UBYTE*)rgb);
+	wait_sync(); /* after: the sync presents */
 }
 
 static void change_hls_mode(Button* m)

@@ -141,10 +141,13 @@ UBYTE* cluster_bundle(void)
 	return vs.buns[vs.use_bun].bundle;
 }
 
+/* Load the screen's colour map, then show it.  (DOS waited for the
+ * vertical blank first; here the sync presents, so it has to come after
+ * the load or a frame shows the new picture in the old colours.) */
 void see_cmap(void)
 {
-	wait_sync();
 	pj_cmap_load(vb.screen, vb.screen->wndo.cmap);
+	wait_sync();
 }
 
 /* functions to scale and unscale resolution independent variables
