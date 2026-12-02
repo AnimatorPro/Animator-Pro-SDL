@@ -38,6 +38,7 @@
 #include "minunit.h"
 
 #include "browse.h"
+#include "brush.h"
 #include "cmap.h"
 #include "errcodes.h"
 #include "fli.h"
@@ -671,6 +672,109 @@ MU_TEST(cursor_save_under_restores_the_classes_under_it)
 	show_rastcursor(&menu_cursor.hdr);
 	hide_rastcursor(&menu_cursor.hdr);
 	mu_check(menu_class_errors(&menu_a) == 0);
+}
+
+/* Pixels whose index is the same as in s but whose class is not: a draw
+ * that left a pixel alone must leave its class alone too. */
+static long untouched_class_changes(const Snap* s)
+{
+	Raster* r = scr();
+	LONG bpr = r->hw.bm.bpr;
+	long n = 0;
+	int x, y;
+
+	for (y = 0; y < r->height; y++) {
+		for (x = 0; x < r->width; x++) {
+			size_t o = (size_t)y * bpr + x;
+
+			if (s->idx[o] == r->hw.bm.bp[0][o] && s->cls[o] != class_plane()[o]) {
+				n++;
+			}
+		}
+	}
+	return n;
+}
+
+/* While a brush cursor is up over a menu's edge, the menu pixels it does
+ * not cover keep their class (no box of picture colours around the brush),
+ * and the cursor image's clear pixels leave the picture PIC. */
+MU_TEST(brush_cursor_changes_no_class_where_it_draws_nothing)
+{
+	Rastcursor* rc = &pen_cursor;
+	Rectangle r;
+	Snap before;
+	int size;
+
+	mu_check(begin());
+	with_swatch = 1;
+	draw_picture();
+	if (rc->cel == NULL) {
+		mu_check(init_cursors() >= Success);
+	}
+	mu_check(rc->cel != NULL && vl.brush != NULL);
+	if (rc->cel == NULL || vl.brush == NULL) {
+		return;
+	}
+	mu_check(open_menu(vb.screen, &menu_a, NULL, NULL) >= 0);
+	r = rect_of(&menu_a);
+	vl.hide_brush = 0;
+	vs.zoom_open = 0;
+	for (size = 0; size <= 30; size += 10) {
+		vs.use_brush = size > 0;
+		set_brush_size(size);
+		icb.cx = (SHORT)(r.x + r.width / 2);
+		icb.cy = (SHORT)(r.y - 3);
+		snap_take(&before);
+		rc->hdr.showit(&rc->hdr);
+		mu_check(untouched_class_changes(&before) == 0);
+		rc->hdr.hideit(&rc->hdr);
+		mu_check(snap_diff(&before, NULL) == 0);
+		snap_free(&before);
+	}
+	vs.use_brush = 0;
+	set_brush_size(0);
+	close_menu(&menu_a);
+}
+
+/* A brush bigger than the cursor cel is saved under separately (ubrush);
+ * hiding it must put back the classes under it, not make them PIC. */
+MU_TEST(large_brush_save_under_restores_the_classes_under_it)
+{
+	Rastcursor* rc = &pen_cursor;
+	Rectangle r;
+	Snap before;
+	int size;
+
+	mu_check(begin());
+	with_swatch = 1;
+	draw_picture();
+	if (rc->cel == NULL) {
+		mu_check(init_cursors() >= Success);
+	}
+	mu_check(rc->cel != NULL && vl.brush != NULL);
+	if (rc->cel == NULL || vl.brush == NULL) {
+		return;
+	}
+	mu_check(open_menu(vb.screen, &menu_a, NULL, NULL) >= 0);
+	r = rect_of(&menu_a);
+	vs.use_brush = 1;
+	vl.hide_brush = 0;
+	vs.zoom_open = 0;
+	for (size = 12; size <= 30; size += 9) {
+		set_brush_size(size);
+		/* just above the menu, so the brush reaches over its top edge */
+		icb.cx = (SHORT)(r.x + r.width / 2);
+		icb.cy = (SHORT)(r.y - 3);
+		snap_take(&before);
+		rc->hdr.showit(&rc->hdr);
+		rc->hdr.hideit(&rc->hdr);
+		mu_check(menu_class_errors(&menu_a) == 0);
+		mu_check(snap_diff(&before, NULL) == 0);
+		snap_free(&before);
+	}
+	vs.use_brush = 0;
+	set_brush_size(0);
+	close_menu(&menu_a);
 }
 
 MU_TEST(legacy_goldens_unchanged_by_tagged_screen)
@@ -3523,6 +3627,8 @@ MU_TEST_SUITE(ui_class_suite)
 	MU_RUN_TEST(picture_drawn_behind_a_menu_is_pic_class_when_revealed);
 	MU_RUN_TEST(caller_scope_overrides_window_class);
 	MU_RUN_TEST(cursor_save_under_restores_the_classes_under_it);
+	MU_RUN_TEST(large_brush_save_under_restores_the_classes_under_it);
+	MU_RUN_TEST(brush_cursor_changes_no_class_where_it_draws_nothing);
 	MU_RUN_TEST(legacy_goldens_unchanged_by_tagged_screen);
 	MU_RUN_TEST(menu_presents_configured_rgb_under_all_black_palette);
 	MU_RUN_TEST(pic_pixel_253_shows_palette_colour_with_menu_up);

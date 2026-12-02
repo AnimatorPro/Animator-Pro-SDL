@@ -9,6 +9,7 @@
 #include "memory.h"
 #include "menus.h"
 #include "pentools.h"
+#include "tagrast.h"
 #include "zoom.h"
 
 #ifdef SLUFFED
@@ -239,6 +240,32 @@ void cleanup_brushes(void)
 	clear_struct(&thebrush);
 }
 
+/* The save-under of a brush bigger than the cursor.  On a tagged screen it
+ * is tagged too, so restoring it puts back the classes under the brush
+ * (menu pixels stay UI) rather than stamping the rectangle PIC. */
+static Errcode alloc_ubrush(void)
+{
+	Rasthdr spec;
+	Errcode err;
+
+	if (vb.screen == NULL || pj_tagrast_class_plane((Raster*)vb.screen->viscel) == NULL) {
+		return valloc_bytemap((Raster**)&ubrush, BRUSH_MAX_WIDTH, BRUSH_MAX_HEIGHT);
+	}
+	if (vb.cel_a == NULL) {
+		return Err_no_display;
+	}
+	if ((ubrush = pj_zalloc(sizeof(*ubrush))) == NULL) {
+		return Err_no_memory;
+	}
+	copy_rasthdr(vb.cel_a, &spec);
+	spec.width = BRUSH_MAX_WIDTH;
+	spec.height = BRUSH_MAX_HEIGHT;
+	if ((err = pj_open_tagged_bytemap(&spec, ubrush)) < Success) {
+		pj_freez(&ubrush);
+	}
+	return err;
+}
+
 Errcode init_brushes(void)
 {
 	Errcode err;
@@ -247,7 +274,7 @@ Errcode init_brushes(void)
 		Success) {
 		return (err);
 	}
-	if ((err = valloc_bytemap((Raster**)&ubrush, BRUSH_MAX_WIDTH, BRUSH_MAX_HEIGHT)) < Success) {
+	if ((err = alloc_ubrush()) < Success) {
 		return (err);
 	}
 	if ((thebrush.tcxl.xlat = pj_malloc(COLORS * sizeof(Pixel))) == NULL) {
