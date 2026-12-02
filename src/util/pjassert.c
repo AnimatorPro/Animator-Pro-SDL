@@ -9,6 +9,8 @@
 #include <stdio.h>
 #include "pjassert.h"
 
+unsigned long pj_assert_failures;
+
 #if !defined(NDEBUG) && (defined(__GNUC__) || defined(__clang__))
 /* Function: pj_assert_fail
  *
@@ -18,6 +20,7 @@ int pj_assert_fail(int success, const char* file, unsigned int line, const char*
 				   const char* str)
 {
 	if (!success) {
+		pj_assert_failures++;
 		fprintf(stderr, "%s:%u: %s: pj_assert( %s ) failed.\n", file, line, func, str);
 	}
 
@@ -31,6 +34,7 @@ int pj_assert_fail(int success, const char* file, unsigned int line, const char*
 int pj_assert_fail(int success, const char* file, unsigned int line)
 {
 	if (!success) {
+		pj_assert_failures++;
 		fprintf(stderr, "%s:%u: pj_assert failed.\n", file, line);
 	}
 

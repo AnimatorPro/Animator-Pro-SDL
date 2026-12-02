@@ -7,8 +7,10 @@ Reference images for tests that check what the application presents.
 ## The gate
 
 The gate is `pixi run test`. It configures `_build` with
-`-DWITH_ANI=1 -DWITH_POCO=1` (Ninja), builds and installs into `_install`, then
-runs `ctest --test-dir _build --output-on-failure`. At commit a569d9ff, the
+`-DWITH_ANI=1 -DWITH_POCO=1 -DCMAKE_BUILD_TYPE=RelWithDebInfo` (Ninja; `-O2 -g`
+with asserts on), builds and installs into `_install`, then runs
+`ctest --test-dir _build --output-on-failure`. `pixi run test-debug` runs the
+same suite on the unoptimised build in `_build_debug`; both must pass. At commit a569d9ff, the
 commit that added this file, that run covers:
 
 | Directory                                            | Tests |

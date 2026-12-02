@@ -13,6 +13,28 @@ if(APPLE)
 	add_compile_definitions(-DSDL_PLATFORM_APPLE=1)
 endif()
 
+# Default build: optimised with debug info, asserts kept on.
+#
+# A single-config generator (Ninja, Makefiles) with no build type would build
+# with no optimisation at all, so default to RelWithDebInfo.  Use
+# -DCMAKE_BUILD_TYPE=Debug (pixi run configure-debug) for an unoptimised build
+# to step through.
+if (NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
+	set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING
+		"Build type: RelWithDebInfo (default, -O2 -g, asserts on) or Debug." FORCE)
+endif()
+
+# RelWithDebInfo is -O2 -g (/O2 /Zi on MSVC) but CMake also adds -DNDEBUG
+# (/DNDEBUG), which would compile out assert() and the verbose pj_assert.
+# Strip it so the optimised build still checks its asserts.  Release keeps
+# NDEBUG.
+get_property(_ani_languages GLOBAL PROPERTY ENABLED_LANGUAGES)
+foreach(_lang IN LISTS _ani_languages)
+	string(REGEX REPLACE "[-/]D[ ]*NDEBUG" ""
+		CMAKE_${_lang}_FLAGS_RELWITHDEBINFO "${CMAKE_${_lang}_FLAGS_RELWITHDEBINFO}")
+	string(STRIP "${CMAKE_${_lang}_FLAGS_RELWITHDEBINFO}" CMAKE_${_lang}_FLAGS_RELWITHDEBINFO)
+endforeach()
+
 if (PLATFORM STREQUAL "OS64")
 	## iOS-specific
 	message("Building for platform iOS.")

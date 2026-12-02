@@ -7,10 +7,15 @@
 
 #include "errcodes.h"
 #include "flx.h"
+#include "inks.h"
 #include "mask.h"
 #include "memory.h"
+#include "pentools.h"
+#include "pjassert.h"
+#include "poly.h"
 #include "timemenu.h"
 #include "undo_fixture.h"
+#include "vpsubs.h"
 
 static void test_setup(void)
 {
@@ -136,6 +141,58 @@ MU_TEST(set_frame_count_with_dirty_frame_keeps_undof_current)
 	mu_check(undof_checksum() == sum);
 }
 
+/* Edge on a frame with an island: edge1 must report Success.  csd_edge1 left
+ * its result unset on the success path, so an optimised build returned
+ * whatever was in the register and redo/Poco saw the edge fail. */
+MU_TEST(edge1_reports_success)
+{
+	int x, y;
+
+	mu_check(undo_fixture_init(2) >= 0);
+	if (vl.ink == NULL) {
+		attatch_inks();
+	}
+	for (y = 0; y < vb.pencel->height; y++) {
+		for (x = 0; x < vb.pencel->width; x++) {
+			pj_put_dot(vb.pencel, (x >= 20 && x < 40 && y >= 20 && y < 40) ? 7 : 3, x, y);
+		}
+	}
+	save_undo();
+	vs.ccolor = 250;
+	mu_assert_int_eq(Success, edge1(7));
+}
+
+/* A poly save that cannot open its file reports the error without closing a
+ * file it never opened (that tripped xffclose's pj_assert). */
+MU_TEST(save_poly_open_failure_closes_nothing)
+{
+	LLpoint pts[1];
+	Poly poly;
+	unsigned long before = pj_assert_failures;
+
+	memset(pts, 0, sizeof(pts));
+	pts[0].next = &pts[0];
+	memset(&poly, 0, sizeof(poly));
+	poly.pt_count = 1;
+	poly.clipped_list = pts;
+	mu_check(save_poly("/no/such/dir/for/animator/x.ply", &poly) < Success);
+	mu_assert_int_eq((int)before, (int)pj_assert_failures);
+}
+
+/* The default build is optimised but keeps asserts: NDEBUG must not be set,
+ * and a failing pj_assert must be counted and reported. */
+MU_TEST(asserts_are_compiled_in)
+{
+	unsigned long before = pj_assert_failures;
+	int zero = 0;
+
+#ifdef NDEBUG
+	mu_fail("NDEBUG is defined: asserts are compiled out");
+#endif
+	mu_check(!pj_assert(zero != 0));
+	mu_check(pj_assert_failures == before + 1);
+}
+
 MU_TEST_SUITE(undo_bugs_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -144,6 +201,9 @@ MU_TEST_SUITE(undo_bugs_suite)
 	MU_RUN_TEST(insert_frames_with_dirty_frame_keeps_undof_current);
 	MU_RUN_TEST(spread_frames_with_dirty_frame_keeps_undof_current);
 	MU_RUN_TEST(set_frame_count_with_dirty_frame_keeps_undof_current);
+	MU_RUN_TEST(edge1_reports_success);
+	MU_RUN_TEST(save_poly_open_failure_closes_nothing);
+	MU_RUN_TEST(asserts_are_compiled_in);
 }
 
 int main(void)

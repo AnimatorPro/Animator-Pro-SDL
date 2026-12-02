@@ -329,6 +329,7 @@ Errcode csd_edge1(Pixel ecolor)
 		nextline = swaper;
 	}
 	pj_free(linebufs);
+	err = Success;
 error:
 	return (err);
 }

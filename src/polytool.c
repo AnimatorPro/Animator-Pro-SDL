@@ -734,7 +734,9 @@ int save_poly(char* name, Poly* poly)
 	err = s_poly(f, poly);
 
 error:
-	xffclose(&f);
+	if (f != NULL) {
+		xffclose(&f);
+	}
 	if (err < Success) {
 		pj_delete(name);
 	}

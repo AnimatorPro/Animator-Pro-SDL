@@ -9,6 +9,9 @@
 #define WARN_UNUSED_RESULT
 #endif
 
+/* Number of pj_assert failures so far, so tests can check none fired. */
+extern unsigned long pj_assert_failures;
+
 /* Verbose logger. */
 #ifndef NDEBUG
 #if defined(__GNUC__) || defined(__clang__)
