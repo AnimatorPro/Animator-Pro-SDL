@@ -1,0 +1,41 @@
+/* Division and remainder at the edges of int and long: INT_MIN / -1 and
+ * INT_MIN % -1 overflow in C, and trap the host on x86; Poco gives the
+ * wrapped quotient and 0 instead, in code and when folding constants. */
+/* check() ends the run with an out-of-bounds store when a case fails, so the
+ * CLI exits non-zero and the failing case is printed first. */
+void check(int ok, char* what)
+{
+	int trap[1];
+	int i = 1;
+
+	if (!ok) {
+		printf("FAIL: %s\n", what);
+		trap[i] = 0;
+	}
+}
+
+static int s_div = (-2147483647 - 1) / -1;
+static int s_mod = (-2147483647 - 1) % -1;
+
+#if 7 % -1 != 0 || -7 / -1 != 7 || 7 % 0 != 0
+#error #if: x % -1, x / -1 or x % 0
+#endif
+
+main()
+{
+	int imin = -2147483647 - 1;
+	int m1 = -1;
+	long lmin = 1L << (sizeof(long) * 8 - 1);
+	long lm1 = -1L;
+
+	check(imin / m1 == imin, "INT_MIN / -1");
+	check(imin % m1 == 0, "INT_MIN % -1");
+	check(lmin / lm1 == lmin, "LONG_MIN / -1");
+	check(lmin % lm1 == 0, "LONG_MIN % -1");
+	check(s_div == imin && s_mod == 0, "folded INT_MIN / -1 and % -1");
+	check(7 / m1 == -7 && 7 % m1 == 0, "x / -1 and x % -1");
+	check(-7 / 2 == -3 && -7 % 2 == -1, "truncation toward zero");
+	check(7L % 3L == 1L && -7L / 2L == -3L, "long");
+
+	printf("poco_division_edge_cases OK\n");
+}

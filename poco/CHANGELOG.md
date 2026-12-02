@@ -765,3 +765,7 @@ Changes made in each Poco version...
                       and 1 || 1 / 0 compile.  An evaluated one is still an
                       error where a constant is required, and in other code
                       runs as written (a run-time divide by zero).
+                    > x % 0 stops with "Attempt to divide by zero", as x / 0
+                      does; it trapped the host on x86 and gave x on arm64.
+                      INT_MIN / -1 and INT_MIN % -1 (and the long forms) give
+                      the wrapped quotient and 0 instead of trapping on x86.

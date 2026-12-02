@@ -33,11 +33,13 @@ elseif(GROUP STREQUAL "constant")
         "constant_array_size_divide_by_zero.poc@cannot evaluate constant expression"
         "constant_case_divide_by_zero.poc@cannot evaluate constant expression"
         "constant_selected_arm_divide_by_zero.poc@cannot evaluate constant expression"
-        "constant_evaluated_operand_divide_by_zero.poc@cannot evaluate constant expression")
+        "constant_evaluated_operand_divide_by_zero.poc@cannot evaluate constant expression"
+        "constant_modulo_by_zero.poc@cannot evaluate constant expression")
 elseif(GROUP STREQUAL "runtime")
     # These compile, as in C, and stop at run time with the message given.
     set(cases
-        "runtime_divide_by_zero.poc@Attempt to divide by zero near line 5 of runtime_divide_by_zero.poc")
+        "runtime_divide_by_zero.poc@Attempt to divide by zero near line 5 of runtime_divide_by_zero.poc"
+        "runtime_modulo_by_zero.poc@Attempt to divide by zero near line 8 of runtime_modulo_by_zero.poc")
 else()
     message(FATAL_ERROR "unknown GROUP '${GROUP}'")
 endif()

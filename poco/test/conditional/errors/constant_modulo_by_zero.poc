@@ -1,0 +1,6 @@
+/* x % 0 is a division by zero, as x / 0 is: not a constant. */
+static int g = 7 % 0;
+
+main()
+{
+}

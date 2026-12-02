@@ -1098,6 +1098,11 @@ PO_STEP_HANDLER po_step_arith(PoRunState* st, int op)
 				st->err = Err_zero_divide;
 				return PO_STEP_TRAP;
 			}
+			if (st->acc->ret.inty == -1) {
+				/* INT_MIN / -1 traps on x86: negate, wrapping */
+				st->stack->inty = (int)(0u - (unsigned int)st->stack->inty);
+				return PO_STEP_NEXT;
+			}
 			st->stack->inty /= st->acc->ret.inty;
 			return PO_STEP_NEXT;
 		case OP_LDIV:
@@ -1106,6 +1111,10 @@ PO_STEP_HANDLER po_step_arith(PoRunState* st, int op)
 			if (st->acc->ret.l == 0) {
 				st->err = Err_zero_divide;
 				return PO_STEP_TRAP;
+			}
+			if (st->acc->ret.l == -1) {
+				st->stack->l = (long)(0ul - (unsigned long)st->stack->l);
+				return PO_STEP_NEXT;
 			}
 			st->stack->l /= st->acc->ret.l;
 			return PO_STEP_NEXT;
@@ -1138,11 +1147,28 @@ PO_STEP_HANDLER po_step_arith(PoRunState* st, int op)
 		case OP_IMOD:
 			st->acc->ret.inty = st->stack->inty;
 			st->stack = OPTR(st->stack, sizeof(st->stack->inty));
+			/* x % 0 traps on x86 and is x on arm64: refuse it as / does */
+			if (st->acc->ret.inty == 0) {
+				st->err = Err_zero_divide;
+				return PO_STEP_TRAP;
+			}
+			if (st->acc->ret.inty == -1) {
+				st->stack->inty = 0; /* INT_MIN % -1 traps on x86 */
+				return PO_STEP_NEXT;
+			}
 			st->stack->inty %= st->acc->ret.inty;
 			return PO_STEP_NEXT;
 		case OP_LMOD:
 			st->acc->ret.l = st->stack->l;
 			st->stack = OPTR(st->stack, sizeof(st->stack->l));
+			if (st->acc->ret.l == 0) {
+				st->err = Err_zero_divide;
+				return PO_STEP_TRAP;
+			}
+			if (st->acc->ret.l == -1) {
+				st->stack->l = 0;
+				return PO_STEP_NEXT;
+			}
 			st->stack->l %= st->acc->ret.l;
 			return PO_STEP_NEXT;
 	}
