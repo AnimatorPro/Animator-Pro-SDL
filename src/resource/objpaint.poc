@@ -23,6 +23,9 @@
  **  Mixed (2D left, 3D right) choose the views.  Over the model the brush
  **  ring shows what a stroke begun there would paint.
  **
+ **  Edit > Undo and Redo (or Backspace and Shift+R, as on the Home screen)
+ **  step back and forward through the strokes, 2D and 3D alike.
+ **
  **  The Paint menu sets how a 3D stroke is limited: to the part, material,
  **  UV island, the faces within a cone of the first one's normal or near
  **  its plane (Limit), reached across edges only (Connected Only), faces
@@ -83,6 +86,8 @@
 #define ITEM_PAINT_BACKFACES 509
 #define ITEM_TEXEL_BRUSH 511
 #define ITEM_SEAM_PADDING 512
+#define ITEM_UNDO 601
+#define ITEM_REDO 602
 
 /* Panel buttons. */
 #define BUTTON_PREVIOUS 1
@@ -1548,14 +1553,19 @@ void mode_exit(void)
  * is without a model. */
 Boolean needs_model(int id)
 {
-	return id != ITEM_LOAD && id != ITEM_SAVE_FLIC && id != ITEM_QUIT && id != ITEM_2D;
+	return id != ITEM_LOAD && id != ITEM_SAVE_FLIC && id != ITEM_QUIT && id != ITEM_2D &&
+		   id != ITEM_UNDO && id != ITEM_REDO;
 }
 
 void mode_menu(int id)
 {
 	if (!have_model && needs_model(id))
 		return;
-	if (id == ITEM_LOAD)
+	if (id == ITEM_UNDO)
+		ModeUndo();
+	else if (id == ITEM_REDO)
+		ModeRedo();
+	else if (id == ITEM_LOAD)
 		load_other_model();
 	else if (id == ITEM_RELOAD)
 		reload_textures();

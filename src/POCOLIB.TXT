@@ -420,6 +420,8 @@ void    ModeSetButtonDisabled(int id, Boolean off);
 ErrCode ModeString(char *key, char *buf, int size);
 void    ModeStatus(char *text);
 ErrCode ModeUndoStep(void);
+void    ModeUndo(void);
+void    ModeRedo(void);
 /*  A script mode is a full-screen mode of the script's own: a menu bar, the
  *  stock panel with up to eight buttons of the script's, and named callbacks
  *  the host calls as the user works.  src/resource/modedemo.poc is a small
@@ -502,6 +504,10 @@ ErrCode ModeUndoStep(void);
  *  ModeUndoStep: under MODE_UNDO_LIVE, makes what the current callback draws
  *      from here on one undo step; an error outside a callback or if the
  *      snapshot failed (then leave the frame alone).
+ *  ModeUndo, ModeRedo: under MODE_UNDO_LIVE, Home's Undo and Redo (as the
+ *      Backspace and Shift+R keys), done once the callback returns; for an
+ *      Undo and Redo of the mode's own menu or buttons.  Nothing under
+ *      MODE_UNDO_SESSION; an error outside a callback.
  *
  *  Refused while a session is open, reported, and the callback stopped as
  *  by the abort key: NewFlic, Reset, ResizeReset, LoadFlic, SaveFlic,

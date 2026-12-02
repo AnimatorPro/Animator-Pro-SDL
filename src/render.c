@@ -277,6 +277,7 @@ static Errcode tblit(Rcel* src, SHORT sx, SHORT sy, /* ignored! always assumed 0
 			if (make_mask) {
 				pj_put_dot(mask_rast, 1, x, y);
 			}
+			render_record(x, y);
 
 			true_blend(dctab + uc, sctab + c, tinting, &rgb);
 

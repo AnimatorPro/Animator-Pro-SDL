@@ -117,7 +117,8 @@ static Errcode run_body(PocoActivation* activation, void* data)
 }
 
 /* The mode's callbacks.  Menu 101 and 103 draw without asking for an undo
- * step, 102 asks for one with ModeUndoStep() first, 104 does nothing.
+ * step, 102 asks for one with ModeUndoStep() first, 104 does nothing, 105
+ * and 106 are ModeUndo() and ModeRedo().
  * mode_refresh keeps the dirty bits it was handed. */
 #define MODE_CALLBACKS                                      \
 	"int step_result = 1;\n"                                \
@@ -128,6 +129,8 @@ static Errcode run_body(PocoActivation* activation, void* data)
 	"\trefreshed |= dirty;\n}\n"                            \
 	"void mode_menu(int id)\n{\n"                           \
 	"\tif (id == 104)\n\t\treturn;\n"                       \
+	"\tif (id == 105) {\n\t\tModeUndo();\n\t\treturn;\n\t}\n"   \
+	"\tif (id == 106) {\n\t\tModeRedo();\n\t\treturn;\n\t}\n"   \
 	"\tif (id == 102)\n\t\tstep_result = ModeUndoStep();\n" \
 	"\tSetColor(id - 90);\n"                                \
 	"\tBox(2 + id - 101, 2, 20, 10);\n}\n"
@@ -359,6 +362,70 @@ MU_TEST(live_policy_undo_key_restores_the_frame_and_sets_dirty_pixels)
 	mu_check(seen.end == Success);
 }
 
+static void body_live_undo_menu(PocoActivation* activation)
+{
+	seen.begin = smode_begin(activation);
+	seen.sum[0] = undo_fixture_checksum();
+	stroke(31);
+	seen.sum[1] = undo_fixture_checksum();
+	set_global_int(activation, "refreshed", 0);
+	seen.dispatch[0] = smode_dispatch_menu(105); /* ModeUndo() */
+	seen.sum[2] = undo_fixture_checksum();
+	seen.value[0] = global_int(activation, "refreshed");
+	seen.redo[0] = redo_stack_count();
+	set_global_int(activation, "refreshed", 0);
+	seen.dispatch[1] = smode_dispatch_menu(106); /* ModeRedo() */
+	seen.sum[3] = undo_fixture_checksum();
+	seen.value[1] = global_int(activation, "refreshed");
+	seen.redo[1] = redo_stack_count();
+	seen.flag[0] = smode_active();
+	seen.end = smode_end();
+}
+
+/* A mode's own Undo and Redo (menu items, buttons) do what the keys do. */
+MU_TEST(live_policy_modeundo_and_moderedo_from_a_callback_act_as_the_keys)
+{
+	const unsigned want = SMODE_DIRTY_PIXELS | SMODE_DIRTY_CMAP;
+
+	memset(&seen, 0, sizeof(seen));
+	mu_check(begin());
+	mu_check(run_mode("", 1, body_live_undo_menu) >= Success);
+	mu_check(seen.begin == Success);
+	mu_check(seen.sum[1] != seen.sum[0]);
+	mu_check(seen.dispatch[0] == Success);
+	mu_check(seen.sum[2] == seen.sum[0]);
+	mu_check(((unsigned)seen.value[0] & want) == want);
+	mu_check(seen.redo[0] == 1);
+	mu_check(seen.dispatch[1] == Success);
+	mu_check(seen.sum[3] == seen.sum[1]);
+	mu_check(((unsigned)seen.value[1] & want) == want);
+	mu_check(seen.redo[1] == 0);
+	mu_check(seen.flag[0]);
+	mu_check(seen.end == Success);
+}
+
+static void body_session_undo_menu(PocoActivation* activation)
+{
+	seen.begin = smode_begin(activation);
+	smode_dispatch_menu(101);
+	seen.sum[0] = undo_fixture_checksum();
+	seen.dispatch[0] = smode_dispatch_menu(105);
+	seen.sum[1] = undo_fixture_checksum();
+	seen.end = smode_end();
+}
+
+/* Under MODE_UNDO_SESSION the visit is one step: ModeUndo does nothing. */
+MU_TEST(session_policy_modeundo_does_nothing)
+{
+	memset(&seen, 0, sizeof(seen));
+	mu_check(begin());
+	mu_check(run_mode("", 0, body_session_undo_menu) >= Success);
+	mu_check(seen.begin == Success);
+	mu_check(seen.dispatch[0] == Success);
+	mu_check(seen.sum[1] == seen.sum[0]);
+	mu_check(seen.end == Success);
+}
+
 static void body_counts_at_begin(PocoActivation* activation)
 {
 	seen.count[0] = undo_stack_count();
@@ -522,6 +589,8 @@ MU_TEST_SUITE(smode_undo_suite)
 	MU_RUN_TEST(session_policy_unchanged_visit_leaves_history_and_redo_alone);
 	MU_RUN_TEST(live_policy_n_tool_strokes_are_n_undo_steps);
 	MU_RUN_TEST(live_policy_undo_key_restores_the_frame_and_sets_dirty_pixels);
+	MU_RUN_TEST(live_policy_modeundo_and_moderedo_from_a_callback_act_as_the_keys);
+	MU_RUN_TEST(session_policy_modeundo_does_nothing);
 	MU_RUN_TEST(live_policy_drops_the_post_barrier_run_entry_at_session_begin);
 	MU_RUN_TEST(live_policy_keeps_the_run_entry_when_no_barrier_was_crossed);
 	MU_RUN_TEST(modeundostep_makes_one_step_for_a_callback_that_draws);

@@ -127,7 +127,12 @@ typedef struct smode_session {
 	bool undo_session;  /* MODE_UNDO_SESSION: undo_session_begin is in force */
 	VFUNC oundo;        /* MODE_UNDO_SESSION: vl.undoit / vl.redoit, cleared meanwhile */
 	VFUNC oredo;
+	int pending_undo; /* ModeUndo / ModeRedo: SMODE_UNDO_* after the callback */
 } Smode_session;
+
+#define SMODE_UNDO_NONE 0
+#define SMODE_UNDO_UNDO 1
+#define SMODE_UNDO_REDO 2
 
 static Smode_session session;
 static Smode_runner session_runner;
@@ -682,8 +687,9 @@ static Errcode open_companion(void)
 		return Err_reported;
 	}
 	session.sm_open = true;
-	err = load_soft_pull_from(&session.sm, &session.pull, (int)strlen(session.name) + 2,
-							  session.name, SMODEP_MUID, smode_selit, smode_dopull);
+	/* the menu bar's titles centred, however many the mode has */
+	err = load_soft_pull_from(&session.sm, &session.pull, -1, session.name, SMODEP_MUID,
+							  smode_selit, smode_dopull);
 	if (err < Success) {
 		snprintf(last_error, sizeof(last_error), "%s: no Pull %s", path, session.name);
 		close_companion();
@@ -891,6 +897,19 @@ Errcode smode_undo_step(void)
 	return err < Success ? err : Success;
 }
 
+/* Home's Undo (or Redo), and the views told the frame changed. */
+static void run_undo(bool redo)
+{
+	if (redo) {
+		menu_doredo_undo();
+	} else {
+		menu_doundo();
+	}
+	/* the undo restored the frame: the module re-reads all of it */
+	smode_texture_changed(NULL);
+	host_event(SMODE_DIRTY_PIXELS | SMODE_DIRTY_CMAP);
+}
+
 /* MODE_UNDO_LIVE: Home's Undo and Redo keys. */
 static bool live_undo_keys(void)
 {
@@ -898,16 +917,25 @@ static bool live_undo_keys(void)
 		return false;
 	}
 	if (hit_undo_key()) {
-		menu_doundo();
+		run_undo(false);
 	} else if (home_key_pressed(icb.inkey, ISDOWN(KBSHIFT) != 0) == menu_doredo_undo) {
-		menu_doredo_undo();
+		run_undo(true);
 	} else {
 		return false;
 	}
-	/* the undo restored the frame: the module re-reads all of it */
-	smode_texture_changed(NULL);
-	host_event(SMODE_DIRTY_PIXELS | SMODE_DIRTY_CMAP);
 	return true;
+}
+
+Errcode smode_request_undo(bool redo)
+{
+	if (!session.open || !session.in_callback) {
+		return Err_uninit;
+	}
+	if (!live_undo()) {
+		return Success; /* the visit is one step: nothing to undo inside it */
+	}
+	session.pending_undo = redo ? SMODE_UNDO_REDO : SMODE_UNDO_UNDO;
+	return Success;
 }
 
 /* Put back what smode_begin changed. */
@@ -1027,10 +1055,19 @@ static Errcode dispatch(int which, const int* args, int argc, bool* used)
 	if (!session.open || session.closing || session.in_callback || session.in_tool) {
 		return Success;
 	}
+	session.pending_undo = SMODE_UNDO_NONE;
 	err = call_script(which, args, argc, &result);
 	if (used != NULL) {
 		*used = err >= Success && result != 0;
 	}
+	/* ModeUndo / ModeRedo, outside the callback's undo suppression */
+	if (session.pending_undo != SMODE_UNDO_NONE && session.open && !session.closing) {
+		bool redo = session.pending_undo == SMODE_UNDO_REDO;
+
+		session.pending_undo = SMODE_UNDO_NONE;
+		run_undo(redo);
+	}
+	session.pending_undo = SMODE_UNDO_NONE;
 	smode_drain();
 	return err;
 }

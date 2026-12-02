@@ -1187,6 +1187,10 @@ static struct {
 	Rcel* before;      /* module-sized: the index image the stroke started on */
 	Rcel* after;       /* module-sized: the view at the flush */
 	Bitmap* mmask;     /* module-sized: what stroke_begin fills */
+	Bitmap* vwritten;  /* view-sized: the pixels the tool wrote (render_record_mask) */
+	Bitmap* msame;     /* module-sized: written, the colour already there */
+	Rcel* same_before; /* module-sized: after, differing only at msame's pixels */
+	bool any_same;
 	bool brush_scaled; /* the texel-size brush set the brush for a stroke */
 	int brush_size;    /* the user's size, put back at the flush */
 	Pencel_swap saved;
@@ -1239,8 +1243,17 @@ static void free_paint_buffers(void)
 	if (paint.mmask != NULL) {
 		free_mask(paint.mmask);
 	}
-	paint.vundof = paint.before = paint.after = NULL;
-	paint.vmask = paint.mmask = NULL;
+	if (paint.vwritten != NULL) {
+		free_mask(paint.vwritten);
+	}
+	if (paint.msame != NULL) {
+		free_mask(paint.msame);
+	}
+	if (paint.same_before != NULL) {
+		pj_rcel_free(paint.same_before);
+	}
+	paint.vundof = paint.before = paint.after = paint.same_before = NULL;
+	paint.vmask = paint.mmask = paint.vwritten = paint.msame = NULL;
 }
 
 static Errcode alloc_paint_buffers(Wndo* w)
@@ -1255,15 +1268,20 @@ static Errcode alloc_paint_buffers(Wndo* w)
 		(err = valloc_ramcel(&paint.before, (SHORT)paint.mw, (USHORT)paint.mh)) < Success ||
 		(err = valloc_ramcel(&paint.after, (SHORT)paint.mw, (USHORT)paint.mh)) < Success ||
 		(err = alloc_mask(&paint.vmask, w->width, w->height)) < Success ||
-		(err = alloc_mask(&paint.mmask, (USHORT)paint.mw, (USHORT)paint.mh)) < Success) {
+		(err = alloc_mask(&paint.mmask, (USHORT)paint.mw, (USHORT)paint.mh)) < Success ||
+		(err = alloc_mask(&paint.vwritten, w->width, w->height)) < Success ||
+		(err = alloc_mask(&paint.msame, (USHORT)paint.mw, (USHORT)paint.mh)) < Success ||
+		(err = valloc_ramcel(&paint.same_before, (SHORT)paint.mw, (USHORT)paint.mh)) < Success) {
 		free_paint_buffers();
 		return err;
 	}
 	pj_clear_rast(paint.mmask);
+	pj_clear_rast(paint.vwritten);
 	/* the active palette: what the indices are colours of */
 	pj_cmap_copy(vb.pencel->cmap, paint.vundof->cmap);
 	pj_cmap_copy(vb.pencel->cmap, paint.before->cmap);
 	pj_cmap_copy(vb.pencel->cmap, paint.after->cmap);
+	pj_cmap_copy(vb.pencel->cmap, paint.same_before->cmap);
 	return Success;
 }
 
@@ -1285,6 +1303,11 @@ static void load_index_image(void)
 	pj_blitrect(paint.before, 0, 0, w, (Coor)paint.off, 0, (Coor)paint.mw, (Coor)paint.mh);
 	pj_class_pop();
 	pj_blitrect(w, 0, 0, paint.vundof, 0, 0, w->width, w->height);
+	if (paint.vwritten != NULL) {
+		pj_clear_rast(paint.vwritten);
+		pj_clear_rast(paint.msame);
+		paint.any_same = false;
+	}
 }
 
 static void swap_in(void)
@@ -1317,6 +1340,7 @@ static void swap_in(void)
 	vb.pencel = (Rcel*)paint.w;
 	undof = paint.vundof;
 	mask_rast = paint.vmask;
+	render_record_mask = paint.vwritten;
 	vs.use_mask = 1;
 	vs.make_mask = 0;
 	vs.multi = 0;
@@ -1338,6 +1362,7 @@ static void swap_out(void)
 		return;
 	}
 	undo_modal_leave();
+	render_record_mask = NULL;
 	vb.pencel = s->pencel;
 	undof = s->undof;
 	mask_rast = s->mask;
@@ -1363,9 +1388,12 @@ static void swap_out(void)
 	paint.swapped = false;
 }
 
-/* Read the view into after and find where it differs from before.  A
- * protected pixel is put back: Move, Text and the like blit past the mask,
- * and what the bake is given is only what may be painted. */
+/* Read the view into after and find where the stroke painted: where it
+ * differs from before, and (paint.msame) where the tool wrote the colour
+ * already there: the texels under such a pixel that it does not show may
+ * not have that colour, so it is baked too (bake).  A protected pixel is
+ * put back: Move, Text and the like blit past the mask, and what the bake
+ * is given is only what may be painted. */
 static bool stroke_changes(Rectangle* r)
 {
 	const UBYTE* b = rcel_pixels(paint.before);
@@ -1378,11 +1406,34 @@ static bool stroke_changes(Rectangle* r)
 	for (y = 0; y < paint.mh; y++, a += paint.mw, b += paint.mw) {
 		bool row = false;
 
-		if (memcmp(a, b, (size_t)paint.mw) == 0) {
+		const UBYTE* wrow = paint.vwritten->bm.bp[0] + (size_t)y * paint.vwritten->bm.bpr;
+		bool any_written = false;
+
+		for (x = 0; x < paint.mw && !any_written; x++) {
+			int vx = x + paint.off;
+
+			any_written = (wrow[vx >> 3] & (0x80 >> (vx & 7))) != 0;
+		}
+		if (!any_written && memcmp(a, b, (size_t)paint.mw) == 0) {
 			continue;
 		}
 		for (x = 0; x < paint.mw; x++) {
+			int vx = x + paint.off;
+
 			if (a[x] == b[x]) {
+				if ((wrow[vx >> 3] & (0x80 >> (vx & 7))) == 0 ||
+					pj_get_dot(paint.mmask, x, y) != 0) {
+					continue;
+				}
+				pj_put_dot(paint.msame, 1, x, y); /* written, same colour */
+				paint.any_same = true;
+				row = true;
+				if (x < x0) {
+					x0 = x;
+				}
+				if (x > x1) {
+					x1 = x;
+				}
 				continue;
 			}
 			if (pj_get_dot(paint.mmask, x, y) != 0) {
@@ -1439,7 +1490,27 @@ static void bake(const Rectangle* r)
 		user_mask = mask_rast;
 	}
 	pushed = undo_begin(UNDO_FRAME) == Success;
-	written =
+	written = 0;
+	/* first the pixels the tool wrote in the colour they already showed,
+	 * as a bake of after against a copy differing only there; then the
+	 * changed pixels, so where both reach a texel the change stays */
+	if (paint.any_same) {
+		UBYTE* sb = rcel_pixels(paint.same_before);
+		const UBYTE* a = rcel_pixels(paint.after);
+		int x, y;
+
+		memcpy(sb, a, (size_t)paint.mw * (size_t)paint.mh);
+		for (y = 0; y < paint.mh; y++) {
+			for (x = 0; x < paint.mw; x++) {
+				if (pj_get_dot(paint.msame, x, y) != 0) {
+					sb[(size_t)y * paint.mw + x] = (UBYTE)(a[(size_t)y * paint.mw + x] ^ 1);
+				}
+			}
+		}
+		written += svc.ops->stroke_bake(svc.ud, paint.same_before, paint.after, r, vb.pencel,
+										user_mask, flags);
+	}
+	written +=
 		svc.ops->stroke_bake(svc.ud, paint.before, paint.after, r, vb.pencel, user_mask, flags);
 	if (written <= 0) {
 		if (pushed) {

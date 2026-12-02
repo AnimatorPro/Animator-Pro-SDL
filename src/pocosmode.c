@@ -198,6 +198,30 @@ static Errcode po_mode_undo_step(void)
 }
 
 /*****************************************************************************
+ * void ModeUndo(void)
+ * void ModeRedo(void)
+ *	Undo or redo as Home's Undo and Redo do, once the callback returns.
+ *	Under MODE_UNDO_LIVE only; an error outside a mode's callback.
+ ****************************************************************************/
+static void po_mode_undo(void)
+{
+	Errcode err = smode_request_undo(false);
+
+	if (err < Success) {
+		builtin_err = err;
+	}
+}
+
+static void po_mode_redo(void)
+{
+	Errcode err = smode_request_undo(true);
+
+	if (err < Success) {
+		builtin_err = err;
+	}
+}
+
+/*****************************************************************************
  * void ModeSetLayout(int layout)
  *	MODE_LAYOUT_NONE, _TEXTURE, _PROXY or _SPLIT: close the views and open
  *	the layout's.  An unknown layout is an error.
@@ -367,6 +391,8 @@ static const Lib_proto po_smode_protos[] = {
 	{po_get_modifiers, "int     GetModifiers(void);"},
 	{po_mode_get_cursor, "void    ModeGetCursor(int *x, int *y);"},
 	{po_mode_paint_refused, "int     ModePaintRefused(void);"},
+	{po_mode_undo, "void    ModeUndo(void);"},
+	{po_mode_redo, "void    ModeRedo(void);"},
 };
 
 Poco_lib po_smode_lib = {

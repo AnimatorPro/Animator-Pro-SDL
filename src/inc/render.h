@@ -31,6 +31,12 @@ extern void free_render_cashes(void);
 extern Errcode make_render_cashes(void);
 
 /* inkdot.c */
+/* When not NULL, every pixel of vb.pencel a render writes (past the mask)
+ * sets its bit here, whatever colour it wrote: the 3D view's bake takes the
+ * pixels a stroke wrote, not only those whose colour changed.  Bits beyond
+ * its size are not kept. */
+extern struct bitmap* render_record_mask;
+extern void render_record(SHORT x, SHORT y);
 extern void render_dot(SHORT x, SHORT y, void* data);
 extern Errcode render_hline(SHORT y, SHORT x0, SHORT x1, void* r);
 extern Errcode poll_render_hline(SHORT y, SHORT x0, SHORT x1, void* r);

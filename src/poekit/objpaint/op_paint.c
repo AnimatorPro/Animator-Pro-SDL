@@ -889,6 +889,72 @@ static bool texel_open(const Bake* b, const Foot* f, double cx, double cy, int w
 	return d2 <= p2;
 }
 
+/* The texel (tx, ty), unwrapped, if its centre may take the stroke. */
+static void put_open_texel(Bake* b, const Foot* f, long long tx, long long ty, uint8_t ix)
+{
+	int wx = op_wrap(tx, b->m->tex_w), wy = op_wrap(ty, b->m->tex_h);
+
+	if (texel_open(b, f, (double)tx + 0.5, (double)ty + 0.5, wx, wy)) {
+		put_texel(b, wx, wy, ix);
+	}
+}
+
+/* Every texel the texture-space segment (u0, v0) .. (u1, v1) passes
+ * through (a grid walk), when it is more than a texel long: a pixel's
+ * midline where the texels are thin on the screen.  There few texel
+ * centres fall inside any one pixel, and the centres test alone leaves the
+ * rows between them unpainted at a stroke's edges. */
+static void bake_midline(Bake* b, const Foot* f, double u0, double v0, double u1, double v1,
+						 uint8_t ix)
+{
+	double du = u1 - u0, dv = v1 - v0, nu, nv, su, sv, pull;
+	long long tx, ty, ex, ey, nx, ny;
+	int sx = du > 0.0 ? 1 : -1, sy = dv > 0.0 ? 1 : -1;
+
+	if (fabs(du) <= 1.0 && fabs(dv) <= 1.0) {
+		return; /* within a texel or two: the centres test covers it */
+	}
+	/* the ends pulled in by a ten-thousandth of a texel: an end on a grid
+	 * line (a footprint edge, give or take the planes' float rounding) is
+	 * not in the texel beyond it */
+	pull = 1e-4 / fmax(fabs(du), fabs(dv));
+	u0 += du * pull;
+	v0 += dv * pull;
+	u1 -= du * pull;
+	v1 -= dv * pull;
+	tx = (long long)floor(u0);
+	ty = (long long)floor(v0);
+	ex = (long long)floor(u1);
+	ey = (long long)floor(v1);
+	/* the grid lines crossed along each axis: the walk takes exactly these,
+	 * so rounding in a near-zero du or dv never steps an axis it does not
+	 * cross */
+	nx = ex > tx ? ex - tx : tx - ex;
+	ny = ey > ty ? ey - ty : ty - ey;
+	if ((double)(nx + ny) > (double)OP_BAKE_MAX_TILES * (double)b->m->tex_w * 2.0) {
+		return; /* far too minified to mean anything */
+	}
+	/* the segment's parameter at the next vertical and horizontal grid
+	 * line, and between successive ones */
+	nu = du != 0.0 ? ((double)(du > 0.0 ? tx + 1 : tx) - u0) / du : 2.0;
+	nv = dv != 0.0 ? ((double)(dv > 0.0 ? ty + 1 : ty) - v0) / dv : 2.0;
+	su = du != 0.0 ? fabs(1.0 / du) : 2.0;
+	sv = dv != 0.0 ? fabs(1.0 / dv) : 2.0;
+	put_open_texel(b, f, tx, ty, ix);
+	while (nx > 0 || ny > 0) {
+		if (ny == 0 || (nx > 0 && nu < nv)) {
+			tx += sx;
+			nu += su;
+			nx--;
+		} else {
+			ty += sy;
+			nv += sv;
+			ny--;
+		}
+		put_open_texel(b, f, tx, ty, ix);
+	}
+}
+
 /* Bake pixel (x, y), showing triangle it - 1, to index ix. */
 static void bake_pixel(Bake* b, const OpRaster* r, uint32_t it, int x, int y, uint8_t ix)
 {
@@ -898,7 +964,7 @@ static void bake_pixel(Bake* b, const OpRaster* r, uint32_t it, int x, int y, ui
 	size_t i = (size_t)y * (size_t)r->w + (size_t)x;
 	int sx = r->texel[i * 2], sy = r->texel[i * 2 + 1];
 	Foot f;
-	double minx, maxx, miny, maxy, X0 = (double)x, Y0 = (double)y;
+	double minx, maxx, miny, maxy, X0 = (double)x, Y0 = (double)y, u0, v0, u1, v1;
 	long long ix0, ix1, iy0, iy1, tx, ty;
 	int k;
 
@@ -921,6 +987,13 @@ static void bake_pixel(Bake* b, const OpRaster* r, uint32_t it, int x, int y, ui
 		}
 	}
 	f.own = (uint16_t)(t->island + 1u);
+	/* the midlines, where the pixel spans more than a texel along them */
+	if (corner(p, X0, Y0 + 0.5, &u0, &v0) && corner(p, X0 + 1.0, Y0 + 0.5, &u1, &v1)) {
+		bake_midline(b, &f, u0, v0, u1, v1, ix);
+	}
+	if (corner(p, X0 + 0.5, Y0, &u0, &v0) && corner(p, X0 + 0.5, Y0 + 1.0, &u1, &v1)) {
+		bake_midline(b, &f, u0, v0, u1, v1, ix);
+	}
 	minx = maxx = f.qx[0];
 	miny = maxy = f.qy[0];
 	for (k = 1; k < 4; k++) {

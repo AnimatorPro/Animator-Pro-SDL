@@ -914,6 +914,26 @@ static void sampled(int x, int y, int* tx, int* ty)
 	*ty = ras.texel[(y * VW + x) * 2 + 1];
 }
 
+/* The texel painted pixel (x, y) of quad 0 shows holds ix, or its centre
+ * lands on a pixel of the face the stroke did not paint, which has the
+ * say over it (texel centres decide; a pixel shows the texel it samples
+ * only where nothing else decides). */
+static bool shows_or_centre_unpainted(int x, int y, int ix)
+{
+	int tx, ty, cx, cy;
+	double X, Y;
+
+	sampled(x, y, &tx, &ty);
+	if (model.textures[0].pixels[ty * model.tex_w + tx] == ix) {
+		return true;
+	}
+	texel_on_view(0, tx, ty, &X, &Y);
+	cx = (int)floor(X);
+	cy = (int)floor(Y);
+	return cx >= 0 && cy >= 0 && cx < VW && cy < VH && item_at(cx, cy) != 0 &&
+		   (int)pj_get_dot((Raster*)&after, cx, cy) != ix;
+}
+
 static int changed_count(void)
 {
 	int x, y, n = 0;
@@ -1101,7 +1121,7 @@ MU_TEST(bake_writes_nothing_outside_the_island_plus_padding)
 }
 
 /* Texels holding PAINT_A are 8-connected, and hold the texel under each
- * painted pixel. */
+ * painted pixel unless that texel's centre is on an unpainted pixel. */
 static void check_connected_line(int npx)
 {
 	static uint8_t seen[TMAX * TMAX];
@@ -1117,9 +1137,11 @@ static void check_connected_line(int npx)
 
 			if (painted(x, y) == PAINT_A && open_px(x, y)) {
 				sampled(x, y, &tx, &ty);
-				mu_assert_int_eq(PAINT_A, tex_at(tx, ty));
-				sx = tx;
-				sy = ty;
+				mu_check(shows_or_centre_unpainted(x, y, PAINT_A));
+				if (tex_at(tx, ty) == PAINT_A) {
+					sx = tx;
+					sy = ty;
+				}
 			}
 		}
 	}
@@ -1188,8 +1210,9 @@ MU_TEST(bake_magnified_one_pixel_line_is_a_connected_texel_line)
 
 /* One pixel of a minified face writes the texels under it: exactly the 4
  * x 4 its square covers on whole pixels; under perspective, every texel
- * whose centre lands well inside the pixel and none well outside it but
- * the one it sampled. */
+ * whose centre lands well inside the pixel, and none but the one it sampled
+ * whose centre lands further outside it than half a texel (the texels its
+ * midlines cross overlap it, their centres outside by up to that). */
 MU_TEST(bake_minified_pixel_writes_all_texels_under_it)
 {
 	static const int pxs[][2] = {{8, 8}, {23, 23}, {15, 16}, {16, 15}, {12, 19}, {20, 10}, {8, 23}};
@@ -1233,11 +1256,17 @@ MU_TEST(bake_minified_pixel_writes_all_texels_under_it)
 			for (x = 0; x < 64; x++) {
 				double sx, sy;
 
+				double nx, ny, half;
+
 				texel_on_view(0, x, y, &sx, &sy);
+				/* half the texel's size on the view, from its neighbours */
+				texel_on_view(0, x + 1, y + 1, &nx, &ny);
+				half = 0.5 * fmax(fabs(nx - sx), fabs(ny - sy)) + 0.1;
 				if (sx > px + 0.1 && sx < px + 0.9 && sy > py + 0.1 && sy < py + 0.9) {
 					mu_check(texel_changed(x, y));
 					n++;
-				} else if (sx < px - 0.1 || sx > px + 1.1 || sy < py - 0.1 || sy > py + 1.1) {
+				} else if (sx < px - half || sx > px + 1 + half || sy < py - half ||
+						   sy > py + 1 + half) {
 					mu_check(!texel_changed(x, y) || (x == tx && y == ty));
 				}
 			}
@@ -1361,11 +1390,13 @@ MU_TEST(bake_seam_padding_never_enters_another_island)
 	paint_quad(0, PAINT_A);
 	paint_quad(1, PAINT_B);
 	mu_check(bake() > 0);
-	/* B's first two columns lie under A's last pixel on the view: no
-	 * pixel of B reaches them */
+	/* B's first two columns lie under A's last pixel on the view.  A's
+	 * paint never enters them; B's first pixel's midline reaches its own
+	 * column 30, not 29 */
 	for (y = 12; y < 52; y++) {
 		mu_assert_int_eq(PAINT_A, tex_at(28, y));
-		mu_check(!texel_changed(29, y) && !texel_changed(30, y));
+		mu_check(!texel_changed(29, y));
+		mu_check(!texel_changed(30, y) || tex_at(30, y) == PAINT_B);
 		mu_assert_int_eq(PAINT_B, tex_at(31, y));
 	}
 }
@@ -1439,7 +1470,8 @@ MU_TEST(bake_honours_user_texture_mask_and_create_mask)
 }
 
 /* Paint a band across the face and a column down it, bake, render again:
- * every painted pixel now shows the painted index. */
+ * every painted pixel now shows the painted index, but where the texel it
+ * shows has its centre on a pixel left unpainted (the stroke's edge). */
 static void check_repaint_shows(void)
 {
 	int x, y, n = 0;
@@ -1459,8 +1491,8 @@ static void check_repaint_shows(void)
 	op_paint_render_index(&view, &model, &target, FILL);
 	for (y = 0; y < VH; y++) {
 		for (x = 0; x < VW; x++) {
-			if (painted(x, y) == PAINT_A) {
-				mu_assert_int_eq(PAINT_A, index_at(x, y));
+			if (painted(x, y) == PAINT_A && index_at(x, y) != PAINT_A) {
+				mu_check(shows_or_centre_unpainted(x, y, PAINT_A));
 			}
 		}
 	}

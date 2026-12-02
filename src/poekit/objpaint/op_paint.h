@@ -65,6 +65,11 @@
  *   triangle covers it and its centre is within the seam padding of T's UV
  *   triangle.  Another island's texel is written only when its centre is
  *   inside T (overlapping UVs);
+ * - where the pixel spans more than a texel along one of its midlines (the
+ *   texels thin on the screen, as a long box's side seen end on), also to
+ *   every texel that midline passes through which is open to T: few texel
+ *   centres fall inside any one such pixel, and the centres alone would
+ *   leave every other row of a stroke's edge unpainted;
  * - and always to the texel the pixel sampled (the render's texel buffer),
  *   so every painted pixel shows its new index after the re-render.
  *

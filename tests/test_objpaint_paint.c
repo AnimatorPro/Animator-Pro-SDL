@@ -338,6 +338,10 @@ static unsigned char* slurp(const char* path, size_t* size)
 	return data;
 }
 
+/* The cube's height (z) as a fraction of its width: below 1 a box whose
+ * side faces' texels are thin on the screen, as a long pillar's are. */
+static double cube_z_scale = 1.0;
+
 /* The cube: per face its outward normal, screen-right and screen-up axes
  * (seen from outside, counter-clockwise), and its cell of the texture. */
 static int write_cube(const char* path)
@@ -372,6 +376,7 @@ static int write_cube(const char* path)
 				p[c] = 0.5 * faces[i].n[c] + (ca[k] - 0.5) * faces[i].r[c] +
 					   (cb[k] - 0.5) * faces[i].u[c];
 			}
+			p[2] *= cube_z_scale;
 			fprintf(f, "v %g %g %g\n", p[0], p[1], p[2]);
 			/* texel x = u * w, texel y = (1 - v) * h */
 			fprintf(f, "vt %.17g %.17g\n", (double)(faces[i].col * CELL + ca[k] * CELL) / TEX_W,
@@ -703,7 +708,7 @@ static void take_geometry(int ppt)
  * and above the texel's centre, so well inside it. */
 static void texel_point(int tx, int ty, int* x, int* y)
 {
-	double yw = (tx + 0.5) / CELL - 0.5, zw = 0.5 - (ty + 0.5) / CELL;
+	double yw = (tx + 0.5) / CELL - 0.5, zw = (0.5 - (ty + 0.5) / CELL) * cube_z_scale;
 	double sx = geo.x + geo.w / 2.0 + yw * geo.ppu, sy = geo.y + geo.h / 2.0 - zw * geo.ppu;
 
 	*x = (int)floor(sx) - 1;
@@ -796,6 +801,7 @@ static void test_teardown(void)
 		ptool_saved = false;
 	}
 	id_set_curink(opq_INKID);
+	cube_z_scale = 1.0;
 	vs.use_brush = 0;
 	vs.use_mask = 0;
 	vs.cycle_draw = 0;
@@ -903,6 +909,118 @@ MU_TEST(draw_stroke_on_a_cube_face_changes_the_expected_texels)
 	mu_assert_int_eq(10, changed);
 	mu_assert_int_eq(0, wrong);
 	mu_assert_int_eq((int)seen.undo[0] + 1, (int)seen.undo[1]);
+}
+
+/*----------------------------------------------------------------------------
+ * Thin texels: a face whose texels are many times wider than tall on the
+ * screen (a long box seen side on)
+ *--------------------------------------------------------------------------*/
+
+/* Unpainted texels of the +X face (want: the pen colour) with 3 or 4
+ * painted neighbours inside the face: holes in a stroke.  *painted: how
+ * many are painted. */
+static int face_holes(const Texture* t, int want, int* painted)
+{
+	int x, y, holes = 0;
+
+	*painted = 0;
+	for (y = 0; y < CELL; y++) {
+		for (x = 0; x < CELL; x++) {
+			int n = 0;
+
+			if (tex_at(t, x, y) == (Pixel)want) {
+				++*painted;
+				continue;
+			}
+			n += x > 0 && tex_at(t, x - 1, y) == (Pixel)want;
+			n += x < CELL - 1 && tex_at(t, x + 1, y) == (Pixel)want;
+			n += y > 0 && tex_at(t, x, y - 1) == (Pixel)want;
+			n += y < CELL - 1 && tex_at(t, x, y + 1) == (Pixel)want;
+			holes += n >= 3;
+		}
+	}
+	return holes;
+}
+
+/* A thick stroke along the middle of the face, from texel 2 to 13. */
+static void stroke_along_the_face(int brush)
+{
+	int pts[2 * 12], i;
+
+	vs.use_brush = 1;
+	set_brush_size(brush);
+	for (i = 0; i < 12; i++) {
+		texel_point(2 + i, CELL / 2, &pts[2 * i], &pts[2 * i + 1]);
+	}
+	add_drag(pts, 12, NULL);
+}
+
+static void body_thin_texels(void)
+{
+	if (!open_session(PPT_FAR)) {
+		return;
+	}
+	use_tool(DRAW_PTOOL, opq_INKID);
+	stroke_along_the_face(3);
+	run_loop();
+	read_texture(&seen.tex[0]);
+	smode_end();
+}
+
+/* Where a pixel covers more than a texel along one of its midlines (the
+ * texels thin on the screen), the bake paints every texel the midline
+ * crosses, so a stroke has no holes and no fringe of single rows. */
+MU_TEST(a_stroke_over_thin_texels_paints_every_texel_it_covers)
+{
+	int painted;
+
+	mu_check(begin());
+	memset(&seen, 0, sizeof(seen));
+	cube_z_scale = 1.0 / 8.0; /* 3 pixels across a texel, 3/8 of one down */
+	run_model_at(body_thin_texels, SMODE_LAYOUT_PROXY, false, PPT_FAR);
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(seen.open);
+	mu_assert_int_eq(0, face_holes(&seen.tex[0], PEN_C, &painted));
+	mu_check(painted >= 10 * 6); /* the stroke covers rows, not a line */
+}
+
+/* Stripes on the +X face: even rows the pen colour, odd rows another. */
+static void stripe_the_face(void)
+{
+	int x, y;
+
+	for (y = 0; y < CELL; y++) {
+		for (x = 0; x < CELL; x++) {
+			pj_put_dot(vb.pencel, (y & 1) == 0 ? PEN_C : PEN_C - 7, x, y);
+		}
+	}
+}
+
+/* Painting the pen colour over pixels that already show it still paints
+ * the texels under them that do not: the bake takes the pixels the tool
+ * wrote, not only those whose colour changed.  On thin texels most pixels
+ * here show an even (pen-coloured) row and hide an odd one. */
+MU_TEST(repainting_the_colour_a_pixel_shows_still_paints_the_texels_it_hides)
+{
+	int x, y, odd_left = 0;
+
+	mu_check(begin());
+	stripe_the_face();
+	memset(&seen, 0, sizeof(seen));
+	cube_z_scale = 1.0 / 8.0;
+	run_model_at(body_thin_texels, SMODE_LAYOUT_PROXY, false, PPT_FAR);
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(seen.open);
+	/* every odd row well inside the stroke took the pen colour (the face
+	 * as a whole has stripes, so its holes are not counted) */
+	for (y = 1; y < CELL - 1; y += 2) {
+		for (x = 3; x < 13; x++) {
+			if (tex_at(&seen.tex[0], x, y) != PEN_C && y > 4 && y < CELL - 5) {
+				odd_left++;
+			}
+		}
+	}
+	mu_assert_int_eq(0, odd_left);
 }
 
 /*----------------------------------------------------------------------------
@@ -2780,6 +2898,8 @@ MU_TEST(no_3d_paint_path_reads_the_direct_buffer)
 
 #define ITEM_3D 202
 #define ITEM_QUIT 106
+#define ITEM_UNDO 601
+#define ITEM_REDO 602
 
 /* objpaint.mu's message for an ink the 3D view refuses. */
 #define INK_3D_TEXT                                                           \
@@ -3271,6 +3391,17 @@ static void probe_e2e_undone(void)
 	e2e_snap(2);
 }
 
+/* Edit > Undo and Edit > Redo, as the menu bar picks them. */
+static void probe_e2e_menu_undo(void)
+{
+	smode_dispatch_menu(ITEM_UNDO);
+}
+
+static void probe_e2e_menu_redo(void)
+{
+	smode_dispatch_menu(ITEM_REDO);
+}
+
 static void probe_e2e_redone(void)
 {
 	e2e_snap(3);
@@ -3361,11 +3492,12 @@ static void body_e2e(PocoActivation* activation, int session)
 	py = geo.y + 2;
 	add_key(px, py, END_KEY, SDL_KMOD_NONE);
 	add_step(px, py, 0, probe_e2e_painted);
-	/* Undo both, Redo both */
+	/* Undo both (the key, then Edit > Undo), Redo both (Edit > Redo,
+	 * then the key) */
 	add_key(px, py, '\b', SDL_KMOD_NONE);
-	add_key(px, py, '\b', SDL_KMOD_NONE);
+	add_step(px, py, 0, probe_e2e_menu_undo);
 	add_step(px, py, 0, probe_e2e_undone);
-	add_key(px, py, 'R', SDL_KMOD_LSHIFT);
+	add_step(px, py, 0, probe_e2e_menu_redo);
 	add_key(px, py, 'R', SDL_KMOD_LSHIFT);
 	add_step(px, py, 0, probe_e2e_redone);
 	/* Model > Export Textures..., from the keyboard */
@@ -3441,6 +3573,8 @@ MU_TEST_SUITE(objpaint_paint_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
 	MU_RUN_TEST(draw_stroke_on_a_cube_face_changes_the_expected_texels);
+	MU_RUN_TEST(a_stroke_over_thin_texels_paints_every_texel_it_covers);
+	MU_RUN_TEST(repainting_the_colour_a_pixel_shows_still_paints_the_texels_it_hides);
 	MU_RUN_TEST(one_3d_stroke_is_one_undo_step_and_undo_restores_texels_and_views);
 	MU_RUN_TEST(box_fill_and_line_tools_bake_through_the_3d_view);
 	MU_RUN_TEST(glass_ink_in_3d_reads_the_index_image_and_bakes_fitted_colours);

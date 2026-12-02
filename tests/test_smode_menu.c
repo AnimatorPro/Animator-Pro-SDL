@@ -5,6 +5,7 @@
 #include "minunit.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <poco/poco.h>
@@ -468,6 +469,45 @@ static void body_stock_buttons(PocoActivation* activation)
 	seen.end = smode_end();
 }
 
+static void body_bar(PocoActivation* activation)
+{
+	Menuhdr* mh;
+	Pull* p;
+	Pull* last = NULL;
+	int left = -1, right = 0, charw;
+
+	seen.begin = smode_begin(activation);
+	mh = smode_pull();
+	seen.flag[0] = mh != NULL;
+	if (mh != NULL) {
+		for (p = (Pull*)mh->mbs; p != NULL; p = p->next) {
+			if (left < 0) {
+				left = p->x;
+			}
+			last = p;
+		}
+		/* each title's slot is its text and three spaces */
+		charw = last != NULL ? last->width / ((int)strlen(last->data) + 3) : 0;
+		right = last != NULL ? last->x + (int)strlen(last->data) * charw : 0;
+		seen.value[0] = left;
+		seen.value[1] = vb.screen->wndo.width - right;
+		seen.value[2] = charw;
+	}
+	seen.end = smode_end();
+}
+
+/* The mode's menu bar titles are centred on the screen. */
+MU_TEST(menu_bar_titles_are_centred)
+{
+	mu_check(begin());
+	mu_check(run_menu_mode(body_bar));
+	mu_check(seen.begin == Success);
+	mu_check(seen.flag[0]);
+	mu_check(seen.value[0] > 0);
+	mu_check(abs(seen.value[0] - seen.value[1]) <= seen.value[2]);
+	mu_check(seen.end == Success);
+}
+
 /* Zoom, C and Palette in the stock row: no Pan, which moves the picture
  * under views it does not redraw. */
 MU_TEST(panel_has_palette_and_no_pan)
@@ -666,6 +706,7 @@ MU_TEST_SUITE(smode_menu_suite)
 	MU_RUN_TEST(modestring_reads_text_from_the_companion_mu);
 	MU_RUN_TEST(panel_shows_only_buttons_named_in_the_mu);
 	MU_RUN_TEST(panel_has_palette_and_no_pan);
+	MU_RUN_TEST(menu_bar_titles_are_centred);
 	MU_RUN_TEST(toggle_button_flips_then_calls_mode_button);
 	MU_RUN_TEST(mode_key_sees_keys_before_header_keys_and_arrows_fall_through);
 	MU_RUN_TEST(play_is_disabled_inside_a_session);

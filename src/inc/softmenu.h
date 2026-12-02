@@ -88,6 +88,8 @@ int smu_get_errtext(struct softmenu* sm, char* symname, /* name of symbol in res
 Errcode smu_load_pull(struct softmenu* sm,      /* read in a pulldown */
 					  char* symname,            /* name of symbol */
 					  struct menuhdr* pullhdr); /* place to put loaded pulldown */
+/* subspace: characters before the first top level menu; below 0 the
+ * titles are centred on the screen. */
 void pullfmt(struct menuhdr* mp, int subspace, int charw, int charh, Rectangle* screen_rect);
 /* Free pullhdr gotten from smu_load_pull */
 void smu_free_pull(struct menuhdr* pullhdr);

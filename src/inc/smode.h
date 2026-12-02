@@ -155,6 +155,13 @@ void smode_drain(void);
  * the callback should then leave the frame alone. */
 Errcode smode_undo_step(void);
 
+/* ModeUndo() and ModeRedo(): Home's Undo (redo false) or Redo, done when
+ * the callback returns, outside its undo suppression, with the views told
+ * the frame changed, as the Undo and Redo keys do.  Nothing under
+ * MODE_UNDO_SESSION, where the visit is one step.  Err_uninit outside a
+ * session's callback. */
+Errcode smode_request_undo(bool redo);
+
 /* Called by the run path when, during main, a history barrier dropped the
  * run's undo entry and the run took a fresh one.  Under MODE_UNDO_LIVE the
  * session drops that entry as it opens, so Undo cannot go back past the

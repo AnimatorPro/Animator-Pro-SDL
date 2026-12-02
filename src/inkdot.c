@@ -463,6 +463,18 @@ static Pixel gel_dot(SHORT x, SHORT y, Pixel color, SHORT dither)
 
 /************** render dot ************************/
 
+struct bitmap* render_record_mask;
+
+void render_record(SHORT x, SHORT y)
+{
+	Bitmap* m = render_record_mask;
+
+	if (m == NULL || x < 0 || y < 0 || x >= m->width || y >= m->height) {
+		return;
+	}
+	m->bm.bp[0][(size_t)y * m->bm.bpr + (x >> 3)] |= (UBYTE)(0x80 >> (x & 7));
+}
+
 void render_dot(SHORT x, SHORT y, void* data)
 {
 	Pixel color;
@@ -482,6 +494,7 @@ void render_dot(SHORT x, SHORT y, void* data)
 			(mask_rast->bm.bp[0])[y * mask_rast->bm.bpr + (x >> 3)] |= (0x80 >> (x & 7));
 		}
 	}
+	render_record(x, y);
 
 	ink_aid.ccolor = vs.ccolor; /* must set because of potential color cycling */
 	color = (*ink_dot)(vl.ink, x, y);
@@ -565,6 +578,11 @@ Errcode render_hline(SHORT y, SHORT x0, SHORT x1, void* raster)
 
 	if (render_write_mask) {
 		set_bit_hline(mask_rast->bm.bp[0], mask_rast->bm.bpr, y, x0, x1);
+	}
+	if (render_record_mask != NULL) {
+		for (x = x0; x <= x1; x++) {
+			render_record(x, y);
+		}
 	}
 	x = x0;
 

@@ -15,6 +15,11 @@ Pull objpaint
 	"Save Flic...",105
 	"Quit",106
 	}
+"Edit",600
+	{
+	"Undo  Bksp",601
+	"Redo  R",602
+	}
 "View",200
 	{
 	" 3D",202
