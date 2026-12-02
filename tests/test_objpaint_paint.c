@@ -2847,6 +2847,8 @@ typedef void (*Poc_body)(PocoActivation* activation, int session);
 
 static Poc_body poc_body;
 static int poc_sessions;
+/* The $objpaint.* state is kept from one run to the next (a resume). */
+static bool poc_keep_state;
 
 static Errcode poc_run_body(PocoActivation* activation, void* data)
 {
@@ -2882,7 +2884,9 @@ static Errcode run_objpaint(Poc_body body)
 	memset(texts, 0, sizeof(texts));
 	question_answer = 1;
 	question_text[0] = 0;
-	clear_state();
+	if (!poc_keep_state) {
+		clear_state();
+	}
 	poc_sessions = 0;
 	poc_body = body;
 	body_begin = Err_uninit;
@@ -2892,7 +2896,9 @@ static Errcode run_objpaint(Poc_body body)
 	set_quiet(true);
 	err = qrun_pocofile((char*)at("objpaint.poc"), false);
 	set_quiet(false);
-	clear_state();
+	if (!poc_keep_state) {
+		clear_state();
+	}
 	return err;
 }
 
@@ -3203,6 +3209,212 @@ MU_TEST(objpaint_3d_stroke_round_trips_through_export)
 	mu_assert_int_eq(0, bad);
 }
 
+/*------------------------------------------------- the spec, end to end */
+
+/* objpaint.poc on the fixture model, in the Mixed layout: a stroke in the
+ * 3D view (PEN_C), a stroke in the 2D view (PEN_C2), both undone, both
+ * redone, the textures exported; then the painter quits and the next run
+ * resumes. */
+#define ITEM_MIXED 204
+
+static Pixel e2e_frame[5][64 * 64]; /* before, painted, undone, redone, resumed */
+static int e2e_count[5][2];         /* texels of PEN_C and PEN_C2 in each */
+static long e2e_view_px[2];         /* resumed: PEN_C2 in the 2D view, PEN_C in the 3D */
+static bool e2e_resuming;
+
+static void e2e_snap(int k)
+{
+	int i;
+
+	read_frame(e2e_frame[k]);
+	e2e_count[k][0] = e2e_count[k][1] = 0;
+	for (i = 0; i < 64 * 64; i++) {
+		e2e_count[k][0] += e2e_frame[k][i] == PEN_C;
+		e2e_count[k][1] += e2e_frame[k][i] == PEN_C2;
+	}
+}
+
+static void probe_e2e_second_colour(void)
+{
+	vs.ccolor = PEN_C2;
+}
+
+static void probe_e2e_painted(void)
+{
+	e2e_snap(1);
+}
+
+static void probe_e2e_undone(void)
+{
+	e2e_snap(2);
+}
+
+static void probe_e2e_redone(void)
+{
+	e2e_snap(3);
+}
+
+/* Pixels of view showing rgb. */
+static long e2e_view_count(int view, uint32_t rgb)
+{
+	uint32_t* direct;
+	UBYTE* ref;
+	Wndo* w = smode_view_wndo(view);
+	long n = 0;
+	size_t i;
+
+	if (w == NULL || smode_view_buffers(view, &direct, &ref) < Success) {
+		return -1;
+	}
+	for (i = 0; i < (size_t)w->width * (size_t)w->height; i++) {
+		n += (direct[i] & 0xFFFFFFu) == (rgb & 0xFFFFFFu);
+	}
+	return n;
+}
+
+static void body_e2e(PocoActivation* activation, int session)
+{
+	Wndo* tw;
+	Rectangle* box;
+	int x, y, pts[16], i, tx0, ty0, px, py;
+
+	if (session > 0) {
+		return;
+	}
+	body_begin = smode_begin(activation);
+	if (body_begin < Success) {
+		return;
+	}
+	smode_drain();
+	if (e2e_resuming) {
+		real_pencel = vb.pencel;
+		e2e_snap(4);
+		e2e_view_px[0] = e2e_view_count(SMODE_VIEW_TEXTURE, rgb_of(PEN_C2));
+		e2e_view_px[1] = e2e_view_count(SMODE_VIEW_PROXY, rgb_of(PEN_C));
+		dump_png("objpaint_e2e_resumed");
+		smode_dispatch_menu(ITEM_QUIT);
+		smode_end();
+		return;
+	}
+	smode_dispatch_menu(ITEM_MIXED);
+	smode_drain();
+	real_pencel = vb.pencel;
+	take_geometry(PPT);
+	seen.open = smode_view_wndo(SMODE_VIEW_PROXY) != NULL &&
+				(tw = smode_view_wndo(SMODE_VIEW_TEXTURE)) != NULL;
+	if (!seen.open) {
+		smode_end();
+		return;
+	}
+	e2e_snap(0);
+	use_tool(DRAW_PTOOL, opq_INKID);
+	vs.use_brush = 1;
+	set_brush_size(3);
+	/* the 3D stroke: left from a point on the model with a ring */
+	model_point(true, &x, &y);
+	seen.n[0] = x;
+	if (x < 0) {
+		smode_end();
+		return;
+	}
+	for (i = 0; i < 4; i++) {
+		pts[2 * i] = x - 2 - 3 * i;
+		pts[2 * i + 1] = y;
+	}
+	add_drag(pts, 4, NULL);
+	add_key(pts[6], y, END_KEY, SDL_KMOD_NONE); /* ends the tool */
+	/* the 2D stroke: along a row of the texture as the 2D view shows it */
+	box = zoom_box_rect_for_test();
+	tx0 = tw->behind.x + box->x + 4;
+	ty0 = tw->behind.y + box->y + 6;
+	add_step(tx0, ty0, 0, probe_e2e_second_colour);
+	for (i = 0; i < 8; i++) {
+		pts[2 * i] = tx0 + i;
+		pts[2 * i + 1] = ty0;
+	}
+	add_drag(pts, 8, NULL);
+	/* the rest with the pointer parked over the 3D view's background, so
+	 * the brush cursor is not drawn into the texture the probes read */
+	px = geo.x + 2;
+	py = geo.y + 2;
+	add_key(px, py, END_KEY, SDL_KMOD_NONE);
+	add_step(px, py, 0, probe_e2e_painted);
+	/* Undo both, Redo both */
+	add_key(px, py, '\b', SDL_KMOD_NONE);
+	add_key(px, py, '\b', SDL_KMOD_NONE);
+	add_step(px, py, 0, probe_e2e_undone);
+	add_key(px, py, 'R', SDL_KMOD_LSHIFT);
+	add_key(px, py, 'R', SDL_KMOD_LSHIFT);
+	add_step(px, py, 0, probe_e2e_redone);
+	/* Model > Export Textures..., from the keyboard */
+	add_key(px, py, 'm', SDL_KMOD_NONE);
+	add_key(px, py, 'e', SDL_KMOD_NONE);
+	run_loop();
+	dump_png("objpaint_e2e_painted");
+	smode_dispatch_menu(ITEM_QUIT);
+	smode_end();
+}
+
+MU_TEST(objpaint_2d_and_3d_strokes_undo_redo_export_and_resume)
+{
+	VFUNC saved_undoit = vl.undoit;
+	Png png;
+	int x, y, bad = 0;
+
+	mu_check(begin_frames(3));
+	memset(&seen, 0, sizeof(seen));
+	memset(e2e_count, 0, sizeof(e2e_count));
+	vl.undoit = stack_undo; /* the Home screen's undo, as main() installs it */
+	e2e_resuming = false;
+	clear_state();
+	poc_keep_state = true; /* what this run leaves is the next run's resume */
+	run_objpaint(body_e2e);
+	poc_keep_state = false;
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(seen.open);
+	mu_check(seen.n[0] >= 0);
+	mu_assert_int_eq(0, unexpected);
+	mu_assert_int_eq(1, files);    /* the fresh load: parts.obj */
+	mu_assert_int_eq(1, choices); /* export over the originals */
+	/* both strokes painted, each in its colour, on the texture */
+	mu_assert_int_eq(0, e2e_count[0][0]);
+	mu_assert_int_eq(0, e2e_count[0][1]);
+	mu_check(e2e_count[1][0] > 0);
+	mu_check(e2e_count[1][1] > 0);
+	/* both undone: the texture as it was; both redone */
+	mu_check(memcmp(e2e_frame[2], e2e_frame[0], sizeof(e2e_frame[0])) == 0);
+	mu_check(memcmp(e2e_frame[3], e2e_frame[1], sizeof(e2e_frame[0])) == 0);
+	/* the exported texture holds both strokes */
+	mu_assert_int_eq(0, read_png(at("a.png"), &png));
+	mu_assert_int_eq(poc_w, png.w);
+	mu_assert_int_eq(poc_h, png.h);
+	for (y = 0; y < poc_h; y++) {
+		for (x = 0; x < poc_w; x++) {
+			bad += png.pixels[y * png.w + x] != e2e_frame[3][y * 64 + x];
+		}
+	}
+	free(png.pixels);
+	mu_assert_int_eq(0, bad);
+
+	/* quit, and the next run resumes the session */
+	e2e_resuming = true;
+	body_begin = Err_uninit;
+	poc_keep_state = true;
+	run_objpaint(body_e2e);
+	poc_keep_state = false;
+	e2e_resuming = false;
+	vl.undoit = saved_undoit;
+	clear_state();
+	mu_assert_int_eq(Success, body_begin);
+	mu_assert_int_eq(0, unexpected);
+	mu_assert_int_eq(0, files); /* resumed: nothing imported */
+	mu_check(memcmp(e2e_frame[4], e2e_frame[1], sizeof(e2e_frame[0])) == 0);
+	/* the resumed session shows them: the 2D stroke in the 2D view, the
+	 * 3D one in the 3D view */
+	mu_check(e2e_view_px[0] > 0);
+	mu_check(e2e_view_px[1] > 0);
+}
+
 MU_TEST_SUITE(objpaint_paint_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -3228,6 +3440,7 @@ MU_TEST_SUITE(objpaint_paint_suite)
 	MU_RUN_TEST(every_pen_tool_in_3d_changes_only_the_face_and_undoes_byte_for_byte);
 	MU_RUN_TEST(an_ink_of_each_class_in_3d_changes_only_the_face_and_undoes_byte_for_byte);
 	MU_RUN_TEST(objpaint_3d_stroke_round_trips_through_export);
+	MU_RUN_TEST(objpaint_2d_and_3d_strokes_undo_redo_export_and_resume);
 	MU_RUN_TEST(objpaint_refused_click_on_another_texture_offers_to_switch_frames);
 	MU_RUN_TEST(ref_still_matches_the_window_after_stroke_undo_and_frame_change);
 }
