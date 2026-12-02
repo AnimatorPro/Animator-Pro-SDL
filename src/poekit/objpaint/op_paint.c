@@ -465,8 +465,9 @@ static bool limit_tri(const Limit* l, const OpModel* m, uint32_t it, const doubl
 }
 
 /* The flood from T0 across the shared edges of the triangles that show an
- * open pixel (marks LIM_OPEN): marks LIM_REACHED.  An edge joins the first
- * two triangles that use it (op_model_build_edges). */
+ * open pixel (marks LIM_OPEN): marks LIM_REACHED.  An edge joins every
+ * triangle that uses it, three or more on a non-manifold edge
+ * (op_model_build_edges). */
 static bool limit_flood(Limit* l, const OpModel* m)
 {
 	uint32_t* queue = (uint32_t*)malloc((size_t)m->tri_count * sizeof(uint32_t));
@@ -479,16 +480,16 @@ static bool limit_flood(Limit* l, const OpModel* m)
 	queue[tail++] = l->t0;
 	while (head < tail) {
 		uint32_t t = queue[head++];
-		int k, j;
+		int k;
 
 		for (k = 0; k < 3; k++) {
-			uint32_t e = m->tri_edges[(size_t)t * 3 + (size_t)k];
+			uint32_t e = m->tri_edges[(size_t)t * 3 + (size_t)k], j;
 
 			if (e == UINT32_MAX) {
 				continue;
 			}
-			for (j = 0; j < 2; j++) {
-				uint32_t u = m->edge_tris[(size_t)e * 2 + (size_t)j];
+			for (j = m->edge_tri_first[e]; j < m->edge_tri_first[e + 1]; j++) {
+				uint32_t u = m->edge_tri_list[j];
 
 				if (u < m->tri_count && (l->marks[u] & (LIM_OPEN | LIM_REACHED)) == LIM_OPEN) {
 					l->marks[u] |= LIM_REACHED;

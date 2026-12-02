@@ -2034,6 +2034,47 @@ MU_TEST(connected_only_excludes_a_passing_but_unreachable_surface)
 	mu_check(op_view_get_option(&view, OBJ_OPT_LIMIT_CONNECTED) == 0.0);
 }
 
+/* Q0 | Q1 across the edge x = 12, and a fin of Q0's part on the same edge
+ * leaning out over Q1, nearer the camera: three triangles on one edge.
+ * Q1 is another part.  Connected Only floods from Q0 to the fin, and back,
+ * though the fin is the edge's third triangle. */
+MU_TEST(connected_only_floods_across_an_edge_of_three_triangles)
+{
+	mb_begin();
+	quad_pxz(2, 4, 12, 26, 0.0f, true);
+	mb_quad_is(0, 0);
+	quad_pxz(12, 4, 22, 26, 0.0f, true);
+	mb_quad_is(1, 0);
+	mb_quad_shared(op_v3(12.0f, 26.0f, 0.0f), op_v3(22.0f, 26.0f, 10.0f),
+				   op_v3(22.0f, 4.0f, 10.0f), op_v3(12.0f, 4.0f, 0.0f), 0);
+	mb_quad_is(0, 0);
+	mb_finish();
+	model_bounds_and_parts(2);
+	activate(0);
+	/* a slight perspective in model z, so the nearer fin hides Q1 */
+	mvp[11] = -0.002f;
+	render();
+	mvp[11] = 0.0f;
+	mu_check(item_at(17, 15) == 5 || item_at(17, 15) == 6); /* triangle 4 or 5 + 1 */
+	op_model_build_edges(&model);
+	{
+		/* the edge x = 12 has all three */
+		uint32_t e = model.tri_edges[0 * 3 + 1];
+
+		mu_check(e != UINT32_MAX);
+		mu_assert_int_eq(3, (int)(model.edge_tri_first[e + 1] - model.edge_tri_first[e]));
+	}
+
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_MODE, OP_LIMIT_PART));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_CONNECTED, 1.0));
+	mu_check(begin_at(5, 10));
+	mu_check(open_on_quads(1u | 4u));
+	mu_check(begin_at(17, 15));
+	mu_check(open_on_quads(1u | 4u));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_CONNECTED, -1.0));
+	mu_assert_int_eq(Success, op_view_set_option(&view, OBJ_OPT_LIMIT_MODE, OP_LIMIT_OFF));
+}
+
 MU_TEST(limit_options_round_trip_through_the_state_string)
 {
 	char buf[OP_STATE_SIZE];
@@ -2451,6 +2492,7 @@ MU_TEST_SUITE(paint_suite)
 	MU_RUN_TEST(limit_normal_cone_45_degrees_on_a_cube_paints_one_face);
 	MU_RUN_TEST(limit_plane_distance_excludes_a_parallel_face_behind);
 	MU_RUN_TEST(connected_only_excludes_a_passing_but_unreachable_surface);
+	MU_RUN_TEST(connected_only_floods_across_an_edge_of_three_triangles);
 	MU_RUN_TEST(limit_options_round_trip_through_the_state_string);
 	MU_RUN_TEST(ring_matches_the_stroke_mask_inside_the_brush_bounds);
 	MU_RUN_TEST(ring_stops_at_the_limit_mode_boundary);

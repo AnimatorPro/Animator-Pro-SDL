@@ -78,6 +78,8 @@ static void free_content(OpModel* m)
 	free(m->tri_edges);
 	free(m->edge_verts);
 	free(m->edge_tris);
+	free(m->edge_tri_first);
+	free(m->edge_tri_list);
 	keep = *m;
 	memset(m, 0, sizeof(*m));
 	m->warnings = keep.warnings;

@@ -48,7 +48,8 @@
  * connected only (on, or the default for the cone and the plane), a pixel
  * also needs its triangle reached by a flood from T0 across shared edges
  * (positions, not UVs) through triangles that show at least one pixel open
- * by every test above; an edge joins the first two triangles that use it.
+ * by every test above; an edge joins every triangle that uses it, three or
+ * more on a non-manifold edge.
  *
  * The bake (design 7.4, 7.5) moves a stroke's changed indices into the
  * active texture.  For each pixel where after differs from before, which

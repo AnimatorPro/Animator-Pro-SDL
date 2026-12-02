@@ -768,7 +768,7 @@ Errcode op_model_build_edges(OpModel* m)
 {
 	size_t n = (size_t)m->tri_count * 3, nk = 0, i;
 	EdgeKey* keys;
-	uint32_t e = 0;
+	uint32_t e = 0, list = 0;
 
 	if (m->edges_built) {
 		return Success;
@@ -776,7 +776,9 @@ Errcode op_model_build_edges(OpModel* m)
 	free(m->tri_edges);
 	free(m->edge_verts);
 	free(m->edge_tris);
-	m->tri_edges = m->edge_verts = m->edge_tris = NULL;
+	free(m->edge_tri_first);
+	free(m->edge_tri_list);
+	m->tri_edges = m->edge_verts = m->edge_tris = m->edge_tri_first = m->edge_tri_list = NULL;
 	m->edge_count = 0;
 	if (n == 0) {
 		m->edges_built = true;
@@ -786,12 +788,18 @@ Errcode op_model_build_edges(OpModel* m)
 	m->tri_edges = (uint32_t*)malloc(n * sizeof(uint32_t));
 	m->edge_verts = (uint32_t*)malloc(n * 2 * sizeof(uint32_t));
 	m->edge_tris = (uint32_t*)malloc(n * 2 * sizeof(uint32_t));
-	if (keys == NULL || m->tri_edges == NULL || m->edge_verts == NULL || m->edge_tris == NULL) {
+	m->edge_tri_first = (uint32_t*)malloc((n + 1) * sizeof(uint32_t));
+	m->edge_tri_list = (uint32_t*)malloc(n * sizeof(uint32_t));
+	if (keys == NULL || m->tri_edges == NULL || m->edge_verts == NULL || m->edge_tris == NULL ||
+		m->edge_tri_first == NULL || m->edge_tri_list == NULL) {
 		free(keys);
 		free(m->tri_edges);
 		free(m->edge_verts);
 		free(m->edge_tris);
-		m->tri_edges = m->edge_verts = m->edge_tris = NULL;
+		free(m->edge_tri_first);
+		free(m->edge_tri_list);
+		m->tri_edges = m->edge_verts = m->edge_tris = m->edge_tri_first = m->edge_tri_list =
+			NULL;
 		return Err_no_memory;
 	}
 	for (i = 0; i < n; i++) {
@@ -821,12 +829,21 @@ Errcode op_model_build_edges(OpModel* m)
 			m->edge_verts[e * 2 + 1] = (uint32_t)(keys[i].key & 0xFFFFFFFFu);
 			m->edge_tris[e * 2] = tri;
 			m->edge_tris[e * 2 + 1] = UINT32_MAX;
+			m->edge_tri_first[e] = list;
+			m->edge_tri_list[list++] = tri;
 			e++;
-		} else if (m->edge_tris[(e - 1) * 2 + 1] == UINT32_MAX && m->edge_tris[(e - 1) * 2] != tri) {
-			m->edge_tris[(e - 1) * 2 + 1] = tri;
+		} else {
+			if (m->edge_tris[(e - 1) * 2 + 1] == UINT32_MAX && m->edge_tris[(e - 1) * 2] != tri) {
+				m->edge_tris[(e - 1) * 2 + 1] = tri;
+			}
+			/* a triangle's slots of one edge are adjacent in the sort */
+			if (m->edge_tri_list[list - 1] != tri) {
+				m->edge_tri_list[list++] = tri;
+			}
 		}
 		m->tri_edges[keys[i].slot] = e - 1;
 	}
+	m->edge_tri_first[e] = list;
 	free(keys);
 	m->edge_count = e;
 	m->edges_built = true;

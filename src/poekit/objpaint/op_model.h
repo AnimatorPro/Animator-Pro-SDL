@@ -140,6 +140,10 @@ typedef struct OpModel {
 	uint32_t* tri_edges;  /* 3 per triangle: edge v[k] - v[(k + 1) % 3], UINT32_MAX none */
 	uint32_t* edge_verts; /* 2 per edge: its positions, lower first */
 	uint32_t* edge_tris;  /* 2 per edge: its first two triangles, UINT32_MAX none */
+	/* Every triangle of each edge, three or more on a non-manifold one:
+	 * edge e's are edge_tri_list[edge_tri_first[e] .. edge_tri_first[e + 1] - 1]. */
+	uint32_t* edge_tri_first; /* edge_count + 1 */
+	uint32_t* edge_tri_list;
 	uint32_t edge_count;
 	bool edges_built;
 } OpModel;
