@@ -13,6 +13,10 @@
 #include "poco_errcodes.h"
 #include "ptrmacro.h"
 #include "pocolib.h"
+#include "mathlib.h"
+#include "path_operations.h"
+#include "safefile.h"
+#include "strlib.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -155,11 +159,38 @@ POCO_STANDALONE_FALLBACK size_t POCO_FALLBACK_NAME(get_errtext)(Errcode err, cha
 	return po_errtext(err, buf);
 }
 
-size_t po_fault_errtext(Errcode err, bool detected_by_library, char* buf)
+bool po_is_standard_library_function(const void* func)
 {
-	/* A library routine may be the host's, reporting the host's code; the
-	 * FFI and library-loading codes are Poco's alone. */
-	if (detected_by_library && err > Err_poco_ffi_func_not_found) {
+	static const Poco_lib* const standard[] = {&po_str_lib, &po_mem_lib, &po_FILE_lib,
+											   &po_math_lib};
+	size_t i;
+	int j;
+
+	if (func == NULL) {
+		return false;
+	}
+	for (i = 0; i < sizeof(standard) / sizeof(standard[0]); i++) {
+		for (j = 0; j < standard[i]->count; j++) {
+			if (standard[i]->lib[j].func == func) {
+				return true;
+			}
+		}
+	}
+	for (i = 0; i < POCO_PATH_LEGACY_BINDING_COUNT; i++) {
+		if (poco_path_legacy_bindings[i].func == func) {
+			return true;
+		}
+	}
+	return false;
+}
+
+size_t po_fault_errtext(Errcode err, const void* library_func, char* buf)
+{
+	/* A host's library routine reports the host's codes; Poco's own standard
+	 * library reports Poco's, whatever the host.  The FFI and
+	 * library-loading codes are Poco's alone. */
+	if (library_func != NULL && err > Err_poco_ffi_func_not_found &&
+		!po_is_standard_library_function(library_func)) {
 		return get_errtext(err, buf);
 	}
 	return po_errtext(err, buf);
