@@ -1,6 +1,7 @@
 /* test_undo_bugs.c - regression tests for bugs adjacent to undo. */
 
 #define INPUT_INTERNALS
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -350,6 +351,25 @@ MU_TEST(qscroll_without_button_texts_is_cancelled_cleanly)
 	mu_assert_int_eq(4, undo_fixture_frame_count());
 }
 
+/* pj_malloc's blocks are aligned for any type, as malloc's are: the size
+ * word in front of each made them 4-byte aligned, so every struct with a
+ * pointer in it was misaligned (UBSan's alignment check aborted at boot,
+ * in smu_init_classes). */
+MU_TEST(pj_malloc_blocks_are_aligned_for_any_type)
+{
+	void* p;
+	size_t size;
+
+	for (size = 1; size <= 64; size++) {
+		p = pj_malloc(size);
+		mu_check(p != NULL && ((uintptr_t)p % 16) == 0);
+		pj_free(p);
+		p = pj_zalloc(size);
+		mu_check(p != NULL && ((uintptr_t)p % 16) == 0);
+		pj_free(p);
+	}
+}
+
 MU_TEST_SUITE(undo_bugs_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -366,6 +386,7 @@ MU_TEST_SUITE(undo_bugs_suite)
 	MU_RUN_TEST(vp_playit_with_no_flic_open_returns_success);
 	MU_RUN_TEST(squeeze_cancelled_at_the_prompt_changes_nothing);
 	MU_RUN_TEST(qscroll_without_button_texts_is_cancelled_cleanly);
+	MU_RUN_TEST(pj_malloc_blocks_are_aligned_for_any_type);
 }
 
 int main(void)
