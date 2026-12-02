@@ -1505,10 +1505,16 @@ static bool undo_cel_source_now(UndoCelSource* c)
 	return undo_cel_source_stat(c);
 }
 
-static bool undo_fli_id_equal(const Fli_id* a, const Fli_id* b)
+/* pa and pb point at Fli_ids, perhaps inside a packed flic header (not
+ * aligned): they are copied out before they are read. */
+static bool undo_fli_id_equal(const void* pa, const void* pb)
 {
-	return a->create_time == b->create_time && a->create_user == b->create_user &&
-		   a->update_time == b->update_time && a->update_user == b->update_user;
+	Fli_id a, b;
+
+	memcpy(&a, pa, sizeof(a));
+	memcpy(&b, pb, sizeof(b));
+	return a.create_time == b.create_time && a.create_user == b.create_user &&
+		   a.update_time == b.update_time && a.update_user == b.update_user;
 }
 
 /* Is 'saved' (what a copy was taken from) the same image as 'now'?  When the

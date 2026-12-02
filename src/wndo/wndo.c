@@ -665,8 +665,9 @@ Errcode open_wndo(Wndo** pw, WndoInit* wi)
 	/* size of one column array of ydots */
 
 	ydotsize = (w->height            /* one byte for each dot */
-				+ (w->height & 1)    /* even word size */
 				+ sizeof(Cliphead)); /* cliphead for range and freelist */
+	/* each array's cliphead (a pointer) aligned */
+	ydotsize = (ydotsize + sizeof(Cliphead) - 1) / sizeof(Cliphead) * sizeof(Cliphead);
 
 	/* size of all ydots buffers */
 

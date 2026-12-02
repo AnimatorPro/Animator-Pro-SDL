@@ -320,9 +320,10 @@ static Errcode grc_tblitrect(Raster* src,               /* source raster */
 {
 	Pixel *source_buf, *dest_buf;
 	Pixel sbuf[SBUF_SIZE / sizeof(Pixel)];
-	Pixel ptcolor;
+	Tcolxldat tcxl; /* pj_tbli_line reads only tcolor */
 
-	ptcolor = tcolor;
+	tcxl.tcolor = tcolor;
+	tcxl.xlat = NULL;
 	source_buf = sbuf;
 	if (width > (Array_els(sbuf) / 2)) {
 		if ((source_buf = pj_malloc((width + width) * sizeof(Pixel))) == NULL) {
@@ -333,7 +334,7 @@ static Errcode grc_tblitrect(Raster* src,               /* source raster */
 	while (height--) {
 		GET_HSEG(src, source_buf, src_x, src_y++, width);
 		GET_HSEG(dest, dest_buf, dest_x, dest_y, width);
-		pj_tbli_line(source_buf, dest_buf, width, (void*)&ptcolor);
+		pj_tbli_line(source_buf, dest_buf, width, &tcxl);
 		PUT_HSEG(dest, dest_buf, dest_x, dest_y++, width);
 	}
 	if (source_buf != sbuf) {

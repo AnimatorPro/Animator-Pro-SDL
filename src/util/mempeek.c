@@ -1,5 +1,7 @@
 /* mempeek.c */
 
+#include <string.h>
+
 #include "memory.h"
 
 /* Function: pj_bsame */
@@ -36,12 +38,13 @@ unsigned int pj_bcompare(const void* xs, const void* ys, unsigned int n)
 /* Function: pj_fcompare */
 unsigned int pj_fcompare(const void* xs, const void* ys, unsigned int n)
 {
-	const uint16_t* x = xs;
-	const uint16_t* y = ys;
+	const uint8_t* x = xs;
+	const uint8_t* y = ys;
 	unsigned int i;
 
+	/* words, which need not be aligned */
 	for (i = 0; i < n; i++) {
-		if (x[i] != y[i]) {
+		if (memcmp(x + 2 * i, y + 2 * i, 2) != 0) {
 			break;
 		}
 	}
@@ -52,12 +55,13 @@ unsigned int pj_fcompare(const void* xs, const void* ys, unsigned int n)
 /* Function: pj_dcompare */
 unsigned int pj_dcompare(const void* xs, const void* ys, unsigned int n)
 {
-	const uint32_t* x = xs;
-	const uint32_t* y = ys;
+	const uint8_t* x = xs;
+	const uint8_t* y = ys;
 	unsigned int i;
 
+	/* longs, which need not be aligned */
 	for (i = 0; i < n; i++) {
-		if (x[i] != y[i]) {
+		if (memcmp(x + 4 * i, y + 4 * i, 4) != 0) {
 			break;
 		}
 	}

@@ -469,8 +469,8 @@ Errcode get_macro_input(void)
 		 * end of file (previous short before buffer) */
 
 		{
-			USHORT* flags = (USHORT*)&(Mcb.mbuf[readsize - sizeof(USHORT)]);
-			Mcb.next.flags = *flags;
+			/* not aligned */
+			memcpy(&Mcb.next.flags, &(Mcb.mbuf[readsize - sizeof(USHORT)]), sizeof(USHORT));
 		}
 
 		Mcb.macbuf = Mcb.mbuf; /* flag record present, at start of buffer */
@@ -726,7 +726,7 @@ static Errcode read_abort_rec(void)
 		}
 
 		Mcb.sizeleft -= readsize;
-		Mcb.next.flags = *((USHORT*)(OPTR(&Mcb.ar, readsize)));
+		memcpy(&Mcb.next.flags, OPTR(&Mcb.ar, readsize), sizeof(USHORT)); /* not aligned */
 
 	} else /* one byte non abort poll end record move last byte
 			* to first and fetch next byte in file */

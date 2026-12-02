@@ -1,4 +1,5 @@
 #include <ctype.h>
+#include <string.h>
 #include "pjbasics.h"
 #include "softmenu.h"
 
@@ -35,7 +36,7 @@ Errcode load_key_equivs(char* symname, Keyequiv* kfin, unsigned int count)
 	sct = scts;
 	kf = kfin;
 	while (kf < max) {
-		kf->key = *((SHORT*)(sct->toload.s));
+		memcpy(&kf->key, sct->toload.s, sizeof(kf->key)); /* not aligned */
 		kf->flags |= KE_LOADED;
 		++kf;
 		++sct;
