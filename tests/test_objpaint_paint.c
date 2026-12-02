@@ -21,7 +21,8 @@
  *
  * With OBJPAINT_PNG_DIR set in the environment the tests write
  * objpaint_paint_box.png (the Box and Line strokes on the cube),
- * objpaint_paint_split.png (two Draw strokes in the split layout) and
+ * objpaint_paint_split.png (two Draw strokes in the split layout),
+ * objpaint_paint_seam.png (a stroke across the cube's edge, a UV seam) and
  * objpaint_paint_poc.png (objpaint.poc's 3D view after a stroke), and
  * objpaint_ring_sphere_off.png and objpaint_ring_sphere_cone.png: the brush
  * ring on a UV sphere near its silhouette, limit Off and Normal Cone (20
@@ -496,9 +497,15 @@ static double cube_distance(int h, int ppt)
 	return 0.5 + (h / 2.0) / ((double)(ppt * CELL) * tan(22.5 * 3.14159265358979323846 / 180.0));
 }
 
+/* The camera's azimuth, degrees; 0 looks square on at the +X face.  And
+ * more of the state, the paint options, if not NULL. */
+static int cube_az;
+static const char* cube_options;
+
 static void cube_state(char* buf, size_t size, int h, int ppt)
 {
-	snprintf(buf, size, "wire=0 target=0,0,0 dist=%.17g az=0 el=0", cube_distance(h, ppt));
+	snprintf(buf, size, "wire=0 target=0,0,0 dist=%.17g az=%d el=0%s%s", cube_distance(h, ppt),
+			 cube_az, cube_options != NULL ? " " : "", cube_options != NULL ? cube_options : "");
 }
 
 /* Run the script on the cube, the camera putting ppt pixels on a texel
@@ -2053,6 +2060,476 @@ MU_TEST(poly_stroke_in_3d_keeps_the_users_poly_file)
 }
 
 /*----------------------------------------------------------------------------
+ * A stroke across the cube's edge: a UV seam
+ *--------------------------------------------------------------------------*/
+
+static void body_seam(void)
+{
+	int pts[2 * 25], i;
+
+	if (!open_session(PPT)) {
+		return;
+	}
+	use_tool(DRAW_PTOOL, opq_INKID);
+	/* along the middle row of the view, from left of the edge to right */
+	for (i = 0; i < 25; i++) {
+		pts[2 * i] = (int)(geo.x + geo.w / 2.0 + (i - 12) * geo.ppu / 24.0);
+		pts[2 * i + 1] = (int)(geo.y + geo.h / 2.0 + geo.ppu / 8.0);
+	}
+	add_drag(pts, 25, NULL);
+	add_key(pts[48], pts[49], END_KEY, SDL_KMOD_NONE);
+	add_step(pts[48], pts[49], 0, NULL);
+	run_loop();
+	read_texture(&seen.tex[0]);
+	seen.undo[1] = undo_stack_count();
+	dump_png("objpaint_paint_seam");
+	smode_end();
+}
+
+/* The cube turned 45 degrees shows its +X face and its +Y face either side
+ * of their shared edge: a UV seam, +X in texel columns 0 .. 15 and +Y in
+ * 32 .. 47, the edge at +X's column 15 and +Y's column 32.  A stroke across
+ * it paints both faces, up to the edge on each, in the same rows: the line
+ * is continuous on the model. */
+MU_TEST(stroke_across_a_uv_seam_paints_both_islands_continuously)
+{
+	int x, y, rows_x = 0, rows_y = 0, both = 0, outside = 0;
+
+	mu_check(begin());
+	memset(&seen, 0, sizeof(seen));
+	cube_az = 45;
+	run_model(body_seam, SMODE_LAYOUT_SPLIT, false);
+	cube_az = 0;
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(seen.open);
+	for (y = 0; y < TEX_H; y++) {
+		bool on_x = false, on_y = false;
+
+		for (x = 0; x < TEX_W; x++) {
+			if (tex_at(&seen.tex[0], x, y) == pattern(x, y)) {
+				continue;
+			}
+			if (y >= CELL || (x >= CELL && x < 2 * CELL) || x >= 3 * CELL) {
+				outside++;
+			}
+		}
+		on_x = tex_at(&seen.tex[0], CELL - 1, y) == PEN_C;
+		on_y = tex_at(&seen.tex[0], 2 * CELL, y) == PEN_C;
+		rows_x += on_x;
+		rows_y += on_y;
+		both += on_x && on_y;
+	}
+	mu_assert_int_eq(0, outside);
+	mu_check(rows_x > 0 && rows_y > 0);
+	mu_check(both > 0); /* the same row meets the edge from both sides */
+	for (x = 4; x < CELL; x++) { /* and the line runs into the edge on each */
+		bool col_x = false, col_y = false;
+
+		for (y = 0; y < CELL; y++) {
+			col_x = col_x || tex_at(&seen.tex[0], x, y) == PEN_C;
+			col_y = col_y || tex_at(&seen.tex[0], 2 * CELL + CELL - 1 - x, y) == PEN_C;
+		}
+		mu_check(col_x);
+		mu_check(col_y);
+	}
+}
+
+/*----------------------------------------------------------------------------
+ * The glancing cutoff on the cube
+ *--------------------------------------------------------------------------*/
+
+static void body_glancing(void)
+{
+	int pts[2 * 16], i;
+
+	if (!open_session(PPT)) {
+		return;
+	}
+	use_tool(DRAW_PTOOL, opq_INKID);
+	/* from the middle of the view (+Y), leftwards across the cube's edge
+	 * onto +X and off the cube */
+	for (i = 0; i < 16; i++) {
+		pts[2 * i] = (int)(geo.x + geo.w / 2.0 - i * geo.ppu / 20.0);
+		pts[2 * i + 1] = (int)(geo.y + geo.h / 2.0);
+	}
+	add_drag(pts, 16, NULL);
+	add_key(pts[30], pts[31], END_KEY, SDL_KMOD_NONE);
+	add_step(pts[30], pts[31], 0, NULL);
+	run_loop();
+	read_texture(&seen.tex[0]);
+	smode_end();
+}
+
+/* Turned az degrees, the stroke crosses +Y (texel columns 32 .. 47) and +X
+ * (0 .. 15).  The camera is about 3 units from the centre, so the view rays
+ * meet +X at about 84 .. 86 degrees with az 76 and 51 .. 63 degrees with az
+ * 50; the default cutoff is 80 degrees. */
+static void glancing_at(int az, int* on_x, int* on_y)
+{
+	int x, y;
+
+	mu_check(begin());
+	memset(&seen, 0, sizeof(seen));
+	cube_az = az;
+	run_model(body_glancing, SMODE_LAYOUT_PROXY, false);
+	cube_az = 0;
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(seen.open);
+	*on_x = *on_y = 0;
+	for (y = 0; y < TEX_H; y++) {
+		for (x = 0; x < TEX_W; x++) {
+			if (tex_at(&seen.tex[0], x, y) != pattern(x, y)) {
+				*on_x += x < CELL;
+				*on_y += x >= 2 * CELL && x < 3 * CELL;
+			}
+		}
+	}
+	if (ptool_saved) {
+		vl.ptool = saved_ptool;
+		ptool_saved = false;
+	}
+	undo_cleanup();
+	undo_fixture_cleanup();
+}
+
+MU_TEST(glancing_cutoff_a_face_seen_at_85_degrees_takes_nothing_at_60_it_does)
+{
+	int on_x, on_y;
+
+	glancing_at(76, &on_x, &on_y);
+	mu_check(on_y > 0);
+	mu_assert_int_eq(0, on_x);
+	/* the same stroke does reach +X: with the cutoff off it paints there */
+	cube_options = "glancing=90";
+	glancing_at(76, &on_x, &on_y);
+	cube_options = NULL;
+	mu_check(on_x > 0);
+	glancing_at(50, &on_x, &on_y);
+	mu_check(on_y > 0);
+	mu_check(on_x > 0);
+}
+
+/*----------------------------------------------------------------------------
+ * Limit modes on the cube: a large box over two faces
+ *--------------------------------------------------------------------------*/
+
+static void body_limit_box(void)
+{
+	int x0, y0, x1, y1;
+
+	if (!open_session(PPT)) {
+		return;
+	}
+	use_tool(BOX_PTOOL, opq_INKID);
+	/* from the +X face, left of the edge, across onto the +Y face */
+	x0 = (int)(geo.x + geo.w / 2.0 - geo.ppu * 0.5);
+	y0 = (int)(geo.y + geo.h / 2.0 - geo.ppu * 0.3);
+	x1 = (int)(geo.x + geo.w / 2.0 + geo.ppu * 0.5);
+	y1 = (int)(geo.y + geo.h / 2.0 + geo.ppu * 0.3);
+	add_step(x0, y0, 0, NULL);
+	add_click(x0, y0);
+	add_step(x1, y1, 0, NULL);
+	add_click(x1, y1);
+	add_key(x1, y1, END_KEY, SDL_KMOD_NONE);
+	add_step(x1, y1, 0, NULL);
+	run_loop();
+	read_texture(&seen.tex[0]);
+	smode_end();
+}
+
+/* The cube turned 45 degrees, its +X face (texel columns 0 .. 15) and +Y
+ * face (32 .. 47) both showing, a box begun on +X across both.  The cube
+ * is one part of one material, and one UV island (neighbouring cells meet
+ * along UV edges at the same coordinates), but its faces have positions of
+ * their own, so no edge joins them.  Off, Part, Material and UV Island
+ * paint both faces; Normal Cone and Plane (connected only by default) only
+ * the face first touched; nothing else ever changes. */
+MU_TEST(each_limit_mode_paints_only_the_permitted_surface_of_a_large_box)
+{
+	static const struct {
+		const char* options;
+		bool both;
+	} modes[] = {
+		{"limit=0", true},
+		{"limit=1", true},
+		{"limit=2", true},
+		{"limit=3", true},
+		{"limit=4", false},
+		{"limit=5", false},
+	};
+	size_t m;
+
+	for (m = 0; m < sizeof(modes) / sizeof(modes[0]); m++) {
+		int x, y, on_x = 0, on_y = 0, outside = 0;
+
+		mu_check(begin());
+		memset(&seen, 0, sizeof(seen));
+		cube_az = 45;
+		cube_options = modes[m].options;
+		run_model(body_limit_box, SMODE_LAYOUT_PROXY, false);
+		cube_az = 0;
+		cube_options = NULL;
+		mu_assert_int_eq(Success, body_begin);
+		mu_check(seen.open);
+		for (y = 0; y < TEX_H; y++) {
+			for (x = 0; x < TEX_W; x++) {
+				if (tex_at(&seen.tex[0], x, y) == pattern(x, y)) {
+					continue;
+				}
+				if (y < CELL && x < CELL) {
+					on_x++;
+				} else if (y < CELL && x >= 2 * CELL && x < 3 * CELL) {
+					on_y++;
+				} else {
+					outside++;
+				}
+			}
+		}
+		if (outside != 0 || on_x == 0 || (on_y != 0) != modes[m].both) {
+			printf("  %s: +X %d texels, +Y %d, elsewhere %d\n", modes[m].options, on_x, on_y,
+				   outside);
+		}
+		mu_assert_int_eq(0, outside);
+		mu_check(on_x > 100);
+		mu_check(modes[m].both ? on_y > 100 : on_y == 0);
+		if (ptool_saved) {
+			vl.ptool = saved_ptool;
+			ptool_saved = false;
+		}
+		undo_cleanup();
+		undo_fixture_cleanup();
+	}
+}
+
+/*----------------------------------------------------------------------------
+ * Every pen tool: only the face, and undo restores the frame
+ *--------------------------------------------------------------------------*/
+
+#define SWEEP_UNDOS 12
+
+static struct {
+	uint64_t base; /* before the gesture */
+	uint64_t undo[SWEEP_UNDOS + 1];
+	Texture tex[SWEEP_UNDOS + 1];
+	int probes;
+} sweep;
+
+static void probe_sweep(void)
+{
+	if (sweep.probes <= SWEEP_UNDOS) {
+		sweep.undo[sweep.probes] = undo_stack_count();
+		read_texture(&sweep.tex[sweep.probes]);
+	}
+	sweep.probes++;
+}
+
+static void probe_sweep_base(void)
+{
+	sweep.base = undo_stack_count();
+}
+
+static SHORT sweep_tool;
+
+enum { GESTURE_ANY, GESTURE_MOVE, GESTURE_TEXT };
+static int sweep_gesture;
+static int sweep_ink = opq_INKID;
+
+/* A drag across the face, two clicks, the right button and a key that
+ * ends a waiting tool: a gesture every drawing tool takes, as one or more
+ * strokes.  Move and Copy take a box and a drop; Text a box and keys. */
+static void add_gesture(void)
+{
+	int pts[2 * 6], i, x0, y0, x1, y1, x2, y2;
+
+	texel_point(5, 6, &x0, &y0);
+	texel_point(11, 12, &x1, &y1);
+	switch (sweep_gesture) {
+		case GESTURE_MOVE:
+			/* the box texels (3, 3) .. (7, 7), dropped 4 texels on */
+			texel_point(3, 3, &x0, &y0);
+			texel_point(7, 7, &x1, &y1);
+			texel_point(9, 9, &x2, &y2);
+			add_click(x0, y0);
+			add_click(x1, y1);
+			add_click(x1, y1); /* the box is right: pick it up */
+			add_step((x1 + x2) / 2, (y1 + y2) / 2, 0, NULL);
+			add_step(x2, y2, 0, NULL);
+			add_click(x2, y2); /* and drop it */
+			break;
+		case GESTURE_TEXT:
+			texel_point(2, 2, &x0, &y0);
+			texel_point(14, 14, &x1, &y1);
+			add_click(x0, y0);
+			add_click(x1, y1);
+			add_key(x1, y1, 'H', SDL_KMOD_LSHIFT);
+			add_key(x1, y1, 'I', SDL_KMOD_LSHIFT);
+			add_step(x1, y1, MBRIGHT, NULL);
+			add_step(x1, y1, 0, NULL);
+			add_step(x1, y1, 0, NULL);
+			break;
+		default:
+			for (i = 0; i < 6; i++) {
+				texel_point(3 + i, 4 + i, &pts[2 * i], &pts[2 * i + 1]);
+			}
+			add_drag(pts, 6, NULL);
+			add_click(x0, y0);
+			add_click(x1, y1);
+			add_step(x1, y1, MBRIGHT, NULL);
+			add_step(x1, y1, 0, NULL);
+			add_step(x1, y1, 0, NULL);
+			break;
+	}
+	add_key(x1, y1, END_KEY, SDL_KMOD_NONE);
+	add_key(x1, y1, END_KEY, SDL_KMOD_NONE);
+}
+
+/* The gesture, then Undo until nothing of it is left, snapping the texture
+ * and the undo count before and after each. */
+static void body_sweep(void)
+{
+	int x, y, i;
+
+	if (!open_session(PPT)) {
+		return;
+	}
+	use_tool(sweep_tool, sweep_ink);
+	vs.fillp = 1;
+	texel_point(8, 8, &x, &y);
+	add_step(x, y, 0, probe_sweep_base);
+	add_gesture();
+	add_step(x, y, 0, probe_sweep);
+	for (i = 0; i < SWEEP_UNDOS; i++) {
+		add_key(x, y, '\b', SDL_KMOD_NONE); /* Undo */
+		add_step(x, y, 0, probe_sweep);
+	}
+	run_loop();
+	smode_end();
+}
+
+/* The gesture with tool and ink: only the +X face's texels change (its
+ * cell's neighbours are other faces, so the seam padding has nowhere to
+ * go), strokes undo steps, one per stroke that changed texels, and undoing
+ * them gives the frame back byte for byte. */
+static void sweep_one(SHORT tool, int ink, int gesture, int strokes, const char* name)
+{
+	VFUNC saved_undoit = vl.undoit;
+	int k, steps, outside = 0, changed = 0, x, y, wrong;
+	bool one_each = true;
+
+	mu_check(begin());
+	memset(&seen, 0, sizeof(seen));
+	memset(&sweep, 0, sizeof(sweep));
+	sweep_tool = tool;
+	sweep_ink = ink;
+	sweep_gesture = gesture;
+	vl.undoit = stack_undo;
+	run_model(body_sweep, SMODE_LAYOUT_PROXY, false);
+	vl.undoit = saved_undoit;
+	sweep_ink = opq_INKID;
+	mu_assert_int_eq(Success, body_begin);
+	mu_check(seen.open);
+	mu_assert_int_eq(SWEEP_UNDOS + 1, sweep.probes);
+	for (y = 0; y < TEX_H; y++) {
+		for (x = 0; x < TEX_W; x++) {
+			if (tex_at(&sweep.tex[0], x, y) != pattern(x, y)) {
+				changed++;
+				outside += x >= CELL || y >= CELL;
+			}
+		}
+	}
+	steps = (int)(sweep.undo[0] - sweep.base);
+	for (k = 1; k <= steps && k <= SWEEP_UNDOS; k++) {
+		one_each = one_each && sweep.undo[k] == sweep.undo[0] - (uint64_t)k;
+	}
+	if (outside != 0 || changed == 0 || steps != strokes || !one_each) {
+		printf("  %s: %d texels changed, %d outside the face, %d undo steps, %d expected\n", name,
+			   changed, outside, steps, strokes);
+	}
+	mu_assert_int_eq(0, outside);
+	mu_check(changed > 0);
+	mu_assert_int_eq(strokes, steps);
+	mu_check(one_each);
+	if (steps >= 0 && steps <= SWEEP_UNDOS) {
+		/* every step undone: the frame as it was, byte for byte */
+		count_changes(&sweep.tex[steps], 0, 0, -1, -1, -1, &changed, &wrong);
+		mu_assert_int_eq(0, changed);
+	}
+	if (ptool_saved) {
+		vl.ptool = saved_ptool;
+		ptool_saved = false;
+	}
+	undo_cleanup();
+	undo_fixture_cleanup();
+}
+
+/* Every pen tool, the gesture in the 3D view on the cube's +X face: only
+ * that face's texels change (its cell's neighbours are other faces, so the
+ * seam padding has nowhere to go), each stroke that changes texels is one
+ * undo step, and undoing them gives the frame back byte for byte. */
+MU_TEST(every_pen_tool_in_3d_changes_only_the_face_and_undoes_byte_for_byte)
+{
+	static const struct {
+		SHORT id;
+		const char* name;
+		int gesture;
+		int strokes; /* that change texels */
+	} tools[] = {
+		/* the drag, then a click on its line (no change) and one off it */
+		{DRAW_PTOOL, "Draw", GESTURE_ANY, 2},
+		{STREAK_PTOOL, "Streak", GESTURE_ANY, 2},
+		{DRIZ_PTOOL, "Drizzle", GESTURE_ANY, 2},
+		{EDGE_PTOOL, "Edge", GESTURE_ANY, 2},
+		{SHAPEF_PTOOL, "Shape", GESTURE_ANY, 2},
+		/* random dots: the second click lands on new texels too */
+		{SPRAY_PTOOL, "Spray", GESTURE_ANY, 3},
+		{GEL_PTOOL, "Gel", GESTURE_ANY, 3},
+		/* each click its own region */
+		{FILL_PTOOL, "Fill", GESTURE_ANY, 3},
+		/* one shape from the drag's pen-down and the clicks; what the
+		 * second click begins the right button cancels or ends */
+		{BOX_PTOOL, "Box", GESTURE_ANY, 1},
+		{CIRCLE_PTOOL, "Circle", GESTURE_ANY, 1},
+		{LINE_PTOOL, "Line", GESTURE_ANY, 1},
+		{OVALF_PTOOL, "Oval", GESTURE_ANY, 1},
+		{STARF_PTOOL, "Star", GESTURE_ANY, 1},
+		{PETLF_PTOOL, "Petal", GESTURE_ANY, 1},
+		{RPOLYF_PTOOL, "RPoly", GESTURE_ANY, 1},
+		{SPIRAL_PTOOL, "Spiral", GESTURE_ANY, 1},
+		{POLYF_PTOOL, "Poly", GESTURE_ANY, 1},
+		{CURVE_PTOOL, "Spline", GESTURE_ANY, 1},
+		{FLOOD_PTOOL, "Fill To", GESTURE_ANY, 1},
+		{SEP_PTOOL, "Sep", GESTURE_ANY, 1},
+		{MOVE_PTOOL, "Move", GESTURE_MOVE, 1},
+		{COPY_PTOOL, "Copy", GESTURE_MOVE, 1},
+		{TEXT_PTOOL, "Text", GESTURE_TEXT, 1},
+	};
+	size_t t;
+
+	for (t = 0; t < sizeof(tools) / sizeof(tools[0]); t++) {
+		sweep_one(tools[t].id, opq_INKID, tools[t].gesture, tools[t].strokes, tools[t].name);
+	}
+}
+
+/* One ink of each class of design 7.6 that paints in 3D, on a Box: colour
+ * only, reads the pixel underneath, reads neighbours.  (Scrape, the swap
+ * screen's, is refused and Tile proven safe by their own tests.) */
+MU_TEST(an_ink_of_each_class_in_3d_changes_only_the_face_and_undoes_byte_for_byte)
+{
+	static const struct {
+		int ink;
+		const char* name;
+	} inks[] = {
+		{vsp_INKID, "V Grad"}, {tsp_INKID, "Glass"}, {dar_INKID, "Dark"},
+		{soft_INKID, "Soften"}, {emb_INKID, "Emboss"},
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof(inks) / sizeof(inks[0]); i++) {
+		sweep_one(BOX_PTOOL, inks[i].ink, GESTURE_ANY, 1, inks[i].name);
+	}
+}
+
+/*----------------------------------------------------------------------------
  * No paint path reads direct
  *--------------------------------------------------------------------------*/
 
@@ -2603,6 +3080,11 @@ MU_TEST_SUITE(objpaint_paint_suite)
 	MU_RUN_TEST(grid_snaps_in_screen_space_and_cycle_draw_cycles_in_3d);
 	MU_RUN_TEST(no_3d_paint_path_reads_the_direct_buffer);
 	MU_RUN_TEST(poly_stroke_in_3d_keeps_the_users_poly_file);
+	MU_RUN_TEST(stroke_across_a_uv_seam_paints_both_islands_continuously);
+	MU_RUN_TEST(each_limit_mode_paints_only_the_permitted_surface_of_a_large_box);
+	MU_RUN_TEST(glancing_cutoff_a_face_seen_at_85_degrees_takes_nothing_at_60_it_does);
+	MU_RUN_TEST(every_pen_tool_in_3d_changes_only_the_face_and_undoes_byte_for_byte);
+	MU_RUN_TEST(an_ink_of_each_class_in_3d_changes_only_the_face_and_undoes_byte_for_byte);
 	MU_RUN_TEST(objpaint_3d_stroke_round_trips_through_export);
 	MU_RUN_TEST(objpaint_refused_click_on_another_texture_offers_to_switch_frames);
 }
