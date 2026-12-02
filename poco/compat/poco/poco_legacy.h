@@ -173,9 +173,11 @@ typedef struct pocorex {
 
 typedef Pocorex* (*Poco_rexlib_get_func)(void);
 
+/* rexlib_header is static: a module is found through poco_rexlib_get alone,
+ * and two copies of one module loaded at once must not both define it. */
 #define Setup_Pocorex(init, cleanup, libname, libprotos)                         \
 	static char _l_name[] = libname;                                             \
-	Pocorex rexlib_header = {                                                    \
+	static Pocorex rexlib_header = {                                             \
 		{POCOREX_VERSION, init, cleanup, _l_name},                               \
 		{NULL, _l_name, libprotos, (sizeof(libprotos) / sizeof(libprotos[0]))}}; \
 	POCO_EXPORT Pocorex* poco_rexlib_get(void)                                   \
