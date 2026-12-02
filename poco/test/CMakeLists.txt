@@ -928,6 +928,14 @@ target_link_libraries(poco_runtime_error_report PRIVATE Poco::poco)
 add_test(NAME poco_runtime_error_report COMMAND $<TARGET_FILE:poco_runtime_error_report>)
 set_tests_properties(poco_runtime_error_report PROPERTIES TIMEOUT 10)
 
+# An error a library routine detects is named from the table of the library
+# that detected it: Poco's standard library's codes from Poco's, a host
+# routine's from the host's get_errtext.
+add_executable(poco_library_error_domain library_error_domain/library_error_domain.c)
+target_link_libraries(poco_library_error_domain PRIVATE Poco::poco)
+add_test(NAME poco_library_error_domain COMMAND $<TARGET_FILE:poco_library_error_domain>)
+set_tests_properties(poco_library_error_domain PROPERTIES TIMEOUT 10)
+
 # A '#pragma poco native' declaration compiles to a native frame with no
 # address, so a program can be built without the host that provides the
 # function and resolved by name -- or refused -- when it is loaded.
