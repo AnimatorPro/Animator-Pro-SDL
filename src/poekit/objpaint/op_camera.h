@@ -9,10 +9,17 @@
  * azimuth 45, elevation 22.5 and a vertical field of view of 45 by default.
  * Elevation stays inside +-89, so the view direction is never parallel to up.
  *
- * - Orbit: azimuth -= dx * 0.5, elevation += dy * 0.5, clamped; incremental.
+ * Boomer's rates are per pixel of its 900-pixel-high window; here they are
+ * scaled by k = 900 / h for a view h pixels high, so a drag across the view
+ * moves the camera as much as a drag across Boomer's window does.
+ *
+ * - Orbit: azimuth -= dx * 0.5 k, elevation += dy * 0.5 k, clamped;
+ *   incremental.
  * - Pan: target (and so the eye) = start + right * (-dx * s) + up * (dy * s),
- *   s = distance * 0.001, dx, dy from the drag's start.
- * - Dolly: distance = start - dx * start * 0.01, X only, from the drag's
+ *   s = 2 distance tan(vfov / 2) / h, dx, dy from the drag's start: the point
+ *   under the cursor at the target's depth stays under it (Boomer's
+ *   distance * 0.001 is this for its window).
+ * - Dolly: distance = start - dx * start * 0.01 k, X only, from the drag's
  *   start, clamped to 0.02 R .. 50 R (R the scene radius); the range is
  *   widened to take in the distance the drag started at, so a drag never
  *   jumps.
@@ -23,8 +30,9 @@
  * framed stays clear of the near plane.
  *
  * Near and far are fitted to the scene sphere (centre C, radius R) on every
- * projection: with d the eye's distance from C, near = max(d - R, 0.01 R),
- * far = d + R.  When the camera looks at C, d is its distance.
+ * projection: with d the depth of C along the view direction,
+ * near = max(d - R, 0.01 R), far = max(d + R, 2 near).  The depth, not the
+ * distance: after a pan C is off-axis and further away than it is deep.
  *
  * "Up Axis Y" is a model rotation, (x, y, z) -> (x, -z, y), applied before
  * the camera; the camera itself does not change.  Bounds handed to the
@@ -52,8 +60,8 @@
 #define OP_CAM_VFOV 45.0
 #define OP_CAM_MAX_ELEVATION 89.0
 #define OP_CAM_ORBIT_DEG_PER_PIXEL 0.5
-#define OP_CAM_PAN_PER_PIXEL 0.001  /* times the distance */
 #define OP_CAM_DOLLY_PER_PIXEL 0.01 /* times the start distance */
+#define OP_CAM_REF_VIEW_H 900       /* the view height Boomer's rates are for */
 #define OP_CAM_MIN_DIST 0.02        /* times the scene radius */
 #define OP_CAM_MAX_DIST 50.0
 #define OP_CAM_NEAR_MIN 0.01 /* times the scene radius */
@@ -75,6 +83,7 @@ typedef struct OpCamera {
 	int start_x, start_y, last_x, last_y;
 	double start_target[3], start_distance;
 	double scene_r; /* the scene radius the dolly is clamped by */
+	int view_h;     /* the view's height in pixels, for the rates */
 } OpCamera;
 
 /* Defaults: target at the origin, distance 1, Boomer's angles, unplaced. */
@@ -99,10 +108,10 @@ bool op_camera_box_sphere(OpVec3 bmin, OpVec3 bmax, bool up_y, OpSphere* s);
 bool op_camera_frame(OpCamera* c, const OpSphere* s, double scene_r, int w, int h);
 
 /* The drag: begin with the scene radius (for the dolly; the distance
- * stands in for one that is not positive and finite), drag to view or
- * screen point x, y; end.  A drag with none begun does nothing; an unknown
+ * stands in for one that is not positive and finite) and the view's height
+ * in pixels (900 if not positive), drag to view or screen point x, y; end.  A drag with none begun does nothing; an unknown
  * nav begins nothing. */
-void op_camera_nav_begin(OpCamera* c, int nav, int x, int y, double scene_r);
+void op_camera_nav_begin(OpCamera* c, int nav, int x, int y, double scene_r, int view_h);
 void op_camera_nav_drag(OpCamera* c, int x, int y);
 void op_camera_nav_end(OpCamera* c);
 

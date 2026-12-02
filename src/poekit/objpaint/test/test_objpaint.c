@@ -255,17 +255,18 @@ MU_TEST(camera_builtins_frame_and_navigate_the_proxy_view_camera)
 	frame(SMODE_VIEW_PROXY, 1, 0);
 	mu_check(v->camera.distance == placed_dist);
 
-	/* orbit through the builtins */
+	/* orbit through the builtins, at the view's height: 100 pixels make
+	 * Boomer's half degree 4.5, so 20 pixels turn 90 */
 	nav_begin(SMODE_VIEW_PROXY, OBJ_NAV_ORBIT, 10, 10);
 	nav_drag(30, 10);
-	mu_check(fabs(v->camera.azimuth - 35.0) < 1e-12);
+	mu_check(fabs(v->camera.azimuth + 45.0) < 1e-12);
 	nav_end();
 	nav_drag(50, 10);
-	mu_check(fabs(v->camera.azimuth - 35.0) < 1e-12);
+	mu_check(fabs(v->camera.azimuth + 45.0) < 1e-12);
 	/* the texture view has no camera */
 	nav_begin(SMODE_VIEW_TEXTURE, OBJ_NAV_ORBIT, 10, 10);
 	nav_drag(50, 10);
-	mu_check(fabs(v->camera.azimuth - 35.0) < 1e-12);
+	mu_check(fabs(v->camera.azimuth + 45.0) < 1e-12);
 	/* dolly clamps to 0.02 R of the model's sphere */
 	nav_begin(SMODE_VIEW_PROXY, OBJ_NAV_DOLLY, 0, 0);
 	nav_drag(1000, 0);
@@ -280,7 +281,7 @@ MU_TEST(camera_builtins_frame_and_navigate_the_proxy_view_camera)
 	mu_assert_int_eq(Success, set_state(buf));
 	mu_check(v->camera.placed);
 	mu_check(fabs(v->camera.distance - 0.02 * s.r) < 1e-12);
-	mu_check(fabs(v->camera.azimuth - 35.0) < 1e-12);
+	mu_check(fabs(v->camera.azimuth + 45.0) < 1e-12);
 
 	m->tri_count = 0;
 }

@@ -752,12 +752,14 @@ static void obj_frame(int view, int kind, int ix)
 static void obj_nav_begin(int view, int nav, int x, int y)
 {
 	OpSphere scene;
+	int w, h;
 
 	if (view != SMODE_VIEW_PROXY) {
 		return;
 	}
 	scene_sphere(&scene);
-	op_camera_nav_begin(&op_mod.view.camera, nav, x, y, scene.r);
+	view_size(view, &w, &h);
+	op_camera_nav_begin(&op_mod.view.camera, nav, x, y, scene.r, h);
 }
 
 /* void ObjNavDrag(int x, int y);  Nothing without ObjNavBegin. */

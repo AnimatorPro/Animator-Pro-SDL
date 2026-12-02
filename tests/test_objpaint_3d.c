@@ -1466,6 +1466,7 @@ static struct {
 	char status[4][256];
 	char state[2][512];
 	uint32_t px_top[8];
+	int view_h;
 } sp;
 
 static bool sp_open(PocoActivation* activation, int session)
@@ -1562,6 +1563,7 @@ static void body_nav(PocoActivation* activation, int session)
 	}
 	cx = p->width / 2;
 	cy = p->height / 2;
+	sp.view_h = p->height;
 	sp.cam[0] = sp_camera(); /* framed on entering the 3D view */
 	/* Alt: orbit */
 	sp.ok[0] = sp_drag(SMODE_VIEW_PROXY, cx, cy, 20, 10, SMODE_ALT);
@@ -1570,10 +1572,10 @@ static void body_nav(PocoActivation* activation, int session)
 	sp.ok[1] = sp_drag(SMODE_VIEW_PROXY, cx, cy, 20, 10, SMODE_ALT | SMODE_SHIFT);
 	sp.cam[2] = sp_camera();
 	/* Alt+Ctrl: dolly, right is closer */
-	sp.ok[2] = sp_drag(SMODE_VIEW_PROXY, cx, cy, 20, 10, SMODE_ALT | SMODE_CTRL);
+	sp.ok[2] = sp_drag(SMODE_VIEW_PROXY, cx, cy, 2, 1, SMODE_ALT | SMODE_CTRL);
 	sp.cam[3] = sp_camera();
 	/* all three held: Ctrl+Alt comes first, a dolly */
-	sp.ok[3] = sp_drag(SMODE_VIEW_PROXY, cx, cy, 20, 10, SMODE_ALT | SMODE_CTRL | SMODE_SHIFT);
+	sp.ok[3] = sp_drag(SMODE_VIEW_PROXY, cx, cy, 2, 1, SMODE_ALT | SMODE_CTRL | SMODE_SHIFT);
 	sp.cam[4] = sp_camera();
 	/* no Alt: no navigation */
 	sp.ok[4] = sp_drag(SMODE_VIEW_PROXY, cx, cy, 20, 10, 0);
@@ -1584,6 +1586,7 @@ static void body_nav(PocoActivation* activation, int session)
 MU_TEST(objpaint_alt_drag_orbits_shift_pans_ctrl_dollies_with_boomer_precedence)
 {
 	const Sp_camera* c;
+	double k;
 
 	mu_check(sp_begin());
 	memset(&sp, 0, sizeof(sp));
@@ -1592,25 +1595,28 @@ MU_TEST(objpaint_alt_drag_orbits_shift_pans_ctrl_dollies_with_boomer_precedence)
 	mu_assert_int_eq(Success, sp.begin[0]);
 	c = sp.cam;
 	mu_check(c[0].ok);
-	/* orbit: 0.5 degrees a pixel, the target and distance kept */
+	mu_check(sp.view_h > 0);
+	/* Boomer's rates are per pixel of its 900-pixel window: scaled to the view */
+	k = 900.0 / sp.view_h;
+	/* orbit: 0.5 k degrees a pixel, the target and distance kept */
 	mu_check(sp.ok[0]);
 	mu_check(c[1].ok);
-	mu_check(near(c[1].az, c[0].az - 10.0));
-	mu_check(near(c[1].el, c[0].el + 5.0));
+	mu_check(near(c[1].az, c[0].az - 20 * 0.5 * k));
+	mu_check(near(c[1].el, c[0].el + 10 * 0.5 * k));
 	mu_check(near(c[1].dist, c[0].dist) && near(c[1].tx, c[0].tx) && near(c[1].ty, c[0].ty) &&
 			 near(c[1].tz, c[0].tz));
 	/* pan: the target moves, nothing else */
 	mu_check(sp.ok[1]);
 	mu_check(!near(c[2].tx, c[1].tx) || !near(c[2].ty, c[1].ty) || !near(c[2].tz, c[1].tz));
 	mu_check(near(c[2].dist, c[1].dist) && near(c[2].az, c[1].az) && near(c[2].el, c[1].el));
-	/* dolly: closer by 20 % for 20 pixels right, nothing else */
+	/* dolly: closer by 1 k % a pixel right, nothing else */
 	mu_check(sp.ok[2]);
-	mu_check(near(c[3].dist, c[2].dist * 0.8));
+	mu_check(near(c[3].dist, c[2].dist * (1.0 - 2 * 0.01 * k)));
 	mu_check(near(c[3].tx, c[2].tx) && near(c[3].ty, c[2].ty) && near(c[3].tz, c[2].tz) &&
 			 near(c[3].az, c[2].az) && near(c[3].el, c[2].el));
 	/* Ctrl+Shift+Alt dollies */
 	mu_check(sp.ok[3]);
-	mu_check(near(c[4].dist, c[3].dist * 0.8));
+	mu_check(near(c[4].dist, c[3].dist * (1.0 - 2 * 0.01 * k)));
 	mu_check(near(c[4].tx, c[3].tx) && near(c[4].ty, c[3].ty) && near(c[4].tz, c[3].tz) &&
 			 near(c[4].az, c[3].az) && near(c[4].el, c[3].el));
 	/* a plain pen-down is not the script's */

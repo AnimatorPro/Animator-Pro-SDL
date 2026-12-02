@@ -116,7 +116,7 @@ MU_TEST(camera_orbit_half_degree_per_pixel_and_elevation_clamps_at_89)
 	op_camera_nav_drag(&cam, 50, 50);
 	mu_check(cam.azimuth == 45.0 && cam.elevation == 22.5);
 
-	op_camera_nav_begin(&cam, OBJ_NAV_ORBIT, 100, 100, 1.0);
+	op_camera_nav_begin(&cam, OBJ_NAV_ORBIT, 100, 100, 1.0, OP_CAM_REF_VIEW_H);
 	mu_assert_int_eq(OBJ_NAV_ORBIT, cam.nav);
 	op_camera_nav_drag(&cam, 110, 100);
 	mu_check(near_eq(cam.azimuth, 40.0, TOL));
@@ -148,46 +148,101 @@ MU_TEST(camera_orbit_half_degree_per_pixel_and_elevation_clamps_at_89)
 	mu_check(cam.elevation == -89.0);
 
 	/* an unknown nav begins nothing */
-	op_camera_nav_begin(&cam, 7, 0, 0, 1.0);
+	op_camera_nav_begin(&cam, 7, 0, 0, 1.0, OP_CAM_REF_VIEW_H);
 	mu_assert_int_eq(OP_NAV_NONE, cam.nav);
+}
+
+MU_TEST(camera_rates_scale_with_the_view_height)
+{
+	/* a view a fifth of Boomer's 900 turns five times as far per pixel */
+	op_camera_nav_begin(&cam, OBJ_NAV_ORBIT, 0, 0, 1.0, 180);
+	op_camera_nav_drag(&cam, 2, 2);
+	mu_check(near_eq(cam.azimuth, 40.0, TOL));
+	mu_check(near_eq(cam.elevation, 27.5, TOL));
+	op_camera_nav_end(&cam);
+
+	place(0, 0, 0, 100, 45, 22.5);
+	op_camera_nav_begin(&cam, OBJ_NAV_DOLLY, 0, 0, 10.0, 180);
+	op_camera_nav_drag(&cam, 2, 0);
+	mu_check(near_eq(cam.distance, 90.0, TOL));
+	op_camera_nav_end(&cam);
+
+	/* no height: Boomer's rates */
+	place(0, 0, 0, 100, 45, 22.5);
+	op_camera_nav_begin(&cam, OBJ_NAV_ORBIT, 0, 0, 1.0, 0);
+	op_camera_nav_drag(&cam, 10, 0);
+	mu_check(near_eq(cam.azimuth, 40.0, TOL));
+	op_camera_nav_end(&cam);
+}
+
+/* Screen x, y of a world point in a w x h view. */
+static void screen_of(const float mvp[16], const double p[3], int w, int h, double* sx, double* sy)
+{
+	double c[4];
+
+	xform(mvp, p[0], p[1], p[2], c);
+	*sx = (c[0] / c[3] + 1.0) * 0.5 * w;
+	*sy = (1.0 - c[1] / c[3]) * 0.5 * h;
+}
+
+MU_TEST(camera_pan_keeps_the_point_under_the_cursor)
+{
+	OpSphere scene = sphere(0, 0, 0, 1);
+	double p[3], x0, y0, x1, y1;
+	float mvp[16];
+	int w = 320, h = 170;
+
+	place(0.3, -0.2, 0.1, 7, 30, 15);
+	memcpy(p, cam.target, sizeof(p));
+	op_camera_mvp(&cam, &scene, false, w, h, mvp);
+	screen_of(mvp, p, w, h, &x0, &y0);
+	op_camera_nav_begin(&cam, OBJ_NAV_PAN, 100, 100, 1.0, h);
+	op_camera_nav_drag(&cam, 117, 91);
+	op_camera_mvp(&cam, &scene, false, w, h, mvp);
+	screen_of(mvp, p, w, h, &x1, &y1);
+	mu_check(near_eq(x1 - x0, 17.0, 1e-4));
+	mu_check(near_eq(y1 - y0, -9.0, 1e-4));
+	op_camera_nav_end(&cam);
 }
 
 MU_TEST(camera_pan_scales_with_distance_and_is_measured_from_drag_start)
 {
 	double f[3], rt[3], up[3], eye0[3], eye[3];
+	/* a pixel is the view's height at the target over its pixels */
+	double s = 2.0 * 100.0 * tan(RAD(22.5)) / 200.0;
 	int i;
 
 	place(1, 2, 3, 100, 45, 22.5);
 	op_camera_basis(&cam, f, rt, up);
 	op_camera_eye(&cam, eye0);
-	op_camera_nav_begin(&cam, OBJ_NAV_PAN, 10, 10, 1.0);
-	op_camera_nav_drag(&cam, 20, 10); /* dx 10: right * -10 * 0.1 */
+	op_camera_nav_begin(&cam, OBJ_NAV_PAN, 10, 10, 1.0, 200);
+	op_camera_nav_drag(&cam, 20, 10); /* dx 10: right * -10 s */
 	for (i = 0; i < 3; i++) {
-		mu_check(near_eq(cam.target[i], (i + 1) - rt[i] * 1.0, TOL));
+		mu_check(near_eq(cam.target[i], (i + 1) - rt[i] * 10 * s, TOL));
 	}
 	/* from the start, not incremental */
 	op_camera_nav_drag(&cam, 20, 10);
 	for (i = 0; i < 3; i++) {
-		mu_check(near_eq(cam.target[i], (i + 1) - rt[i] * 1.0, TOL));
+		mu_check(near_eq(cam.target[i], (i + 1) - rt[i] * 10 * s, TOL));
 	}
-	op_camera_nav_drag(&cam, 10, 30); /* dy 20: up * 20 * 0.1 */
+	op_camera_nav_drag(&cam, 10, 30); /* dy 20: up * 20 s */
 	for (i = 0; i < 3; i++) {
-		mu_check(near_eq(cam.target[i], (i + 1) + up[i] * 2.0, TOL));
+		mu_check(near_eq(cam.target[i], (i + 1) + up[i] * 20 * s, TOL));
 	}
 	/* the eye moves with the target; angles and distance stay */
 	op_camera_eye(&cam, eye);
 	for (i = 0; i < 3; i++) {
-		mu_check(near_eq(eye[i] - eye0[i], up[i] * 2.0, 1e-9));
+		mu_check(near_eq(eye[i] - eye0[i], up[i] * 20 * s, 1e-9));
 	}
 	mu_check(cam.azimuth == 45.0 && cam.elevation == 22.5 && cam.distance == 100.0);
 	op_camera_nav_end(&cam);
 
 	/* twice the distance, twice the step */
 	place(0, 0, 0, 200, 45, 22.5);
-	op_camera_nav_begin(&cam, OBJ_NAV_PAN, 0, 0, 1.0);
+	op_camera_nav_begin(&cam, OBJ_NAV_PAN, 0, 0, 1.0, 200);
 	op_camera_nav_drag(&cam, 10, 0);
 	for (i = 0; i < 3; i++) {
-		mu_check(near_eq(cam.target[i], -rt[i] * 2.0, TOL));
+		mu_check(near_eq(cam.target[i], -rt[i] * 20 * s, TOL));
 	}
 	op_camera_nav_end(&cam);
 }
@@ -195,7 +250,7 @@ MU_TEST(camera_pan_scales_with_distance_and_is_measured_from_drag_start)
 MU_TEST(camera_dolly_one_percent_of_start_distance_per_pixel_and_clamps)
 {
 	place(0, 0, 0, 100, 45, 22.5);
-	op_camera_nav_begin(&cam, OBJ_NAV_DOLLY, 0, 0, 10.0);
+	op_camera_nav_begin(&cam, OBJ_NAV_DOLLY, 0, 0, 10.0, OP_CAM_REF_VIEW_H);
 	op_camera_nav_drag(&cam, 10, 0);
 	mu_check(near_eq(cam.distance, 90.0, TOL));
 	op_camera_nav_drag(&cam, 10, 77); /* Y is ignored, and from the start */
@@ -215,7 +270,7 @@ MU_TEST(camera_dolly_one_percent_of_start_distance_per_pixel_and_clamps)
 
 	/* a camera already beyond the range does not jump when a dolly begins */
 	place(0, 0, 0, 1000, 45, 22.5);
-	op_camera_nav_begin(&cam, OBJ_NAV_DOLLY, 0, 0, 10.0);
+	op_camera_nav_begin(&cam, OBJ_NAV_DOLLY, 0, 0, 10.0, OP_CAM_REF_VIEW_H);
 	op_camera_nav_drag(&cam, 0, 0);
 	mu_check(cam.distance == 1000.0);
 	op_camera_nav_drag(&cam, 10, 0);
@@ -223,7 +278,7 @@ MU_TEST(camera_dolly_one_percent_of_start_distance_per_pixel_and_clamps)
 	op_camera_nav_end(&cam);
 
 	/* no scene radius to speak of: the distance stays positive */
-	op_camera_nav_begin(&cam, OBJ_NAV_DOLLY, 0, 0, 0.0);
+	op_camera_nav_begin(&cam, OBJ_NAV_DOLLY, 0, 0, 0.0, OP_CAM_REF_VIEW_H);
 	op_camera_nav_drag(&cam, 1000, 0);
 	mu_check(cam.distance > 0 && isfinite(cam.distance));
 	op_camera_nav_end(&cam);
@@ -283,7 +338,7 @@ MU_TEST(camera_frame_fits_bounding_sphere_in_both_fovs_and_keeps_orientation)
 
 	/* a drag in progress carries on from the framed camera */
 	place(0, 0, 0, 50, 30, 10);
-	op_camera_nav_begin(&cam, OBJ_NAV_DOLLY, 0, 0, s.r);
+	op_camera_nav_begin(&cam, OBJ_NAV_DOLLY, 0, 0, s.r, OP_CAM_REF_VIEW_H);
 	op_camera_nav_drag(&cam, 10, 0);
 	mu_check(op_camera_frame(&cam, &s, s.r, 100, 100));
 	op_camera_nav_drag(&cam, 10, 0);
@@ -362,11 +417,21 @@ MU_TEST(camera_near_far_follow_the_scene_sphere)
 	mu_check(near_eq(n, 0.1, 1e-9));
 	mu_check(near_eq(f, 15, 1e-9));
 
-	/* panned off centre: the eye's distance from the centre counts */
-	place(1, 2, 3 + 10, 30, 0, 0); /* eye at (31, 2, 13): 10 above the centre's level */
+	/* panned off centre: the centre's depth along the view counts, not its
+	 * distance (which would put near in front of the scene's nearest point) */
+	place(1, 2, 3 + 10, 30, 0, 0); /* eye at (31, 2, 13) looking along -x */
 	op_camera_clip(&cam, &scene, &n, &f);
-	mu_check(near_eq(n, sqrt(1000.0) - 10, 1e-9));
-	mu_check(near_eq(f, sqrt(1000.0) + 10, 1e-9));
+	mu_check(near_eq(n, 20, 1e-9));
+	mu_check(near_eq(f, 40, 1e-9));
+	place(1, 2 + 25, 3, 30, 0, 0); /* far off to the side */
+	op_camera_clip(&cam, &scene, &n, &f);
+	mu_check(near_eq(n, 20, 1e-9));
+	mu_check(near_eq(f, 40, 1e-9));
+
+	/* the scene behind the eye: still a valid pair */
+	place(1 - 50, 2, 3, 30, 0, 0); /* eye at (-19, 2, 3) looking along -x */
+	op_camera_clip(&cam, &scene, &n, &f);
+	mu_check(n > 0 && f > n);
 
 	/* and the projection uses them: points at near and far along the view
 	 * axis land on z/w = -1 and +1 */
@@ -527,6 +592,8 @@ MU_TEST_SUITE(camera_suite)
 	MU_RUN_TEST(camera_eye_position_matches_boomer_spherical_formula);
 	MU_RUN_TEST(camera_orbit_half_degree_per_pixel_and_elevation_clamps_at_89);
 	MU_RUN_TEST(camera_pan_scales_with_distance_and_is_measured_from_drag_start);
+	MU_RUN_TEST(camera_rates_scale_with_the_view_height);
+	MU_RUN_TEST(camera_pan_keeps_the_point_under_the_cursor);
 	MU_RUN_TEST(camera_dolly_one_percent_of_start_distance_per_pixel_and_clamps);
 	MU_RUN_TEST(camera_frame_fits_bounding_sphere_in_both_fovs_and_keeps_orientation);
 	MU_RUN_TEST(camera_frame_of_a_flat_part_does_not_divide_by_zero);

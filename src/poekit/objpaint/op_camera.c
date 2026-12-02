@@ -199,7 +199,7 @@ bool op_camera_frame(OpCamera* c, const OpSphere* s, double scene_r, int w, int 
  * Navigation
  *--------------------------------------------------------------------------*/
 
-void op_camera_nav_begin(OpCamera* c, int nav, int x, int y, double scene_r)
+void op_camera_nav_begin(OpCamera* c, int nav, int x, int y, double scene_r, int view_h)
 {
 	if (nav != OBJ_NAV_ORBIT && nav != OBJ_NAV_PAN && nav != OBJ_NAV_DOLLY) {
 		c->nav = OP_NAV_NONE;
@@ -212,6 +212,15 @@ void op_camera_nav_begin(OpCamera* c, int nav, int x, int y, double scene_r)
 	c->start_distance = c->distance;
 	/* with no scene to measure, the dolly's range is about where it starts */
 	c->scene_r = (scene_r > 0.0 && isfinite(scene_r)) ? scene_r : c->distance;
+	c->view_h = view_h > 0 ? view_h : OP_CAM_REF_VIEW_H;
+}
+
+/* Boomer's per-pixel rates are for its 900-pixel window; a view of h pixels
+ * scales them by 900 / h, so a drag across the view turns, pans or dollies
+ * as much as one across Boomer's. */
+static double pixel_scale(const OpCamera* c)
+{
+	return (double)OP_CAM_REF_VIEW_H / (double)(c->view_h > 0 ? c->view_h : OP_CAM_REF_VIEW_H);
 }
 
 void op_camera_nav_drag(OpCamera* c, int x, int y)
@@ -219,12 +228,13 @@ void op_camera_nav_drag(OpCamera* c, int x, int y)
 	/* in double: a delta of two ints does not overflow */
 	double dx = (double)x - (double)c->start_x;
 	double dy = (double)y - (double)c->start_y;
+	double deg = OP_CAM_ORBIT_DEG_PER_PIXEL * pixel_scale(c);
 
 	switch (c->nav) {
 		case OBJ_NAV_ORBIT: {
 			double ix = (double)x - (double)c->last_x;
 			double iy = (double)y - (double)c->last_y;
-			double az = c->azimuth - ix * OP_CAM_ORBIT_DEG_PER_PIXEL;
+			double az = c->azimuth - ix * deg;
 
 			/* fmod is exact: wrapping keeps a long spin's precision */
 			az = fmod(az, 360.0);
@@ -234,11 +244,14 @@ void op_camera_nav_drag(OpCamera* c, int x, int y)
 				az += 360.0;
 			}
 			c->azimuth = az;
-			c->elevation = clamp_elevation(c->elevation + iy * OP_CAM_ORBIT_DEG_PER_PIXEL);
+			c->elevation = clamp_elevation(c->elevation + iy * deg);
 			break;
 		}
 		case OBJ_NAV_PAN: {
-			double f[3], r[3], u[3], s = c->distance * OP_CAM_PAN_PER_PIXEL;
+			/* one pixel is the view's height at the target over its pixels,
+			 * so the point under the cursor at the target's depth follows it */
+			double f[3], r[3], u[3];
+			double s = 2.0 * c->distance * tan(rad(c->vfov) * 0.5) / (double)c->view_h;
 			int i;
 
 			op_camera_basis(c, f, r, u);
@@ -250,7 +263,7 @@ void op_camera_nav_drag(OpCamera* c, int x, int y)
 		case OBJ_NAV_DOLLY: {
 			double start = c->start_distance;
 			double lo = OP_CAM_MIN_DIST * c->scene_r, hi = OP_CAM_MAX_DIST * c->scene_r;
-			double d = start - dx * (start * OP_CAM_DOLLY_PER_PIXEL);
+			double d = start - dx * (start * OP_CAM_DOLLY_PER_PIXEL * pixel_scale(c));
 
 			/* the range takes in where the drag began, so it never jumps */
 			if (start < lo) {
@@ -281,17 +294,25 @@ void op_camera_nav_end(OpCamera* c)
 
 void op_camera_clip(const OpCamera* c, const OpSphere* scene, double* near_d, double* far_d)
 {
-	double eye[3], d, r = scene->r;
+	double eye[3], f[3], r[3], u[3], depth, sr = scene->r;
+	int i;
 
+	/* the planes are square to the view: what matters is the centre's
+	 * depth along forward, not its distance, which is larger off-axis */
 	op_camera_eye(c, eye);
-	d = sqrt((eye[0] - scene->c[0]) * (eye[0] - scene->c[0]) +
-			 (eye[1] - scene->c[1]) * (eye[1] - scene->c[1]) +
-			 (eye[2] - scene->c[2]) * (eye[2] - scene->c[2]));
-	*near_d = d - r;
-	if (*near_d < OP_CAM_NEAR_MIN * r) {
-		*near_d = OP_CAM_NEAR_MIN * r;
+	op_camera_basis(c, f, r, u);
+	depth = 0.0;
+	for (i = 0; i < 3; i++) {
+		depth += (scene->c[i] - eye[i]) * f[i];
 	}
-	*far_d = d + r;
+	*near_d = depth - sr;
+	if (*near_d < OP_CAM_NEAR_MIN * sr) {
+		*near_d = OP_CAM_NEAR_MIN * sr;
+	}
+	*far_d = depth + sr;
+	if (*far_d < *near_d * 2.0) {
+		*far_d = *near_d * 2.0; /* the scene is behind the eye: any valid pair */
+	}
 }
 
 /* a * b, 4 x 4 column-major */
