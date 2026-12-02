@@ -928,6 +928,14 @@ target_link_libraries(poco_runtime_error_report PRIVATE Poco::poco)
 add_test(NAME poco_runtime_error_report COMMAND $<TARGET_FILE:poco_runtime_error_report>)
 set_tests_properties(poco_runtime_error_report PROPERTIES TIMEOUT 10)
 
+# The compiler's arena and struct caches hand out blocks aligned for any of
+# Poco's types, and freeing one reads its own tag.
+add_executable(poco_arena_alignment arena_alignment/arena_alignment.c)
+target_include_directories(poco_arena_alignment PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src")
+target_link_libraries(poco_arena_alignment PRIVATE Poco::poco poco_ffi)
+add_test(NAME poco_arena_alignment COMMAND $<TARGET_FILE:poco_arena_alignment>)
+set_tests_properties(poco_arena_alignment PROPERTIES TIMEOUT 10)
+
 # An error a library routine detects is named from the table of the library
 # that detected it: Poco's standard library's codes from Poco's, a host
 # routine's from the host's get_errtext.
