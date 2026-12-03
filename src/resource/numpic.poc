@@ -75,6 +75,51 @@ char *start_of_final_digits(char *pt)
 	return pt;
 }
 
+char *name_part(char *path)
+/***********************************************************************
+ * Return pointer to the name in a path: what follows the last
+ * directory or device separator.  Any length is fine.
+ ***********************************************************************/
+{
+	char *name = path;
+	char c;
+
+	while ((c = *path++) != '\0') {
+		if (c == '/' || c == '\\' || c == ':')
+			name = path;
+	}
+	return name;
+}
+
+char *suffix_part(char *name)
+/***********************************************************************
+ * Return pointer to the suffix of a name (from its first dot), or to
+ * the name's terminating 0 if it has none.
+ ***********************************************************************/
+{
+	char *dot;
+
+	if ((dot = strchr(name, '.')) != NULL)
+		return dot;
+	return name + strlen(name);
+}
+
+Boolean split_numbered(char *path, char *file)
+/***********************************************************************
+ * Copy the name of path, without its suffix, into file (PATH_SIZE).
+ * Return FALSE if the path is too long to hold.
+ ***********************************************************************/
+{
+	char *name;
+
+	if (strlen(path) >= PATH_SIZE)
+		return FALSE;
+	name = name_part(path);
+	strcpy(file, name);
+	file[suffix_part(name) - name] = '\0';
+	return TRUE;
+}
+
 
 int get_num_name(char *name)
 /***********************************************************************
@@ -83,13 +128,15 @@ int get_num_name(char *name)
  ***********************************************************************/
 {
 	char *pt;
-	char dev[4],dir[70],file[10],suff[5];
+	char file[PATH_SIZE];
 
 	if (name == NULL || *name == '\0')
 		return(-1);
 
-	fnsplit(name,dev,dir,file,suff);
-	if ((pt = start_of_final_digits(file)) == file)
+	if (!split_numbered(name, file))
+		return(-1);
+	pt = start_of_final_digits(file);
+	if (*pt == '\0')
 		return(-1);
 	return(atoi(pt));
 }
@@ -101,7 +148,7 @@ int count_digits(int num)
 {
 	int digits = 1;
 
-	while (num > 10) {
+	while (num >= 10) {
 		++digits;
 		num /= 10;
 	}
@@ -112,19 +159,22 @@ void make_num_name(char *buf, char *name, int num, int digits)
 /***********************************************************************
  * Given a full file name (device, path, file, suffix), a number,
  * and a minimum count of digits,  make a name with the number
- * embedded in the last parts of the 'file' portion of the name.
+ * in place of any number already ending the 'file' portion of the
+ * name.  The whole name is kept, however long.  buf is left empty
+ * if the result would not fit in PATH_SIZE.
  * Parameters:
- *		char *buf;		where to put the numbered name
+ *		char *buf;		where to put the numbered name (PATH_SIZE)
  *		char *name; 	the original name.
  *		int  num;		the number.
  *		int  digits;	minimum amount of digits to use.
  * Example:
  *		make_num_name(buf, "c:\pics\sample.gif", 16, 3)
- * leaves "c:\pics\sampl016.gif" in buf.
+ * leaves "c:\pics\sample016.gif" in buf.
  ***********************************************************************/
 {
-	char dev[4],dir[70],file[10],suff[5];
-	char nfile[10];
+	char file[PATH_SIZE];
+	char *suff;
+	int  dirlen;
 	int  diglen;
 	char *pt;
 
@@ -134,19 +184,25 @@ void make_num_name(char *buf, char *name, int num, int digits)
 		return;
 	}
 
-	fnsplit(name,dev,dir,file,suff);	// split file into component parts
+	if (!split_numbered(name, file)) {	// file is the name less suffix
+		*buf = '\0';
+		return;
+	}
+	dirlen = name_part(name) - name;	// device and directory length
+	suff = suffix_part(name_part(name));
 	if (count_digits(num)>digits)		// if number too big override digits
 		digits = count_digits(num);
 	pt = start_of_final_digits(file);
-	diglen = strlen(pt);		// find out how many digits already in file name
-	if (diglen < digits) {		// if less than needed truncate file name
-		file[8-digits] = 0;
+	diglen = strlen(pt);		// keep as many digits as the name had
+	if (diglen < digits)
 		diglen = digits;
-	} else {				   // Otherwise truncate at first digit
-		*pt = 0;
+	*pt = 0;					// drop the old number
+	if (dirlen + strlen(file) + diglen + strlen(suff) >= PATH_SIZE) {
+		*buf = '\0';
+		return;
 	}
-	sprintf(nfile,"%s%0*d", file, diglen, num);
-	fnmerge(buf,dev,dir,nfile,suff);
+	strncpy(buf, name, dirlen);
+	sprintf(buf + dirlen, "%s%0*d%s", file, diglen, num, suff);
 }
 
 ErrCode set_up_for_output(char *name)
@@ -389,21 +445,25 @@ void load_dir(char *base_name)
  * Load a whole directory into flic.
  ***********************************************************************/
 {
-	char dev[4],dir[70],file[10],suff[5];
-	char wild[10];
-	char old_dir[80];
+	char wild[PATH_SIZE];
+	char old_dir[PATH_SIZE];
 	char **file_list;
 	int file_count;
+	char *name;
+	ErrCode err;
 
 	if (base_name == NULL || *base_name == '\0')
 		return;
 
-	fnsplit(base_name, dev, dir, file, suff);
-	fnmerge(base_name, dev, dir, "", "");
+	name = name_part(base_name);
+	sprintf(wild, "*%s", suffix_part(name));
+	*name = '\0';
 	/* base name is now dir only. */
 	GetDir(old_dir);
-	SetDir(base_name);
-	sprintf(wild, "*%s", suff);
+	if (*base_name != '\0' && Success > (err = SetDir(base_name))) {
+		Qerror(err, "Can't open directory %s", base_name);
+		return;
+	}
 	if ((file_count = DirList(&file_list, wild, FALSE)) > 0)
 	{
 		load_pic_list(file_list, file_count);
@@ -516,6 +576,7 @@ Boolean do_one_set(char *base_name)
 }
 
 
+#ifndef NUMPIC_NO_MAIN	/* tests include this file for its functions */
 void main(void)
 /***********************************************************************
  * Call menu routine above until Exit/Cancel.
@@ -530,3 +591,4 @@ void main(void)
 
 	GlobalVarSet("numpic_lastpath",last_path);
 }
+#endif /* NUMPIC_NO_MAIN */

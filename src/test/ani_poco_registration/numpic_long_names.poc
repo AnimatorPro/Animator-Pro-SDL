@@ -1,0 +1,62 @@
+/*
+ * Runs numpic.poc's numbering functions headless.  Numbered names keep the
+ * whole base name and suffix, however long; numpic used to cut them to 8.3.
+ * main() returns the number of the first failed check, or 0.
+ */
+#define NUMPIC_NO_MAIN
+#include "../../resource/numpic.poc"
+
+int check_name(char *name, int num, int digits, char *expect)
+{
+	char buf[PATH_SIZE];
+
+	make_num_name(buf, name, num, digits);
+	return strcmp(buf, expect) == 0;
+}
+
+int main()
+{
+	char long_dir[PATH_SIZE];
+	char long_name[PATH_SIZE];
+	char long_expect[PATH_SIZE];
+	int i;
+
+	/* numpic_keeps_long_base_names */
+	if (!check_name("/pics/sunrise_over_the_bay.gif", 16, 3,
+					"/pics/sunrise_over_the_bay016.gif"))
+		return 1;
+	if (!check_name("c:\\pics\\sample.gif", 16, 3, "c:\\pics\\sample016.gif"))
+		return 2;
+	if (!check_name("abcdefgh.gif", 7, 4, "abcdefgh0007.gif"))
+		return 3;
+	/* the number already in the name is replaced, keeping its width */
+	if (!check_name("/pics/sunrise_over_the_bay0099.jpeg", 100, 0,
+					"/pics/sunrise_over_the_bay0100.jpeg"))
+		return 4;
+	if (!check_name("pic1.gif", 1, 3, "pic001.gif"))
+		return 5;
+	/* dots in folder names are not suffixes; suffixes are kept whole */
+	if (!check_name("/my.pics/frames/clip.tiff", 2, 2, "/my.pics/frames/clip02.tiff"))
+		return 6;
+	if (!check_name("/pics/noext", 5, 2, "/pics/noext05"))
+		return 7;
+	if (count_digits(10) != 2 || count_digits(9) != 1 || count_digits(100) != 3)
+		return 8;
+
+	if (get_num_name("/pics/sunrise_over_the_bay0042.gif") != 42)
+		return 9;
+	if (get_num_name("/pics.v2/sunrise.gif") != -1)
+		return 10;
+	if (get_num_name("/pics/0007.gif") != 7)
+		return 11;
+
+	/* a folder longer than DOS's 66 characters is fine */
+	strcpy(long_dir, "/");
+	for (i = 0; i < 8; ++i)
+		strcat(long_dir, "a_long_folder/");
+	sprintf(long_name, "%sframe.png", long_dir);
+	sprintf(long_expect, "%sframe003.png", long_dir);
+	if (!check_name(long_name, 3, 3, long_expect))
+		return 12;
+	return 0;
+}

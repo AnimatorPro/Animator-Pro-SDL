@@ -86,6 +86,16 @@ if (WITH_POCO)
 	add_test(NAME test_dialog_filter COMMAND test_dialog_filter)
 	set_tests_properties(test_dialog_filter PROPERTIES TIMEOUT 30)
 
+	# --- fix_suffix / pj_inc_filename tests ---
+	add_executable(test_fix_suffix test_fix_suffix.c)
+	target_include_directories(test_fix_suffix PRIVATE
+		${MINUNIT_INCLUDE_DIR}
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_link_libraries(test_fix_suffix PRIVATE trdfile)
+	add_test(NAME test_fix_suffix COMMAND test_fix_suffix)
+	set_tests_properties(test_fix_suffix PROPERTIES TIMEOUT 30)
+
 	# --- color HLS tests ---
 	add_executable(test_color_hls test_color_hls.c)
 	target_include_directories(test_color_hls PRIVATE

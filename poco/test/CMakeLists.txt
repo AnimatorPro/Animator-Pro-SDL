@@ -190,6 +190,8 @@ add_poco_pos_test(struct_nested "pos/struct_nested.poc")
 add_poco_pos_test(struct_semicolons "pos/struct_semicolons.poc")
 add_poco_pos_test(struct_union_enum "pos/struct_union_enum.poc")
 add_poco_pos_test(token_long_idents "pos/token_long_idents.poc")
+add_poco_pos_test(crlf_line_splice "pos/crlf_line_splice.poc")
+add_poco_pos_test(ptrdiff_index "pos/ptrdiff_index.poc")
 
 
 ###############################################################################

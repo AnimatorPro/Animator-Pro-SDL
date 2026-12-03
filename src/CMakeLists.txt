@@ -371,6 +371,7 @@ target_link_libraries(
 		target_compile_definitions(ani_poco_registration PRIVATE
 			CLIB_MEMORY
 			ANI_POCO_REGISTRATION_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/ani_poco_registration"
+			ANI_POCO_REGISTRATION_RESOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resource"
 		)
 		target_link_libraries(ani_poco_registration PRIVATE
 			trdfile flilib fontlib gfxlib macinput menulib picdrive pjhigh pj_sdl
@@ -426,6 +427,38 @@ target_link_libraries(
 				${CMAKE_CURRENT_SOURCE_DIR}/test/ani_poco_registration/alloc_screen_headless.poc
 		)
 		set_tests_properties(ani_poco_alloc_screen_headless PROPERTIES TIMEOUT 30)
+
+		# The bundled scripts' file naming, run headless through their own
+		# functions: numbered names keep long base names, and a batch name
+		# fnsplit cannot split is reported rather than used.
+		add_test(
+			NAME numpic_keeps_long_base_names
+			COMMAND ${CMAKE_COMMAND}
+				-DHARNESS=$<TARGET_FILE:ani_poco_registration>
+				-DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/test/ani_poco_registration/numpic_long_names.poc
+				-P ${CMAKE_CURRENT_SOURCE_DIR}/test/ani_poco_registration/verify-script-run.cmake
+		)
+		set_tests_properties(numpic_keeps_long_base_names PROPERTIES TIMEOUT 30)
+		add_test(
+			NAME showem_reports_fnsplit_failure
+			COMMAND ${CMAKE_COMMAND}
+				-DHARNESS=$<TARGET_FILE:ani_poco_registration>
+				-DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/test/ani_poco_registration/showem_fnsplit_failure.poc
+				"-DEXPECT=Can't make file names from /a_long_folder/"
+				-P ${CMAKE_CURRENT_SOURCE_DIR}/test/ani_poco_registration/verify-script-run.cmake
+		)
+		set_tests_properties(showem_reports_fnsplit_failure PROPERTIES TIMEOUT 30)
+		# The whole of numpic.poc compiles and runs headless up to its first
+		# requester, which fails cleanly without a screen.  (show'em.poc reads
+		# the screen size first, so it cannot run headless.)
+		add_test(
+			NAME numpic_runs_headless
+			COMMAND ${CMAKE_COMMAND}
+				-DHARNESS=$<TARGET_FILE:ani_poco_registration>
+				-DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/resource/numpic.poc
+				-P ${CMAKE_CURRENT_SOURCE_DIR}/test/ani_poco_registration/verify-script-run.cmake
+		)
+		set_tests_properties(numpic_runs_headless PROPERTIES TIMEOUT 30)
 
 		# Verify the built Poco-enabled Animator runtime.  Its no-Poco dependency
 		# configures a separate Animator build; this verifier checks the installed

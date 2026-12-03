@@ -1,0 +1,30 @@
+/* A pointer difference used directly as an index or pointer offset */
+#pragma poco echo "expect>Success"
+
+main()
+{
+char file[100];
+char *a = "abc.def";
+char *b = a + 3;
+int  *ia;
+int  nums[10];
+long l;
+
+strcpy(file, a);
+file[b - a] = 0;
+if (strcmp(file, "abc") != 0)
+	return;
+*(file + (b - a + 1)) = 'X';
+if (file[4] != 'X')
+	return;
+ia = nums + 7;
+nums[ia - nums] = 42;
+if (nums[7] != 42)
+	return;
+l = (b - a) * 1000000L;
+if (l != 3000000L)
+	return;
+if ((b - a) + (ia - nums) != 10)
+	return;
+printf("Success");
+}
