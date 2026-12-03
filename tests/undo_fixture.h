@@ -23,6 +23,11 @@ Errcode undo_fixture_init(int frame_count);
  * pencel the whole screen. */
 Errcode undo_fixture_init_size(int frame_count, int width, int height);
 
+/* Screen size for the following inits: the next init reopens the screen at
+ * width x height (menus scale with it).  0, 0 returns to the size the core
+ * booted at. */
+void undo_fixture_set_screen_size(int width, int height);
+
 /* Close the temp flic and delete the per-test directory. */
 void undo_fixture_cleanup(void);
 

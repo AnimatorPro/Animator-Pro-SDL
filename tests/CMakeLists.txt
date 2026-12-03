@@ -208,6 +208,7 @@ if (TARGET vpcore)
 	add_executable(test_ui_class
 		test_ui_class.c
 		golden_frame.c
+		script_input.c
 		undo_fixture.c
 	)
 	target_include_directories(test_ui_class PRIVATE
@@ -224,6 +225,37 @@ if (TARGET vpcore)
 	add_test(NAME test_ui_class COMMAND test_ui_class
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(test_ui_class PROPERTIES TIMEOUT 60)
+endif()
+
+###############################################################################
+# Media Shelf: the shelf driven headless, with a folder tree of real flics
+# and cels (shelf_fixture), scripted mouse and keys (script_input) and
+# whole-screen goldens in tests/golden/shelf (GOLDEN_UPDATE=1 rewrites).
+###############################################################################
+if (TARGET vpcore)
+	add_executable(test_shelf
+		test_shelf.c
+		golden_frame.c
+		script_input.c
+		shelf_fixture.c
+		shelf_golden.c
+		undo_fixture.c
+	)
+	target_include_directories(test_shelf PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/thirdparty/stb
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_compile_definitions(test_shelf PRIVATE CLIB_MEMORY
+		GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tests/golden"
+		SHELF_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tests/golden/shelf")
+	target_link_libraries(test_shelf PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_shelf PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_shelf COMMAND test_shelf
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_shelf PROPERTIES TIMEOUT 120)
 endif()
 
 if (TARGET vpcore)
