@@ -73,6 +73,18 @@ char* pj_dialog_file_save(const char* type_name, const char* extensions, const c
 // from sdl_mac.m
 const char* pj_sdl_mac_bundle_path();
 
+/* Move a file to the system Trash (macOS Trash, Windows Recycle Bin,
+ * freedesktop trash on Linux).  Returns Success, Err_no_file when the file
+ * does not exist, Err_no_trash when the file's volume has no trash (the
+ * caller may then offer to delete it outright), or another error.
+ * The macOS version is in sdl_mac.m, the others in trash.c. */
+Errcode pj_trash_file(const char* utf8_path);
+
+/* As pj_trash_file, and also writes where the file now lives (UTF-8) into
+ * trashed_path when the platform reports it; otherwise trashed_path gets
+ * an empty string.  trashed_path may be NULL. */
+Errcode pj_trash_file_to(const char* utf8_path, char* trashed_path, size_t trashed_size);
+
 #ifndef MIN
 #define MIN(x, y) (x < y ? x : y)
 #endif

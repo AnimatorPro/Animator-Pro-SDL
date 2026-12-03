@@ -2034,6 +2034,7 @@ NumString errors
 148,"Data record not found"
 149,"End of data record"
 150,"Not enough room for temporary files.\nSee Extra/Configure/Path for Temp Files."
+152,"There is no Trash for this file's disk"
 200,"Invalid raster type for operation"
 201,"Display hardware not found or invalid"
 202,"Blit clipped out entirely"

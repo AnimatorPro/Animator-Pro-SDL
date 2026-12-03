@@ -96,6 +96,23 @@ if (WITH_POCO)
 	add_test(NAME test_color_hls COMMAND test_color_hls)
 	set_tests_properties(test_color_hls PROPERTIES TIMEOUT 30)
 
+	# --- pj_trash_file tests (macOS Trash, freedesktop trash) ---
+	if (NOT WIN32)
+		add_executable(test_trash test_trash.c)
+		target_include_directories(test_trash PRIVATE
+			${MINUNIT_INCLUDE_DIR}
+			${CMAKE_SOURCE_DIR}/src/inc
+			${CMAKE_SOURCE_DIR}/src/pj_sdl
+		)
+		target_link_libraries(test_trash PRIVATE pj_sdl)
+		if (APPLE)
+			# sdl_mac.m also calls into SDL, and needs Foundation
+			target_link_libraries(test_trash PRIVATE SDL3-static "-framework Foundation")
+		endif()
+		add_test(NAME test_trash COMMAND test_trash)
+		set_tests_properties(test_trash PROPERTIES TIMEOUT 30)
+	endif()
+
 	# --- host services offered to generic Poco modules ---
 	add_executable(test_ani_service_registry
 		test_ani_service_registry.c
