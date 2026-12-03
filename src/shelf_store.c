@@ -1,0 +1,405 @@
+/* shelf_store.c - the Media Shelf's recents, pins and user folders.
+ * See shelf_store.h for the file format.
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <SDL3/SDL.h>
+
+#include "errcodes.h"
+#include "jfile.h"
+#include "pj_sdl.h"
+#include "shelf_store.h"
+#include "xfile.h"
+
+#define RECENT_PREFIX "recent "
+#define PIN_PREFIX "pin "
+
+/* Bigger than any well-formed store: every entry at its longest. */
+#define STORE_MAX_BYTES ((long)(SHELF_RECENT_MAX + SHELF_PIN_MAX) * (PATH_SIZE + 8) + 1024)
+
+void shelf_store_clear(Shelf_store* st)
+{
+	st->recent_count = 0;
+	st->pin_count = 0;
+}
+
+const char* shelf_store_path(void)
+{
+	static char path[PATH_SIZE];
+
+	snprintf(path, sizeof(path), "%s%s%s", pj_sdl_preferences_path(), DIR_DELIM_STR,
+			 SHELF_STORE_FILE);
+	return path;
+}
+
+static bool usable_path(const char* path)
+{
+	return path != NULL && path[0] != '\0' && strlen(path) < PATH_SIZE;
+}
+
+/*--------------------------------------------------------------*/
+/* Reading and writing.                                         */
+/*--------------------------------------------------------------*/
+
+/* True if the n bytes at s are UTF-8 with no NUL or other control
+ * characters except tab, CR and LF. */
+static bool is_text(const unsigned char* s, long n)
+{
+	long i = 0;
+
+	while (i < n) {
+		unsigned char c = s[i];
+		int more;
+
+		if (c < 0x80) {
+			if (c < 0x20 && c != '\t' && c != '\r' && c != '\n') {
+				return false;
+			}
+			i++;
+			continue;
+		}
+		if (c >= 0xc2 && c <= 0xdf) {
+			more = 1;
+		} else if (c >= 0xe0 && c <= 0xef) {
+			more = 2;
+		} else if (c >= 0xf0 && c <= 0xf4) {
+			more = 3;
+		} else {
+			return false;
+		}
+		if (i + more >= n) {
+			return false;
+		}
+		for (i++; more > 0; more--, i++) {
+			if ((s[i] & 0xc0) != 0x80) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+/* Parse the text in buf (NUL-terminated, may be edited) into st.  Returns
+ * false if a line is damaged. */
+static bool parse(Shelf_store* st, char* buf)
+{
+	char* line = buf;
+
+	while (line != NULL && *line != '\0') {
+		char* next = strchr(line, '\n');
+		size_t len;
+
+		if (next != NULL) {
+			*next++ = '\0';
+		}
+		len = strlen(line);
+		if (len > 0 && line[len - 1] == '\r') {
+			line[--len] = '\0';
+		}
+		if (strncmp(line, RECENT_PREFIX, strlen(RECENT_PREFIX)) == 0) {
+			const char* path = line + strlen(RECENT_PREFIX);
+
+			if (!usable_path(path)) {
+				return false;
+			}
+			if (st->recent_count < SHELF_RECENT_MAX) {
+				int i;
+
+				for (i = 0; i < st->recent_count; i++) {
+					if (strcmp(st->recent[i], path) == 0) {
+						break;
+					}
+				}
+				if (i == st->recent_count) {
+					strcpy(st->recent[st->recent_count++], path);
+				}
+			}
+		} else if (strncmp(line, PIN_PREFIX, strlen(PIN_PREFIX)) == 0) {
+			const char* path = line + strlen(PIN_PREFIX);
+
+			if (!usable_path(path)) {
+				return false;
+			}
+			if (!shelf_store_is_pinned(st, path) && st->pin_count < SHELF_PIN_MAX) {
+				strcpy(st->pin[st->pin_count++], path);
+			}
+		}
+		/* Blank lines and lines of other kinds are skipped. */
+		line = next;
+	}
+	return true;
+}
+
+Errcode shelf_store_load(Shelf_store* st, const char* file)
+{
+	XFILE* xf;
+	Errcode err;
+	char* buf;
+	long n;
+
+	shelf_store_clear(st);
+	if (file == NULL) {
+		file = shelf_store_path();
+	}
+	if (xffopen_utf8(file, &xf, XREADONLY) < Success) {
+		return Success; /* no file yet */
+	}
+	if ((buf = malloc(STORE_MAX_BYTES + 1)) == NULL) {
+		xffclose(&xf);
+		return Err_no_memory;
+	}
+	n = (long)xfread(buf, 1, STORE_MAX_BYTES + 1, xf);
+	err = xferror(xf) ? Err_read : Success;
+	xffclose(&xf);
+	if (err == Success && n <= STORE_MAX_BYTES && is_text((unsigned char*)buf, n)) {
+		buf[n] = '\0';
+		if (!parse(st, buf)) {
+			shelf_store_clear(st);
+		}
+	}
+	free(buf);
+	return err;
+}
+
+static Errcode write_lines(XFILE* xf, const char* prefix, const char (*paths)[PATH_SIZE], int count)
+{
+	int i;
+
+	for (i = 0; i < count; i++) {
+		if (xfputs(prefix, xf) < 0 || xfputs(paths[i], xf) < 0 || xfputc('\n', xf) == EOF) {
+			return Err_write;
+		}
+	}
+	return Success;
+}
+
+Errcode shelf_store_save(const Shelf_store* st, const char* file)
+{
+	char tmp[PATH_SIZE + 8];
+	XFILE* xf;
+	Errcode err;
+
+	if (file == NULL) {
+		file = shelf_store_path();
+	}
+	if (snprintf(tmp, sizeof(tmp), "%s.tmp", file) >= (int)sizeof(tmp)) {
+		return Err_overflow;
+	}
+	if ((err = xffopen_utf8(tmp, &xf, XWRITEONLY)) < Success) {
+		return err;
+	}
+	err = write_lines(xf, RECENT_PREFIX, st->recent, st->recent_count);
+	if (err >= Success) {
+		err = write_lines(xf, PIN_PREFIX, st->pin, st->pin_count);
+	}
+	if (err >= Success && xfflush(xf) != 0) {
+		err = Err_write;
+	}
+	if (xffclose(&xf) < Success && err >= Success) {
+		err = Err_write;
+	}
+	if (err >= Success) {
+		err = pj_rename_replace(tmp, file);
+	}
+	if (err < Success) {
+		pj_delete(tmp);
+	}
+	return err;
+}
+
+/*--------------------------------------------------------------*/
+/* Recents.                                                     */
+/*--------------------------------------------------------------*/
+
+void shelf_store_add_recent(Shelf_store* st, const char* path)
+{
+	int i;
+	int last;
+
+	if (!usable_path(path)) {
+		return;
+	}
+	/* The slot to shift down into: the path's own if it is there, else the
+	 * end (or the oldest, when full). */
+	for (last = 0; last < st->recent_count; last++) {
+		if (strcmp(st->recent[last], path) == 0) {
+			break;
+		}
+	}
+	if (last == st->recent_count) {
+		if (st->recent_count < SHELF_RECENT_MAX) {
+			st->recent_count++;
+		} else {
+			last = SHELF_RECENT_MAX - 1;
+		}
+	}
+	for (i = last; i > 0; i--) {
+		strcpy(st->recent[i], st->recent[i - 1]);
+	}
+	strcpy(st->recent[0], path);
+}
+
+bool shelf_store_remove_recent(Shelf_store* st, const char* path)
+{
+	int i;
+
+	for (i = 0; i < st->recent_count; i++) {
+		if (strcmp(st->recent[i], path) == 0) {
+			for (; i < st->recent_count - 1; i++) {
+				strcpy(st->recent[i], st->recent[i + 1]);
+			}
+			st->recent_count--;
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool file_exists(const char* path)
+{
+	XFILE* xf;
+
+	if (xffopen_utf8(path, &xf, XREADONLY) < Success) {
+		return false;
+	}
+	xffclose(&xf);
+	return true;
+}
+
+int shelf_store_recent_list(const Shelf_store* st, const char** out, int max)
+{
+	int i;
+	int n = 0;
+
+	for (i = 0; i < st->recent_count && n < max; i++) {
+		if (file_exists(st->recent[i])) {
+			out[n++] = st->recent[i];
+		}
+	}
+	return n;
+}
+
+Errcode shelf_store_record_recent(const char* path)
+{
+	Shelf_store* st;
+	Errcode err;
+
+	if ((st = malloc(sizeof(*st))) == NULL) {
+		return Err_no_memory;
+	}
+	if ((err = shelf_store_load(st, NULL)) >= Success) {
+		shelf_store_add_recent(st, path);
+		err = shelf_store_save(st, NULL);
+	}
+	free(st);
+	return err;
+}
+
+/*--------------------------------------------------------------*/
+/* Pins.                                                        */
+/*--------------------------------------------------------------*/
+
+bool shelf_store_is_pinned(const Shelf_store* st, const char* path)
+{
+	int i;
+
+	for (i = 0; i < st->pin_count; i++) {
+		if (strcmp(st->pin[i], path) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool shelf_store_add_pin(Shelf_store* st, const char* path)
+{
+	if (!usable_path(path) || st->pin_count >= SHELF_PIN_MAX || shelf_store_is_pinned(st, path)) {
+		return false;
+	}
+	strcpy(st->pin[st->pin_count++], path);
+	return true;
+}
+
+bool shelf_store_remove_pin(Shelf_store* st, const char* path)
+{
+	int i;
+
+	for (i = 0; i < st->pin_count; i++) {
+		if (strcmp(st->pin[i], path) == 0) {
+			for (; i < st->pin_count - 1; i++) {
+				strcpy(st->pin[i], st->pin[i + 1]);
+			}
+			st->pin_count--;
+			return true;
+		}
+	}
+	return false;
+}
+
+/*--------------------------------------------------------------*/
+/* User folders.                                                */
+/*--------------------------------------------------------------*/
+
+static const char* sdl_user_folder(Shelf_user_folder_kind kind)
+{
+	switch (kind) {
+		case SHELF_FOLDER_HOME:
+			return SDL_GetUserFolder(SDL_FOLDER_HOME);
+		case SHELF_FOLDER_DESKTOP:
+			return SDL_GetUserFolder(SDL_FOLDER_DESKTOP);
+		case SHELF_FOLDER_DOCUMENTS:
+			return SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS);
+		default:
+			return NULL;
+	}
+}
+
+static Shelf_user_folder_fn user_folder_fn = sdl_user_folder;
+
+void shelf_set_user_folder_fn(Shelf_user_folder_fn fn)
+{
+	user_folder_fn = fn != NULL ? fn : sdl_user_folder;
+}
+
+static bool is_separator(char c)
+{
+	return c == '/' || c == '\\';
+}
+
+/* Drop trailing separators, keeping a root ("/", "C:\"). */
+static void trim_separators(char* path)
+{
+	size_t len = strlen(path);
+
+	while (len > 1 && is_separator(path[len - 1]) && !(len == 3 && path[1] == ':')) {
+		path[--len] = '\0';
+	}
+}
+
+int shelf_user_folders(Shelf_user_folder* out)
+{
+	static const char* labels[SHELF_FOLDER_COUNT] = {"Home", "Desktop", "Documents"};
+	int kind;
+	int n = 0;
+
+	for (kind = 0; kind < SHELF_FOLDER_COUNT; kind++) {
+		const char* path = user_folder_fn((Shelf_user_folder_kind)kind);
+		Shelf_user_folder* f = &out[n];
+
+		if (!usable_path(path)) {
+			continue;
+		}
+		strcpy(f->path, path);
+		trim_separators(f->path);
+		if (!pj_folder_exists(f->path)) {
+			continue;
+		}
+		f->kind = (Shelf_user_folder_kind)kind;
+		f->label = labels[kind];
+		n++;
+	}
+	return n;
+}

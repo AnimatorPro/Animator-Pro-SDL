@@ -285,6 +285,27 @@ if (TARGET vpcore)
 	set_tests_properties(test_shelf PROPERTIES TIMEOUT 120)
 endif()
 
+# Media Shelf store: recents, pins and user folders (shelf_store.c), with the
+# undo fixture's preferences directory holding the store file.
+if (TARGET vpcore)
+	add_executable(test_shelf_store
+		test_shelf_store.c
+		undo_fixture.c
+	)
+	target_include_directories(test_shelf_store PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_compile_definitions(test_shelf_store PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_shelf_store PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_shelf_store PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_shelf_store COMMAND test_shelf_store
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_shelf_store PROPERTIES TIMEOUT 60)
+endif()
+
 if (TARGET vpcore)
 	add_executable(test_undo_bugs
 		test_undo_bugs.c
