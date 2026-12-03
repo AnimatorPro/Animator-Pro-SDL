@@ -311,6 +311,7 @@ MU_TEST(squeeze_cancelled_at_the_prompt_changes_nothing)
 	mu_check(undo_fixture_checksum() == sum);
 }
 
+#ifdef WITH_POCO
 /* Qscroll with no button texts shows the stock buttons; it read the info
  * button's text through an unset pointer. */
 static Errcode qscroll_result;
@@ -350,6 +351,7 @@ MU_TEST(qscroll_without_button_texts_is_cancelled_cleanly)
 	mu_assert_int_eq((int)before, (int)pj_assert_failures);
 	mu_assert_int_eq(4, undo_fixture_frame_count());
 }
+#endif /* WITH_POCO */
 
 /* pj_malloc's blocks are aligned for any type, as malloc's are: the size
  * word in front of each made them 4-byte aligned, so every struct with a
@@ -385,7 +387,9 @@ MU_TEST_SUITE(undo_bugs_suite)
 	MU_RUN_TEST(make1_flicel_that_cannot_create_its_fli_leaves_the_rcel_to_the_caller);
 	MU_RUN_TEST(vp_playit_with_no_flic_open_returns_success);
 	MU_RUN_TEST(squeeze_cancelled_at_the_prompt_changes_nothing);
+#ifdef WITH_POCO
 	MU_RUN_TEST(qscroll_without_button_texts_is_cancelled_cleanly);
+#endif
 	MU_RUN_TEST(pj_malloc_blocks_are_aligned_for_any_type);
 }
 

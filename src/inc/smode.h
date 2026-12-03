@@ -623,6 +623,14 @@ static inline bool smode_active(void)
 	return false;
 }
 
+static inline bool smode_view_pick(int sx, int sy, Pixel* out)
+{
+	(void)sx;
+	(void)sy;
+	(void)out;
+	return false;
+}
+
 #endif /* WITH_POCO */
 
 #endif /* SMODE_H */
