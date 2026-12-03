@@ -1161,3 +1161,24 @@ if (TARGET ani AND WITH_POCO)
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(cli_poc PROPERTIES TIMEOUT 180)
 endif()
+
+# Media Shelf model: listing folders and the shelf's own path functions.
+if (TARGET vpcore)
+	add_executable(test_shelf_list
+		test_shelf_list.c
+		shelf_fixture.c
+		undo_fixture.c
+	)
+	target_include_directories(test_shelf_list PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_compile_definitions(test_shelf_list PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_shelf_list PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_shelf_list PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_shelf_list COMMAND test_shelf_list
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_shelf_list PROPERTIES TIMEOUT 60)
+endif()
