@@ -673,23 +673,33 @@ static int total_rows(void)
 	return (ss->view_count + COLS - 1) / COLS;
 }
 
+/* The scroll bar's thumb: its 320x200 top and height. It fills the track
+ * when every row shows. */
+static void scroll_thumb(const Button* b, int* thumb_y, int* thumb_h)
+{
+	int track = b->orig_rect.height, rows = total_rows();
+
+	*thumb_h = track;
+	*thumb_y = b->orig_rect.y;
+	if (rows > ROWS) {
+		*thumb_h = track * ROWS / rows;
+		if (*thumb_h < 4) {
+			*thumb_h = 4;
+		}
+		*thumb_y += (track - *thumb_h) * ss->top_row / (rows - ROWS);
+	}
+}
+
 static void see_scroll_bar(Button* b)
 {
 	Raster* r = broot(b);
 	int track = b->orig_rect.height;
-	int rows = total_rows();
-	int thumb_h = track, thumb_y = 0;
+	int thumb_y, thumb_h;
 
+	scroll_thumb(b, &thumb_y, &thumb_h);
 	fill(r, SCROLL_X, b->orig_rect.y - 1, SCROLL_W, track + 2, mc(r, MC_WHITE));
 	fill(r, SCROLL_X + 1, b->orig_rect.y, SCROLL_W - 2, track, mc(r, MC_GREY));
-	if (rows > ROWS) {
-		thumb_h = track * ROWS / rows;
-		if (thumb_h < 4) {
-			thumb_h = 4;
-		}
-		thumb_y = (track - thumb_h) * ss->top_row / (rows - ROWS);
-	}
-	fill(r, SCROLL_X + 1, b->orig_rect.y + thumb_y, SCROLL_W - 2, thumb_h, mc(r, MC_BRIGHT));
+	fill(r, SCROLL_X + 1, thumb_y, SCROLL_W - 2, thumb_h, mc(r, MC_BRIGHT));
 }
 
 static void see_preview(Button* b)
@@ -814,24 +824,33 @@ static void mouse_320(Button* b, int* x, int* y)
 }
 
 /* A click in the scroll bar above the thumb scrolls up a screenful of rows,
- * below it down a screenful. */
+ * below it down a screenful.  Dragging the thumb scrolls the rows with it. */
 static void feel_scroll_bar(Button* b)
 {
-	int x, y, track = b->orig_rect.height, rows = total_rows(), thumb_h, thumb_y;
+	int x, y, thumb_y, thumb_h, grab, travel, top;
 
-	if (rows <= ROWS) {
+	if (total_rows() <= ROWS) {
 		return;
 	}
 	mouse_320(b, &x, &y);
-	thumb_h = track * ROWS / rows;
-	if (thumb_h < 4) {
-		thumb_h = 4;
-	}
-	thumb_y = b->orig_rect.y + (track - thumb_h) * ss->top_row / (rows - ROWS);
+	scroll_thumb(b, &thumb_y, &thumb_h);
 	if (y < thumb_y) {
 		scroll_rows(-ROWS);
-	} else if (y >= thumb_y + thumb_h) {
+		return;
+	}
+	if (y >= thumb_y + thumb_h) {
 		scroll_rows(ROWS);
+		return;
+	}
+	grab = y - thumb_y;
+	travel = b->orig_rect.height - thumb_h;
+	while (ISDOWN(MBPEN)) {
+		wait_input(MMOVE | MBPEN | MBPUP);
+		mouse_320(b, &x, &y);
+		top = travel > 0
+				  ? ((y - grab - b->orig_rect.y) * last_top_row() + travel / 2) / travel
+				  : 0;
+		scroll_rows(top - ss->top_row);
 	}
 }
 

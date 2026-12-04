@@ -1560,6 +1560,43 @@ MU_TEST(reopening_returns_to_scroll_position)
 	free_probe_frames();
 }
 
+/* The scroll bar's thumb, 25 entries in 5 rows: 320x200 y 24-93 at the top,
+ * moving 24 pixels a row. */
+#define THUMB_X 315
+#define THUMB_Y 50
+
+static int drag_thumb_to(int y)
+{
+	const Input_step steps[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{THUMB_X, THUMB_Y, 0, NULL, 0},
+		{THUMB_X, THUMB_Y, MBPEN, NULL, 0},
+		{THUMB_X, (SHORT)((THUMB_Y + y) / 2), MBPEN, NULL, 0},
+		{THUMB_X, (SHORT)y, MBPEN, NULL, 0},
+		{THUMB_X, (SHORT)y, 0, NULL, 0},
+	};
+	char stored[PATH_SIZE];
+	const char* dir;
+	Vset_path p;
+
+	load_fixture();
+	dir = make_many();
+	snprintf(stored, sizeof(stored), "%s/f01.flc", dir);
+	set_stored(FLI_PATH, stored, 0);
+	run_go_browse(steps, 6, true);
+	get_stored(FLI_PATH, &p);
+	return p.scroller_top;
+}
+
+MU_TEST(dragging_scroll_thumb_scrolls_rows)
+{
+	/* down a row, to the bottom, past the bottom, and not at all */
+	mu_assert_int_eq(1, drag_thumb_to(THUMB_Y + 24));
+	mu_assert_int_eq(2, drag_thumb_to(THUMB_Y + 48));
+	mu_assert_int_eq(2, drag_thumb_to(190));
+	mu_assert_int_eq(0, drag_thumb_to(THUMB_Y + 5));
+}
+
 /*--------------------------------------------------------------*/
 /* PLACES and navigation.                                       */
 /*--------------------------------------------------------------*/
@@ -3292,6 +3329,7 @@ MU_TEST_SUITE(shelf_suite)
 	MU_RUN_TEST(escape_and_cancel_load_nothing);
 	MU_RUN_TEST(browse_cels_loads_a_cel);
 	MU_RUN_TEST(reopening_returns_to_scroll_position);
+	MU_RUN_TEST(dragging_scroll_thumb_scrolls_rows);
 	MU_RUN_TEST(path_over_66_characters_opens_and_loads);
 	MU_RUN_TEST(missing_start_folder_falls_back_to_parent);
 	MU_RUN_TEST(places_lists_user_folders_path_and_pins);
