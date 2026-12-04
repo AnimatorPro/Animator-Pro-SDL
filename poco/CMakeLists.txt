@@ -190,6 +190,10 @@ target_link_libraries(poco_core PRIVATE
 if(CMAKE_DL_LIBS)
     target_link_libraries(poco_core PRIVATE "${CMAKE_DL_LIBS}")
 endif()
+# mathlib.c's builtins live in libm, which glibc keeps apart from libc.
+if(UNIX AND NOT APPLE)
+    target_link_libraries(poco_core PRIVATE m)
+endif()
 if(CMAKE_BUILD_TYPE MATCHES "^[Dd]ebug$")
     target_compile_definitions(poco_core PRIVATE DEVELOPMENT=1 DEBUG=1)
 endif()

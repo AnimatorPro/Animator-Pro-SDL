@@ -161,9 +161,11 @@ endif()
 # unix64.S is the only consumer of these two, so they are probed on x86-64
 # only.  HAVE_AS_X86_PCREL is not optional there: without it the CIE/FDE
 # pointers come out as `X@rel`, which no assembler in the matrix accepts.
+# check_c_source_compiles is a macro, so the source goes through one more round
+# of escape processing: write \\n and \\\" for C to see \n and \".
 if(_ffi_arch STREQUAL "x86_64" AND NOT MSVC)
     check_c_source_compiles([==[
-__asm__(".text\n poco_ffi_pcrel: nop\n .data\n .long poco_ffi_pcrel-.\n .text\n");
+__asm__(".text\\n poco_ffi_pcrel: nop\\n .data\\n .long poco_ffi_pcrel-.\\n .text\\n");
 int main(void) { return 0; }
 ]==] HAVE_AS_X86_PCREL)
     if(NOT HAVE_AS_X86_PCREL)
@@ -172,7 +174,7 @@ int main(void) { return 0; }
             "pc-relative relocs (`.long sym - .`); this one does not.")
     endif()
     check_c_source_compiles([==[
-__asm__(".section .eh_frame,\"a\",@unwind\n .previous\n");
+__asm__(".section .eh_frame,\\\"a\\\",@unwind\\n .previous\\n");
 int main(void) { return 0; }
 ]==] HAVE_AS_X86_64_UNWIND_SECTION_TYPE)
 else()
