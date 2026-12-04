@@ -425,16 +425,25 @@ static struct {
 	int decodes; /* shelf_thumb_decodes() */
 } seen;
 
+/* The screen is captured with the mouse cursor hidden, so a capture that
+ * needs the mouse over something (a hovered PLACES row) does not depend on
+ * the cursor's shape; the hover itself stays drawn. */
 static void probe_shelf(void)
 {
+	bool was_on;
+
 	seen.runs++;
 	seen.decodes = shelf_thumb_decodes();
 	memcpy(seen.table, pj_present_table(), sizeof(seen.table));
+	was_on = hide_mouse();
 	golden_frame_free(&seen.frame);
 	memset(&seen.frame, 0, sizeof(seen.frame));
 	golden_capture_screen(&seen.frame);
 	if (seen.golden_name != NULL) {
 		seen.golden = shelf_golden_check_screen(seen.golden_name);
+	}
+	if (was_on) {
+		show_mouse();
 	}
 }
 
@@ -535,10 +544,9 @@ MU_TEST(shelf_draws_mockup_layout_320x200)
 {
 	mu_check(undo_fixture_init(1) >= Success);
 	make_fixed_tree();
-	mu_assert_int_eq(Err_abort, open_look_escape(shelf_fixture_root(), 319, 199, "grid_320x200"));
+	mu_assert_int_eq(Err_abort, open_look_escape(shelf_fixture_root(), 319, 199, NULL));
 	mu_assert_int_eq(1, seen.runs);
 	mu_check(!seen.chose);
-	mu_assert_int_eq(0, seen.golden);
 	check_layout(&seen.frame, 1);
 	golden_frame_free(&seen.frame);
 	unfix_time();
@@ -550,11 +558,35 @@ MU_TEST(shelf_scales_to_640x400)
 	mu_check(undo_fixture_init_size(1, 640, 400) >= Success);
 	mu_check(vb.screen->wndo.width == 640);
 	make_fixed_tree();
-	mu_assert_int_eq(Err_abort, open_look_escape(shelf_fixture_root(), 639, 399, "grid_640x400"));
+	mu_assert_int_eq(Err_abort, open_look_escape(shelf_fixture_root(), 639, 399, NULL));
 	mu_assert_int_eq(1, seen.runs);
 	mu_check(!seen.chose);
-	mu_assert_int_eq(0, seen.golden);
 	check_layout(&seen.frame, 2);
+	golden_frame_free(&seen.frame);
+	unfix_time();
+}
+
+/* The mockup's grid: the fixture tree with its first flic selected, the
+ * preview's clock stopped. */
+MU_TEST(golden_grid_320x200)
+{
+	mu_check(undo_fixture_init(1) >= Success);
+	make_fixed_tree();
+	mu_assert_int_eq(Err_abort, open_look_escape(shelf_fixture_root(), 319, 199, "grid_320x200"));
+	mu_assert_int_eq(1, seen.runs);
+	mu_assert_int_eq(0, seen.golden);
+	golden_frame_free(&seen.frame);
+	unfix_time();
+}
+
+MU_TEST(golden_grid_640x400)
+{
+	undo_fixture_set_screen_size(640, 400);
+	mu_check(undo_fixture_init_size(1, 640, 400) >= Success);
+	make_fixed_tree();
+	mu_assert_int_eq(Err_abort, open_look_escape(shelf_fixture_root(), 639, 399, "grid_640x400"));
+	mu_assert_int_eq(1, seen.runs);
+	mu_assert_int_eq(0, seen.golden);
 	golden_frame_free(&seen.frame);
 	unfix_time();
 }
@@ -1636,9 +1668,26 @@ static const char* nav_with_steps(const char* folder, const Input_step* steps, i
 	return got;
 }
 
-MU_TEST(places_lists_user_folders_path_and_pins)
+/* Scale a step's screen position from 320x200 to scale s, PARK staying
+ * off the screen. */
+static Input_step scaled_step(Input_step st, int s)
 {
-	const Input_step steps[] = {
+	if (st.x != PARK) {
+		st.x = (SHORT)(st.x * s);
+	}
+	if (st.y != PARK) {
+		st.y = (SHORT)(st.y * s);
+	}
+	return st;
+}
+
+/* At scale s (1 at 320x200, 2 at 640x400): the places tree with three
+ * pins, the shelf open at its flics, PLACES pulled down and the mouse over
+ * DESKTOP; probe_shelf captures it, comparing with golden_name when that is
+ * not NULL. */
+static void look_at_places(int s, const char* golden_name)
+{
+	static const Input_step steps[] = {
 		{PARK, PARK, 0, NULL, 0},
 		{PLACES_BTN_X, BAR_Y, MBPEN, NULL, 0},
 		{PLACES_BTN_X, BAR_Y, 0, NULL, 0},
@@ -1647,13 +1696,17 @@ MU_TEST(places_lists_user_folders_path_and_pins)
 		{PLACE_X, PLACE_DESKTOP_Y, 0, NULL, ESCKEY},
 		{PARK, PARK, 0, NULL, 0},
 	};
+	enum { NSTEPS = (int)(sizeof(steps) / sizeof(steps[0])) };
+	Input_step at[NSTEPS];
 	Shelf_store* st = calloc(1, sizeof(*st));
 	const char* home;
 	const char* flics;
 	char path[PATH_SIZE];
 	Errcode err;
+	int i;
 
-	mu_check(undo_fixture_init(1) >= Success);
+	undo_fixture_set_screen_size(320 * s, 200 * s);
+	mu_check(undo_fixture_init_size(1, 320 * s, 200 * s) >= Success);
 	fix_clock();
 	flics = make_places_tree();
 	home = user_dirs[SHELF_FOLDER_HOME];
@@ -1666,17 +1719,80 @@ MU_TEST(places_lists_user_folders_path_and_pins)
 	mu_check(shelf_store_save(st, NULL) >= Success);
 	free(st);
 
+	for (i = 0; i < NSTEPS; i++) {
+		at[i] = scaled_step(steps[i], s);
+	}
 	golden_frame_free(&seen.frame);
 	memset(&seen, 0, sizeof(seen));
 	seen.golden = -1;
-	seen.golden_name = "places_320x200";
-	choose_with_steps(flics, steps, (int)(sizeof(steps) / sizeof(steps[0])), &err);
+	seen.golden_name = golden_name;
+	choose_with_steps(flics, at, NSTEPS, &err);
 	mu_assert_int_eq(Err_abort, err);
 	mu_assert_int_eq(1, seen.runs);
-	mu_assert_int_eq(0, seen.golden);
-	golden_frame_free(&seen.frame);
 	places_cleanup();
 	unfix_time();
+}
+
+/* The pull-down's rows at 320x200, from y 16, 9 high, with a 4 high
+ * separator before the path lines, the pins and PIN THIS FOLDER:
+ * RECENT HOME DESKTOP DOCUMENTS | ~/ PROJECTS/ DUCK MOVIE/ FLICS/ |
+ * PINNED DUCK MOVIE CLIENT ACME SPRITE LIBRARY | + PIN THIS FOLDER. */
+#define PLACES_ROWS 13
+static int places_row_top(int row)
+{
+	return 16 + row * 9 + (row >= 4) * 4 + (row >= 8) * 4 + (row >= 12) * 4;
+}
+
+/* Pixels of colour c, and pixels unlike the pull-down's background, in
+ * row's band of the pull-down. */
+static void places_row_ink(const GoldenFrame* f, int row, const Rgb3* c, int* of_c, int* ink)
+{
+	const Rgb3 bg = mc_rgb(MC_WHITE);
+	int x, y, top = places_row_top(row);
+
+	*of_c = *ink = 0;
+	for (y = top; y < top + 9; y++) {
+		for (x = 32; x < 144; x++) {
+			*of_c += rgb_is(f, x, y, c);
+			*ink += !rgb_is(f, x, y, &bg);
+		}
+	}
+}
+
+MU_TEST(places_lists_user_folders_path_and_pins)
+{
+	Rgb3 red;
+	int row, reds, ink;
+
+	look_at_places(1, NULL);
+	red = mc_rgb(MC_RED);
+	/* every row has its text: the user folders, the four path lines, the
+	 * three pins under PINNED, and PIN THIS FOLDER */
+	for (row = 0; row < PLACES_ROWS; row++) {
+		places_row_ink(&seen.frame, row, &red, &reds, &ink);
+		if (ink < 10) {
+			fprintf(stderr, "places row %d is empty (%d)\n", row, ink);
+		}
+		mu_check(ink >= 10); /* "~/" is the least */
+		/* red: DESKTOP under the mouse, FLICS/ the folder shown */
+		mu_check((reds > 0) == (row == 2 || row == 7));
+	}
+	golden_frame_free(&seen.frame);
+}
+
+/* The mockup's PLACES state, at 320x200 and 640x400. */
+MU_TEST(golden_places_320x200)
+{
+	look_at_places(1, "places_320x200");
+	mu_assert_int_eq(0, seen.golden);
+	golden_frame_free(&seen.frame);
+}
+
+MU_TEST(golden_places_640x400)
+{
+	look_at_places(2, "places_640x400");
+	mu_assert_int_eq(0, seen.golden);
+	golden_frame_free(&seen.frame);
 }
 
 MU_TEST(places_jumps_to_a_path_line)
@@ -2098,28 +2214,37 @@ MU_TEST(typing_starts_find_and_filters)
 	mu_assert_string_eq(want, got);
 }
 
-MU_TEST(find_shows_n_of_m)
+/* At scale s: the six-flic FIND folder with "walk" typed; probe_shelf
+ * captures it, comparing with golden_name when that is not NULL. */
+static void look_at_find(int s, const char* golden_name)
 {
 	Input_step steps[12];
 	const char* dir;
-	Rgb3 red;
 	int n = 0;
 
-	mu_check(undo_fixture_init(1) >= Success);
+	undo_fixture_set_screen_size(320 * s, 200 * s);
+	mu_check(undo_fixture_init_size(1, 320 * s, 200 * s) >= Success);
 	pj_delete(shelf_store_path());
 	fix_clock();
 	dir = make_find_folder();
 	golden_frame_free(&seen.frame);
 	memset(&seen, 0, sizeof(seen));
 	seen.golden = -1;
-	seen.golden_name = "find_320x200";
+	seen.golden_name = golden_name;
 	n = add_step(steps, n, PARK, PARK, 0, NULL, 0);
 	n = type_text(steps, n, "walk");
 	n = add_step(steps, n, PARK, PARK, 0, NULL, 0);
 	n = add_step(steps, n, PARK, PARK, 0, probe_shelf, ESCKEY);
 	mu_assert_int_eq(Err_abort, grid_with_steps(dir, steps, n, NULL));
 	mu_assert_int_eq(1, seen.runs);
-	mu_assert_int_eq(0, seen.golden);
+	unfix_time();
+}
+
+MU_TEST(find_shows_n_of_m)
+{
+	Rgb3 red;
+
+	look_at_find(1, NULL);
 	/* the field's red frame where the path buttons were, the cursor after
 	 * "FIND: WALK" */
 	red = mc_rgb(MC_RED);
@@ -2127,7 +2252,21 @@ MU_TEST(find_shows_n_of_m)
 	mu_check(rgb_is(&seen.frame, 243, 11, &red));
 	mu_check(rgb_is(&seen.frame, 76 + 4 + 10 * 6 + 2, 7, &red));
 	golden_frame_free(&seen.frame);
-	unfix_time();
+}
+
+/* The mockup's FIND state, at 320x200 and 640x400. */
+MU_TEST(golden_find_320x200)
+{
+	look_at_find(1, "find_320x200");
+	mu_assert_int_eq(0, seen.golden);
+	golden_frame_free(&seen.frame);
+}
+
+MU_TEST(golden_find_640x400)
+{
+	look_at_find(2, "find_640x400");
+	mu_assert_int_eq(0, seen.golden);
+	golden_frame_free(&seen.frame);
 }
 
 MU_TEST(escape_clears_find)
@@ -3131,6 +3270,8 @@ MU_TEST_SUITE(shelf_suite)
 	MU_RUN_TEST(detail_lines_show_frames_size_and_time);
 	MU_RUN_TEST(shelf_draws_mockup_layout_320x200);
 	MU_RUN_TEST(shelf_scales_to_640x400);
+	MU_RUN_TEST(golden_grid_320x200);
+	MU_RUN_TEST(golden_grid_640x400);
 	MU_RUN_TEST(long_names_stay_inside_their_tiles);
 	MU_RUN_TEST(opening_and_closing_leaves_palette_and_picture);
 	MU_RUN_TEST(unreadable_folder_shows_message_not_crash);
@@ -3149,12 +3290,16 @@ MU_TEST_SUITE(shelf_suite)
 	MU_RUN_TEST(path_over_66_characters_opens_and_loads);
 	MU_RUN_TEST(missing_start_folder_falls_back_to_parent);
 	MU_RUN_TEST(places_lists_user_folders_path_and_pins);
+	MU_RUN_TEST(golden_places_320x200);
+	MU_RUN_TEST(golden_places_640x400);
 	MU_RUN_TEST(places_jumps_to_a_path_line);
 	MU_RUN_TEST(pin_and_unpin_this_folder_persist);
 	MU_RUN_TEST(recent_shows_recent_files_and_loads_one);
 	MU_RUN_TEST(back_up_and_path_buttons_navigate);
 	MU_RUN_TEST(typing_starts_find_and_filters);
 	MU_RUN_TEST(find_shows_n_of_m);
+	MU_RUN_TEST(golden_find_320x200);
+	MU_RUN_TEST(golden_find_640x400);
 	MU_RUN_TEST(escape_clears_find);
 	MU_RUN_TEST(sort_menu_reorders_grid);
 	MU_RUN_TEST(sort_choice_survives_reopening);
