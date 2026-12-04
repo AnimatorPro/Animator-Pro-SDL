@@ -454,6 +454,16 @@ target_link_libraries(
 				-P ${CMAKE_CURRENT_SOURCE_DIR}/test/ani_poco_registration/verify-script-run.cmake
 		)
 		set_tests_properties(showem_reports_fnsplit_failure PROPERTIES TIMEOUT 30)
+		# Script fnsplit fills dir[67], file[9] and suff[5] and nothing past
+		# them, whether it succeeds, cuts a long name or fails.
+		add_test(
+			NAME script_fnsplit_never_writes_past_dos_buffers
+			COMMAND ${CMAKE_COMMAND}
+				-DHARNESS=$<TARGET_FILE:ani_poco_registration>
+				-DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/test/ani_poco_registration/fnsplit_buffers.poc
+				-P ${CMAKE_CURRENT_SOURCE_DIR}/test/ani_poco_registration/verify-script-run.cmake
+		)
+		set_tests_properties(script_fnsplit_never_writes_past_dos_buffers PROPERTIES TIMEOUT 30)
 		# The whole of numpic.poc compiles and runs headless up to its first
 		# requester, which fails cleanly without a screen.  (show'em.poc reads
 		# the screen size first, so it cannot run headless.)

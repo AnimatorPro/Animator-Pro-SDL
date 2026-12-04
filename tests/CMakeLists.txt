@@ -54,16 +54,6 @@ if (WITH_POCO)
 	# Minunit is header-only
 	set(MINUNIT_INCLUDE_DIR "${CMAKE_SOURCE_DIR}/thirdparty/minunit")
 
-	# --- fnsplit tests ---
-	add_executable(test_fnsplit test_fnsplit.c)
-	target_include_directories(test_fnsplit PRIVATE
-		${MINUNIT_INCLUDE_DIR}
-		${CMAKE_SOURCE_DIR}/src/inc
-	)
-	target_link_libraries(test_fnsplit PRIVATE trdfile)
-	add_test(NAME test_fnsplit COMMAND test_fnsplit)
-	set_tests_properties(test_fnsplit PROPERTIES TIMEOUT 30)
-
 	# --- files with UTF-8 names (fileio/u8file.c) ---
 	add_executable(test_u8file test_u8file.c)
 	target_include_directories(test_u8file PRIVATE
@@ -703,6 +693,19 @@ if (TARGET vpcore AND WITH_POCO)
 	set_tests_properties(test_poco_ptr_args PROPERTIES TIMEOUT 120)
 endif()
 
+# Animator's script fnsplit (src/pocodos.c) against standalone Poco's.
+if (TARGET vpcore AND TARGET ani_poco_adapter)
+	add_executable(test_script_fnsplit test_script_fnsplit.c)
+	target_include_directories(test_script_fnsplit PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_compile_definitions(test_script_fnsplit PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_script_fnsplit PRIVATE vpcore ani_poco_adapter)
+	add_test(NAME test_script_fnsplit COMMAND test_script_fnsplit)
+	set_tests_properties(test_script_fnsplit PROPERTIES TIMEOUT 30)
+endif()
+
 if (TARGET vpcore)
 	add_executable(test_undo_fileio
 		test_undo_fileio.c
@@ -1230,3 +1233,9 @@ endif()
 add_test(NAME no_reference_to_removed_browser_symbols
 	COMMAND ${CMAKE_COMMAND} -DSRC_DIR=${CMAKE_SOURCE_DIR}/src
 		-P ${CMAKE_CURRENT_SOURCE_DIR}/no_removed_browser_symbols.cmake)
+
+# The C path splitter family (fnsplit, split_path, _fp_parse_dir, ...) is
+# gone; script fnsplit goes through Poco's own split.
+add_test(NAME no_c_path_splitter_left
+	COMMAND ${CMAKE_COMMAND} -DSRC_DIR=${CMAKE_SOURCE_DIR}/src
+		-P ${CMAKE_CURRENT_SOURCE_DIR}/no_c_path_splitter.cmake)

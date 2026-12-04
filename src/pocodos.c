@@ -132,15 +132,85 @@ static bool po_exists(char* name)
 	return pj_exists(name);
 }
 
+/*
+ * Poco's own path split, the code behind standalone Poco's fnsplit.  Declared
+ * here rather than included: path_operations.h is private to poco/src, and
+ * this adapter already reaches Poco internals by extern declaration (see
+ * pocolibs.c).  It returns Poco's standalone error values, which
+ * poco_split_errcode() turns into Animator's.
+ */
+extern int poco_path_split(const char* path, char* device, size_t device_capacity, char* dir,
+						   size_t dir_capacity, char* file, size_t file_capacity, char* suffix,
+						   size_t suffix_capacity);
+
+/* The buffer sizes the script fnsplit fills, terminator included.  The script
+ * ABI passes no capacities, so these are the historical DOS sizes standalone
+ * Poco's fnsplit uses too. */
+#define SCRIPT_SPLIT_DEVICE_SIZE 3
+#define SCRIPT_SPLIT_DIR_SIZE 67
+#define SCRIPT_SPLIT_FILE_SIZE 9
+#define SCRIPT_SPLIT_SUFFIX_SIZE 5
+
+static Errcode poco_split_errcode(int status)
+{
+	/* Poco's standalone Errcode values (poco/src/poco_errcodes.h). */
+	switch (status) {
+	case 0:
+		return Success;
+	case -2:
+		return Err_null_ref;
+	case -4:
+		return Err_buf_too_small;
+	case -102:
+		return Err_no_device;
+	case -143:
+		return Err_dir_too_long;
+	default:
+		return Err_poco_internal;
+	}
+}
+
+static void copy_cut(char* dest, const char* source, size_t size)
+{
+	size_t length = strlen(source);
+
+	if (length >= size) {
+		length = size - 1;
+	}
+	memcpy(dest, source, length);
+	dest[length] = '\0';
+}
+
 /*****************************************************************************
  * ErrCode fnsplit(char *path, char *device, char *dir, char *file, char *suf);
+ *
+ * Splits with Poco's own split and fills the script's buffers exactly as
+ * standalone Poco's fnsplit does: a folder too long for dir[67] fails and
+ * leaves every buffer unchanged; the file name is cut to 8 characters and the
+ * suffix to 4 (the dot and 3); every buffer is terminated.
  ****************************************************************************/
 static Errcode po_fnsplit(char* path, char* device, char* dir, char* file, char* suffix)
 {
+	char split_device[SCRIPT_SPLIT_DEVICE_SIZE];
+	char split_dir[SCRIPT_SPLIT_DIR_SIZE];
+	char split_file[PATH_SIZE];
+	char split_suffix[PATH_SIZE];
+	Errcode err;
+
 	if (path == NULL || device == NULL || dir == NULL || file == NULL || suffix == NULL) {
 		return builtin_err = Err_null_ref;
 	}
-	return fnsplit(path, device, dir, file, suffix);
+	err = poco_split_errcode(poco_path_split(path, split_device, sizeof(split_device), split_dir,
+											 sizeof(split_dir), split_file, sizeof(split_file),
+											 split_suffix, sizeof(split_suffix)));
+	if (err < Success) {
+		return err;
+	}
+	copy_cut(device, split_device, SCRIPT_SPLIT_DEVICE_SIZE);
+	copy_cut(dir, split_dir, SCRIPT_SPLIT_DIR_SIZE);
+	copy_cut(file, split_file, SCRIPT_SPLIT_FILE_SIZE);
+	copy_cut(suffix, split_suffix, SCRIPT_SPLIT_SUFFIX_SIZE);
+	return Success;
 }
 
 /*****************************************************************************

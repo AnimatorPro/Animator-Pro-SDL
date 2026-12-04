@@ -1,0 +1,129 @@
+/*
+ * script_fnsplit_never_writes_past_dos_buffers
+ *
+ * Animator's script fnsplit fills dir[67], file[9] and suff[5] (and dev[3])
+ * and nothing past them.  Each buffer sits in a struct followed by guard
+ * bytes that must survive every call, whether the split succeeds, cuts a long
+ * name, or fails.  main() returns the number of the first failed check, or 0.
+ */
+
+#include <errcodes.h>
+
+#define GUARD 0x5A
+#define GUARD_SIZE 8
+
+struct split_bufs {
+	char dev[3];
+	char dev_guard[GUARD_SIZE];
+	char dir[67];
+	char dir_guard[GUARD_SIZE];
+	char file[9];
+	char file_guard[GUARD_SIZE];
+	char suff[5];
+	char suff_guard[GUARD_SIZE];
+};
+
+struct split_bufs bufs;
+
+void reset_bufs()
+{
+	memset(&bufs, GUARD, sizeof(bufs));
+	strcpy(bufs.dev, "u");
+	strcpy(bufs.dir, "unset");
+	strcpy(bufs.file, "unset");
+	strcpy(bufs.suff, "u");
+}
+
+int guard_ok(char *guard)
+{
+	int i;
+
+	for (i = 0; i < GUARD_SIZE; ++i)
+		if (guard[i] != GUARD)
+			return 0;
+	return 1;
+}
+
+int guards_ok()
+{
+	return guard_ok(bufs.dev_guard) && guard_ok(bufs.dir_guard)
+		&& guard_ok(bufs.file_guard) && guard_ok(bufs.suff_guard);
+}
+
+ErrCode split(char *path)
+{
+	reset_bufs();
+	return fnsplit(path, bufs.dev, bufs.dir, bufs.file, bufs.suff);
+}
+
+int main()
+{
+	char path[PATH_SIZE];
+	char folder[PATH_SIZE];
+	int i;
+
+	/* A long name and suffix are cut to what the buffers hold. */
+	if (split("/shows/background_image.jpeg") != Success)
+		return 1;
+	if (!guards_ok())
+		return 2;
+	if (strcmp(bufs.dir, "/shows/") != 0 || strcmp(bufs.file, "backgrou") != 0
+		|| strcmp(bufs.suff, ".jpe") != 0 || strcmp(bufs.dev, "") != 0)
+		return 3;
+
+	/* Device and a name with two dots: the suffix starts at the first. */
+	if (split("C:\\ANI\\bar.baz.txt") != Success)
+		return 4;
+	if (!guards_ok())
+		return 5;
+	if (strcmp(bufs.dev, "C:") != 0 || strcmp(bufs.dir, "\\ANI\\") != 0
+		|| strcmp(bufs.file, "bar") != 0 || strcmp(bufs.suff, ".baz") != 0)
+		return 6;
+
+	/* A folder of exactly 66 characters fills dir[67]. */
+	strcpy(folder, "/");
+	for (i = 0; i < 64; ++i)
+		strcat(folder, "d");
+	strcat(folder, "/");
+	sprintf(path, "%sname.txt", folder);
+	if (split(path) != Success)
+		return 7;
+	if (!guards_ok())
+		return 8;
+	if (strcmp(bufs.dir, folder) != 0 || strcmp(bufs.file, "name") != 0)
+		return 9;
+
+	/* One more character fails and leaves every buffer as it was. */
+	strcpy(folder, "/");
+	for (i = 0; i < 65; ++i)
+		strcat(folder, "d");
+	strcat(folder, "/");
+	sprintf(path, "%sname.txt", folder);
+	if (split(path) >= Success)
+		return 10;
+	if (!guards_ok())
+		return 11;
+	if (strcmp(bufs.dir, "unset") != 0 || strcmp(bufs.file, "unset") != 0
+		|| strcmp(bufs.suff, "u") != 0 || strcmp(bufs.dev, "u") != 0)
+		return 12;
+
+	/* A 100-character folder fails the same way. */
+	strcpy(folder, "/");
+	for (i = 0; i < 98; ++i)
+		strcat(folder, "f");
+	strcat(folder, "/");
+	sprintf(path, "%sname.txt", folder);
+	if (split(path) >= Success)
+		return 13;
+	if (!guards_ok())
+		return 14;
+
+	/* A bad device and an empty path fail without writing. */
+	if (split("9:bad.poc") >= Success)
+		return 15;
+	if (split("") >= Success)
+		return 16;
+	if (!guards_ok() || strcmp(bufs.dir, "unset") != 0)
+		return 17;
+	return 0;
+}

@@ -22,10 +22,10 @@ JFDEVO = \
 
 FPARSEO = \
  filepath.obj \
- fpaddsub.obj fparsdev.obj fparsdir.obj fpconcat.obj fpdirlen.obj\
+ fpaddsub.obj fpconcat.obj fpdirlen.obj\
  fpfulfil.obj fpgetdir.obj fpgetful.obj fpgetnam.obj fpincnam.obj\
- fpissuff.obj fpmkfile.obj fpnmerge.obj fpnsplit.obj fppfxlen.obj\
- fpremnam.obj fpspltpa.obj fpsuffix.obj fpsufget.obj\
+ fpissuff.obj fpmkfile.obj fppfxlen.obj\
+ fpremnam.obj fpsuffix.obj fpsufget.obj\
  fpsufhas.obj fpsuffin.obj fpsufrem.obj fpnamein.obj fpsetnam.obj 
 
 ## jfile modules that only handle dos files, NO internal ram disk NO temp
