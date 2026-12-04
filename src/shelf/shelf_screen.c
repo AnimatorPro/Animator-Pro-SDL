@@ -23,6 +23,7 @@
 #include "rastcurs.h"
 #include "rastext.h"
 #include "shelf.h"
+#include "shelf_play.h"
 #include "shelf_screen.h"
 #include "shelf_store.h"
 #include "shelf_thumb.h"
@@ -59,6 +60,12 @@
 #define FIND_MAX 64    /* bytes of FIND text */
 
 #define HISTORY_MAX 32 /* folders Back remembers */
+
+/* The preview: a flic without a speed plays at this many milliseconds a
+ * frame, and a tick decodes for at most PREVIEW_BUDGET_MS before letting
+ * input in again. */
+#define PREVIEW_DEFAULT_MS 70
+#define PREVIEW_BUDGET_MS 15
 
 /* The PLACES pull-down: under PLACES, rows of PLACE_ROW_H, separators of
  * PLACE_SEP_H, text indented PLACE_TEXT_X from its left edge. */
@@ -125,6 +132,17 @@ typedef struct shelf_screen {
 	int history_count;
 	char history[HISTORY_MAX][PATH_SIZE];
 	Shelf_store store; /* recents, pins and the sort, read when PLACES or SORT opens */
+	/* The preview: the selected flic playing in the strip and on its tile.
+	 * frame is the position the scrub bar shows; the player decodes toward
+	 * it on the input loop's wait task, and until it has a frame past the
+	 * first the first frame shows from the thumbnail cache. */
+	Shelf_player player;
+	bool player_failed; /* the flic would not open or decode: stay on the first frame */
+	int frame;
+	bool playing;     /* advancing on its own */
+	long due;         /* shelf_millis() at which the next frame is wanted */
+	bool strip_focus; /* Left and Right step the preview's frames */
+	Waitask tick;
 } Shelf_screen;
 
 /* A row of a pull-down: PLACES or SORT. */
@@ -155,6 +173,8 @@ typedef struct places {
 
 static Shelf_screen* ss; /* the open shelf */
 static int64_t clock_override;
+static bool millis_fixed;
+static long fixed_millis;
 
 /* The entry at position pos of the grid. */
 static const Shelf_entry* shown(int pos)
@@ -174,6 +194,18 @@ void shelf_screen_set_clock(int64_t now)
 static int64_t shelf_now(void)
 {
 	return clock_override != 0 ? clock_override : (int64_t)time(NULL);
+}
+
+void shelf_screen_set_millis(bool fixed, long now)
+{
+	millis_fixed = fixed;
+	fixed_millis = now;
+}
+
+/* The preview's clock, in milliseconds. */
+static long shelf_millis(void)
+{
+	return millis_fixed ? fixed_millis : pj_clock_1000();
 }
 
 void shelf_format_size(char* dst, size_t dst_size, int64_t size)
@@ -503,10 +535,26 @@ static void text_centred(Raster* r, Vfont* f, const char* const* lines, int n, c
 	}
 }
 
-/* The first frame of entry e, shrunk to fit the 320x200 box x,y,w,h at the
- * screen's scale and centred in it, as UI pixels; "CAN'T READ!" in red when
- * the file cannot be read. */
-static void draw_thumb(Raster* r, Vfont* f, const Shelf_entry* e, int x, int y, int w, int h)
+/* The selected entry, NULL for none. */
+static const Shelf_entry* selected_entry(void)
+{
+	return ss->selected >= 0 && ss->selected < ss->view_count ? shown(ss->selected) : NULL;
+}
+
+/* The frame the preview shows: the player's once it has one past the
+ * first, else the first. */
+static int preview_shows(void)
+{
+	return ss->player.open && ss->player.decoded > 0 ? ss->player.decoded : 0;
+}
+
+/* Entry e shrunk to fit the 320x200 box x,y,w,h at the screen's scale and
+ * centred in it, as UI pixels: the preview's frame from player stamp slot
+ * when slot >= 0 and the preview is past the first frame, else the first
+ * frame from the thumbnail cache; "CAN'T READ!" in red when the file
+ * cannot be read. */
+static void draw_thumb(Raster* r, Vfont* f, const Shelf_entry* e, int x, int y, int w, int h,
+					   int slot)
 {
 	static const char* const cant_read[] = {"CAN'T", "READ!"};
 	Rectangle b;
@@ -514,7 +562,10 @@ static void draw_thumb(Raster* r, Vfont* f, const Shelf_entry* e, int x, int y, 
 	int check;
 
 	scale_box(x, y, w, h, &b);
-	if (!e->unreadable) {
+	if (slot >= 0 && preview_shows() > 0) {
+		stamp = shelf_player_stamp(&ss->player, slot, b.width, b.height);
+	}
+	if (stamp == NULL && !e->unreadable) {
 		check = 4 * ss->num / ss->den;
 		stamp = shelf_thumb_get(e->path, e->mtime, b.width, b.height, e->kind == SHELF_KIND_CEL,
 								check, NULL);
@@ -527,6 +578,18 @@ static void draw_thumb(Raster* r, Vfont* f, const Shelf_entry* e, int x, int y, 
 	pj_blitrect((Raster*)stamp, 0, 0, r, b.x + (b.width - stamp->width) / 2,
 				b.y + (b.height - stamp->height) / 2, stamp->width, stamp->height);
 	pj_class_pop();
+}
+
+/* The mockup's play marker on the selected tile at x,y (320x200): a red
+ * box with a white triangle, at the tile's bottom left. */
+static void draw_play_marker(Raster* r, int x, int y)
+{
+	Pixel white = mc(r, MC_BRIGHT);
+
+	fill(r, x + 2, y + 28, 8, 7, mc(r, MC_RED));
+	fill(r, x + 4, y + 29, 1, 5, white);
+	fill(r, x + 5, y + 30, 1, 3, white);
+	fill(r, x + 6, y + 31, 1, 1, white);
 }
 
 static void draw_tile(Raster* r, Vfont* f, int slot, int ix)
@@ -542,7 +605,10 @@ static void draw_tile(Raster* r, Vfont* f, int slot, int ix)
 	if (e->is_folder) {
 		draw_folder_icon(r, x + 1, y + 1, TILE_W - 2, TILE_H - 2);
 	} else {
-		draw_thumb(r, f, e, x + 1, y + 1, TILE_W - 2, TILE_H - 2);
+		draw_thumb(r, f, e, x + 1, y + 1, TILE_W - 2, TILE_H - 2, selected ? 0 : -1);
+	}
+	if (selected && ss->playing) {
+		draw_play_marker(r, x, y);
 	}
 	if (selected) {
 		thick_frame(r, x, y, TILE_W, TILE_H, red);
@@ -627,7 +693,7 @@ static void see_preview(Button* b)
 		draw_folder_icon(r, o->x + 1, o->y + 1, o->width - 2, o->height - 2);
 	} else {
 		draw_thumb(r, bfont(b), shown(ss->selected), o->x + 1, o->y + 1,
-				   o->width - 2, o->height - 2);
+				   o->width - 2, o->height - 2, 1);
 	}
 }
 
@@ -650,15 +716,40 @@ static void see_details(Button* b)
 	text_in(r, f, l2, o->x, o->y + 16, o->width, mc(r, MC_BLACK));
 }
 
+/* Where frame of frames sits on the scrub bar o (320x200 x). */
+static int scrub_x(const Rectangle* o, int frame, int frames)
+{
+	return frames > 1 ? o->x + frame * (o->width - 2) / (frames - 1) : o->x;
+}
+
+/* The frame of frames at 320x200 x on the scrub bar o, the nearest. */
+static int scrub_frame(const Rectangle* o, int x, int frames)
+{
+	int f;
+
+	if (frames <= 1) {
+		return 0;
+	}
+	f = ((x - o->x) * (frames - 1) + (o->width - 2) / 2) / (o->width - 2);
+	return f < 0 ? 0 : (f >= frames ? frames - 1 : f);
+}
+
+/* The scrub bar: the part played dark grey, the position a red mark. */
 static void see_scrub(Button* b)
 {
 	Raster* r = broot(b);
 	const Rectangle* o = &b->orig_rect;
+	const Shelf_entry* e = selected_entry();
+	int at;
 
 	fill(r, o->x, o->y, o->width, o->height, mc(r, MC_WHITE));
 	fill(r, o->x, o->y + 1, o->width, o->height - 2, mc(r, MC_BLACK));
-	if (ss->selected >= 0 && !shown(ss->selected)->is_folder) {
-		fill(r, o->x, o->y, 2, o->height, mc(r, MC_RED));
+	if (e != NULL && !e->is_folder) {
+		at = scrub_x(o, ss->frame, e->frames);
+		if (at > o->x) {
+			fill(r, o->x, o->y + 1, at - o->x, o->height - 2, mc(r, MC_GREY));
+		}
+		fill(r, at, o->y, 2, o->height, mc(r, MC_RED));
 	}
 }
 
@@ -731,6 +822,207 @@ static void feel_scroll_bar(Button* b)
 	}
 }
 
+/*--------------------------------------------------------------*/
+/* The preview.                                                 */
+/*--------------------------------------------------------------*/
+
+static void redraw_all(Menuwndo* mw);
+
+static int preview_speed(const Shelf_entry* e)
+{
+	return e->speed_ms > 0 ? e->speed_ms : PREVIEW_DEFAULT_MS;
+}
+
+/* PLAY is lit while the preview plays. */
+static void set_play_lit(void)
+{
+	if (ss->playing) {
+		ss->buttons[B_PLAY].flags |= MB_HILIT;
+	} else {
+		ss->buttons[B_PLAY].flags &= ~MB_HILIT;
+	}
+}
+
+/* Start the selection's preview afresh at its first frame, playing when it
+ * animates.  The flic is opened when a frame past the first is wanted. */
+static void reset_preview(void)
+{
+	const Shelf_entry* e = selected_entry();
+
+	shelf_player_close(&ss->player);
+	ss->player_failed = false;
+	ss->frame = 0;
+	ss->playing = shelf_preview_animates(e);
+	ss->due = shelf_millis() + (e != NULL ? preview_speed(e) : 0);
+	set_play_lit();
+}
+
+/* Is the menu up, so the preview can draw? */
+static bool shelf_drawable(void)
+{
+	return ss->buttons[B_GRID].root != NULL;
+}
+
+/* Redraw the preview box and the selected tile's picture. */
+static void redraw_preview_images(void)
+{
+	int slot = ss->selected - ss->top_row * COLS;
+	Button* grid = &ss->buttons[B_GRID];
+
+	if (!shelf_drawable()) {
+		return;
+	}
+	draw_buttontop(&ss->buttons[B_PREVIEW]);
+	if (slot >= 0 && slot < COLS * ROWS) {
+		draw_tile(broot(grid), bfont(grid), slot, ss->selected);
+	}
+}
+
+/* Decode toward the preview's position, for a moment at most, and redraw
+ * what shows when its frame changed. */
+static void advance_player(void)
+{
+	const Shelf_entry* e = selected_entry();
+
+	if (!shelf_preview_animates(e) || ss->player_failed) {
+		return;
+	}
+	if (!ss->player.open) {
+		if (ss->frame == 0) {
+			return; /* the first frame shows from the cache */
+		}
+		if (shelf_player_open(&ss->player, e->path) < Success) {
+			ss->player_failed = true;
+			return;
+		}
+	}
+	ss->player.target = ss->frame;
+	if (shelf_player_step(&ss->player, PREVIEW_BUDGET_MS)) {
+		redraw_preview_images();
+	}
+	if (!ss->player.open) {
+		ss->player_failed = true;
+	}
+}
+
+/* The input loop's wait task: while playing, move to the next frame each
+ * time the flic's speed has passed (dropping frames rather than catching
+ * up), then decode toward the position. */
+static int preview_tick(Waitask* wt)
+{
+	const Shelf_entry* e;
+	long now;
+
+	(void)wt;
+	if (ss == NULL || !shelf_drawable()) {
+		return 0;
+	}
+	e = selected_entry();
+	if (!shelf_preview_animates(e)) {
+		return 0;
+	}
+	now = shelf_millis();
+	if (ss->playing && now - ss->due >= 0) {
+		ss->frame = (ss->frame + 1) % e->frames;
+		ss->due += preview_speed(e);
+		if (now - ss->due >= 0) {
+			ss->due = now + preview_speed(e);
+		}
+		draw_buttontop(&ss->buttons[B_SCRUB]);
+	}
+	advance_player();
+	return 0;
+}
+
+/* Show frame (clamped to the flic) and pause. */
+static void set_frame(int frame)
+{
+	const Shelf_entry* e = selected_entry();
+	bool was_playing = ss->playing;
+
+	if (!shelf_preview_animates(e)) {
+		return;
+	}
+	frame = frame < 0 ? 0 : (frame >= e->frames ? e->frames - 1 : frame);
+	ss->playing = false;
+	set_play_lit();
+	if (was_playing) {
+		draw_buttontop(&ss->buttons[B_PLAY]);
+		redraw_preview_images(); /* the play marker goes */
+	}
+	if (frame != ss->frame) {
+		ss->frame = frame;
+		draw_buttontop(&ss->buttons[B_SCRUB]);
+		if (frame == 0) {
+			redraw_preview_images(); /* back to the cached first frame */
+		}
+	}
+	advance_player();
+}
+
+/* Dragging on the scrub bar sets the frame and pauses. */
+static void feel_scrub(Button* b)
+{
+	const Shelf_entry* e = selected_entry();
+	int x, y;
+
+	if (!shelf_preview_animates(e)) {
+		return;
+	}
+	ss->strip_focus = true;
+	for (;;) {
+		mouse_320(b, &x, &y);
+		set_frame(scrub_frame(&b->orig_rect, x, e->frames));
+		if (!ISDOWN(MBPEN)) {
+			break;
+		}
+		wait_input(MMOVE | MBPEN | MBPUP);
+	}
+}
+
+/* PLAY: play or pause the preview. */
+static void feel_play(Button* b)
+{
+	const Shelf_entry* e = selected_entry();
+
+	ss->strip_focus = true;
+	if (!shelf_preview_animates(e)) {
+		return;
+	}
+	ss->playing = !ss->playing;
+	if (ss->playing) {
+		ss->due = shelf_millis() + preview_speed(e);
+	}
+	set_play_lit();
+	draw_buttontop(b);
+	redraw_preview_images();
+}
+
+/* Full-screen PLAY of the selection (a click on the preview, or the right
+ * button on PLAY), then the shelf again. */
+static void feel_full_play(Button* b)
+{
+	const Shelf_entry* e = selected_entry();
+
+	ss->strip_focus = true;
+	if (e == NULL || e->is_folder || e->unreadable) {
+		return;
+	}
+	shelf_play_full(e->path);
+	redraw_all(b->root);
+}
+
+/* Left and Right while the strip has focus step the preview a frame. */
+static bool strip_key(SHORT key)
+{
+	if (!ss->strip_focus || !shelf_preview_animates(selected_entry()) ||
+		((USHORT)key != LARROW && (USHORT)key != RARROW)) {
+		return false;
+	}
+	set_frame(ss->frame + ((USHORT)key == RARROW ? 1 : -1));
+	return true;
+}
+
 static void redraw_selection(void)
 {
 	draw_buttontop(&ss->buttons[B_GRID]);
@@ -738,6 +1030,7 @@ static void redraw_selection(void)
 	draw_buttontop(&ss->buttons[B_PREVIEW]);
 	draw_buttontop(&ss->buttons[B_DETAILS]);
 	draw_buttontop(&ss->buttons[B_SCRUB]);
+	draw_buttontop(&ss->buttons[B_PLAY]);
 }
 
 /* Select entry ix (clamped to the list), scrolling so it shows. */
@@ -761,6 +1054,7 @@ static void select_entry(int ix)
 		ss->top_row = row - ROWS + 1;
 	}
 	ss->selected = ix;
+	reset_preview();
 	redraw_selection();
 }
 
@@ -820,6 +1114,7 @@ static void filter_view(int keep)
 		pos = ss->find[0] != '\0' ? (ss->view_count > 0 ? 0 : -1) : initial_selection(NULL);
 	}
 	ss->selected = pos;
+	reset_preview();
 	if (pos >= ROWS * COLS) {
 		ss->top_row = pos / COLS - ROWS + 1;
 	}
@@ -1163,6 +1458,7 @@ static int run_pulldown(Button* b, const Places* p)
 	b->flags |= MB_HILIT;
 	draw_buttontop(b);
 	draw_places(r, mw->font, p, hover);
+	disable_wtasks(); /* the preview stays still under the pull-down */
 	for (;;) {
 		wait_input(MMOVE | MBPEN | MBRIGHT | KEYHIT);
 		mouse_320(b, &x, &y);
@@ -1194,6 +1490,7 @@ static int run_pulldown(Button* b, const Places* p)
 			break;
 		}
 	}
+	enable_wtasks();
 	b->flags &= ~MB_HILIT;
 	return pick;
 }
@@ -1416,6 +1713,21 @@ const Shelf_entry* shelf_screen_selected(void)
 	return ss != NULL ? shelf_screen_shown(ss->selected) : NULL;
 }
 
+int shelf_screen_preview_frame(void)
+{
+	return ss != NULL ? preview_shows() : -1;
+}
+
+int shelf_screen_preview_position(void)
+{
+	return ss != NULL ? ss->frame : -1;
+}
+
+bool shelf_screen_preview_playing(void)
+{
+	return ss != NULL && ss->playing;
+}
+
 bool shelf_screen_finding(void)
 {
 	return ss != NULL && ss->finding;
@@ -1452,6 +1764,7 @@ static void feel_grid(Button* b)
 	int x, y, col, row, ix;
 	long now = pj_clock_1000();
 
+	ss->strip_focus = false;
 	mouse_320(b, &x, &y);
 	if (x < TILE_X0 || y < TILE_Y0) {
 		return;
@@ -1538,6 +1851,7 @@ static bool shelf_key(SHORT key)
 		default:
 			return false;
 	}
+	ss->strip_focus = false;
 	select_entry(sel);
 	return true;
 }
@@ -1549,6 +1863,9 @@ static int shelf_domenu(Menuhdr* mh)
 	}
 	if (JSTHIT(KEYHIT) && icb.inkey == '\b') {
 		go_up(mh->mw);
+		return 2;
+	}
+	if (JSTHIT(KEYHIT) && strip_key(icb.inkey)) {
 		return 2;
 	}
 	if (JSTHIT(KEYHIT) && shelf_key(icb.inkey)) {
@@ -1648,10 +1965,11 @@ static void layout(void)
 	button(B_SCROLL_BAR, SCROLL_X, GRID_Y + 10, SCROLL_W, GRID_H - 20, NULL, see_scroll_bar,
 		   feel_scroll_bar, false);
 
-	button(B_PREVIEW, 3, 155, 66, 42, NULL, see_preview, NULL, false);
+	button(B_PREVIEW, 3, 155, 66, 42, NULL, see_preview, feel_full_play, false);
 	button(B_DETAILS, STRIP_TEXT_X, 156, STRIP_TEXT_W, 23, NULL, see_details, NULL, false);
-	button(B_SCRUB, STRIP_TEXT_X, 179, STRIP_TEXT_W, 6, NULL, see_scrub, NULL, false);
-	button(B_PLAY, 73, 187, 30, 11, "PLAY", ccorner_text, NULL, false);
+	button(B_SCRUB, STRIP_TEXT_X, 179, STRIP_TEXT_W, 6, NULL, see_scrub, feel_scrub, false);
+	button(B_PLAY, 73, 187, 30, 11, "PLAY", ccorner_text, feel_play, ss->playing);
+	ss->buttons[B_PLAY].optme = (void*)feel_full_play;
 	button(B_AS_CEL, 106, 187, 42, 11, "AS CEL", ccorner_text, NULL, false);
 	button(B_MORE, 151, 187, 36, 11, "MORE", ccorner_text, NULL, false);
 	button(B_CANCEL, 236, 187, 44, 11, "CANCEL", ccorner_text, feel_cancel, false);
@@ -1733,12 +2051,14 @@ static Errcode run_shelf(const char* folder, const char* select_name, Shelf_kind
 	ss->chosen = chosen;
 	ss->chosen_size = size;
 	ss->last_click_ix = -1;
+	shelf_player_init(&ss->player);
 	shelf_init(&ss->shelf);
 	load_store();
 	ss->sort = ss->store.sort;
 	list_folder(folder);
 	sort_listing();
 	ss->selected = initial_selection(select_name);
+	reset_preview();
 	if (top_row != NULL && *top_row > 0) {
 		ss->top_row = *top_row < last_top_row() ? *top_row : last_top_row();
 	}
@@ -1764,7 +2084,11 @@ static Errcode run_shelf(const char* folder, const char* select_name, Shelf_kind
 	shelf_ui_base(base);
 	unzoom();
 	mc_set_ui_base(base);
+	init_waitask(&ss->tick, (FUNC)preview_tick, NULL, WT_KILLCURSOR);
+	add_waitask(&ss->tick);
 	err = do_reqloop(vb.screen, &menu, NULL, NULL, NULL);
+	rem_waitask(&ss->tick);
+	shelf_player_close(&ss->player);
 	mc_set_ui_base(NULL);
 	rezoom();
 

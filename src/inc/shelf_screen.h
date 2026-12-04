@@ -47,7 +47,15 @@
  * Backspace edits it, Escape closes it and shows everything again, and
  * Enter opens the selection.  SORT orders the grid by name, date, size or
  * frames (folders first); the choice is kept in the shelf store for the
- * next opening.  A change of either scrolls the grid to the top. */
+ * next opening.  A change of either scrolls the grid to the top.
+ *
+ * The selected flic plays in the preview box and on its tile (which shows
+ * the play marker while it plays) at the flic's own speed, on the input
+ * loop's wait task; cels and stills do not animate.  PLAY plays or pauses
+ * it.  A click or drag on the scrub bar sets the frame and pauses, and then
+ * Left and Right step a frame (until the grid is used again).  A click on
+ * the preview, or the right button on PLAY, plays the file full screen
+ * until a click or key (shelf_play_full). */
 Errcode shelf_open(const char* folder, Shelf_kind kind, char* chosen, size_t size);
 
 /* The folder the shelf starts in for a stored path (a Vset_path's path):
@@ -104,5 +112,15 @@ const char* shelf_screen_sort_label(void);
 /* For tests: the time the strip compares modification times with (0: the
  * clock). */
 void shelf_screen_set_clock(int64_t now);
+
+/* For tests: the preview's millisecond clock stopped at now when fixed,
+ * else pj_clock_1000(). */
+void shelf_screen_set_millis(bool fixed, long now);
+
+/* For tests: the frame the preview shows (-1 with no shelf open), the
+ * frame the scrub bar is at, and whether the preview is playing. */
+int shelf_screen_preview_frame(void);
+int shelf_screen_preview_position(void);
+bool shelf_screen_preview_playing(void);
 
 #endif

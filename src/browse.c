@@ -13,6 +13,7 @@
 #include "palmenu.h"
 #include "rastcurs.h"
 #include "scroller.h"
+#include "shelf_play.h"
 #include "shelf_screen.h"
 #include "softmenu.h"
 #include "wildlist.h"
@@ -319,65 +320,6 @@ static int new_bdrawer(void* drawer)
 	return (0);
 }
 
-static Errcode view_anim(char* name, Rcel* screen, bool loop)
-/* View an animation or cel */
-/* loop is 0 or 1.  1 if want to repeat animation until key hit */
-{
-	Errcode err;
-	Flifile flif;
-	LONG clock;
-	Rcel stack_cel; /* (clipped) cel to play fli */
-	Rcel* cel;
-	int i;
-
-	err = pj_fli_open(name, &flif, XREADONLY);
-	if (err < Success) {
-		pj_clear_rast(screen);
-		if ((err = load_pic(name, screen, 0, true)) >= Success) {
-			if (loop) {
-				wait_click();
-			} else {
-				timed_wait_input(ANY_CLICK, 5000); /* wait 5 seconds */
-			}
-		}
-		return (err);
-	}
-
-	cel = center_virtual_rcel(screen, &stack_cel, flif.hdr.width, flif.hdr.height);
-	if (cel->width < screen->width || cel->height < screen->height) {
-		pj_clear_rast(screen);
-	}
-
-	xffseek(flif.xf, flif.hdr.frame1_oset, XSEEK_SET);
-	clock = pj_clock_1000();
-	hide_mouse();
-
-	i = 0;
-	do {
-		for (; i <= flif.hdr.frame_count; i++) {
-			if ((pj_fli_read_next(name, &flif, cel, 1)) < 0) {
-				goto OUT;
-			}
-			clock += flif.hdr.speed;
-			if (!wait_til(clock)) {
-				goto OUT;
-			}
-			if (clock > pj_clock_1000()) {
-				clock = pj_clock_1000();
-			}
-		}
-		if (loop) {
-			xfseek(flif.xf, flif.hdr.frame2_oset, XSEEK_SET);
-			i = 1; /* got first frame already last ringed it */
-		}
-	} while (loop);
-
-OUT:
-	pj_fli_close(&flif);
-	show_mouse();
-	return (err);
-}
-
 static void draw_cpi(Button* m)
 {
 	Raster* root = (Raster*)(m->root);
@@ -499,10 +441,10 @@ static void save_view_anim(bool loop)
 	Rcel_save opic;
 
 	if (report_temp_save_rcel(&opic, vb.cel_a) >= Success) {
-		err = view_anim(CPI_NAME, vb.cel_a, loop);
+		err = shelf_view_anim(CPI_NAME, vb.cel_a, loop);
 		report_temp_restore_rcel(&opic, vb.cel_a);
 	} else {
-		err = view_anim(CPI_NAME, vb.cel_a, loop);
+		err = shelf_view_anim(CPI_NAME, vb.cel_a, loop);
 		make_browse_cmap();
 		draw_menu(&bro_menu);
 	}

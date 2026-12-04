@@ -44,6 +44,7 @@
 #include "script_input.h"
 #include "shelf_fixture.h"
 #include "shelf_golden.h"
+#include "shelf_play.h"
 #include "undo_fixture.h"
 
 #ifdef _MSC_VER
@@ -54,8 +55,13 @@
 #define utimbuf _utimbuf
 #endif
 
+/* The preview's clock at the start of every test: stopped, so a preview
+ * moves only when a test moves the clock. */
+#define START_MILLIS 1000
+
 static void test_setup(void)
 {
+	shelf_screen_set_millis(true, START_MILLIS);
 }
 
 static void test_teardown(void)
@@ -65,6 +71,7 @@ static void test_teardown(void)
 	shelf_fixture_remove();
 	shelf_golden_set_dir(NULL);
 	shelf_screen_set_clock(0);
+	shelf_screen_set_millis(false, 0);
 	undo_fixture_set_screen_size(0, 0);
 	undo_fixture_cleanup();
 }
@@ -1095,7 +1102,8 @@ MU_TEST(unreadable_file_shows_cant_read)
 	mu_assert_int_eq(1, th.probes);
 	mu_assert_int_eq(0, th.golden);
 
-	/* red text in the two bad files' boxes, none in the good one's */
+	/* red text in the two bad files' boxes, none in the good one's but
+	 * the play marker it shows as the selection (8x7 at its bottom left) */
 	red = mc_rgb(MC_RED);
 	{
 		const GoldenFrame* f = &th.frames[0];
@@ -1108,6 +1116,10 @@ MU_TEST(unreadable_file_shows_cant_read)
 			reds = 0;
 			for (y = in.y; y < in.y + in.height; y++) {
 				for (x = in.x; x < in.x + in.width; x++) {
+					if (slot == 0 && x >= in.x + 1 && x < in.x + 9 && y >= in.y + 27 &&
+						y < in.y + 34) {
+						continue;
+					}
 					reds += rgb_is(f, x, y, &red);
 				}
 			}
@@ -2305,6 +2317,399 @@ MU_TEST(sort_choice_survives_reopening)
 	pj_delete(shelf_store_path());
 }
 
+
+/*--------------------------------------------------------------*/
+/* Preview and PLAY.                                            */
+/*--------------------------------------------------------------*/
+
+/* The fixture's flics play at 71 milliseconds a frame. */
+#define FIXTURE_SPEED 71
+
+/* The preview box inside its frame, and the scrub bar, at 320x200. */
+#define PREVIEW_X 4
+#define PREVIEW_Y 156
+#define PREVIEW_W 64
+#define PREVIEW_H 40
+#define SCRUB_X0 73
+#define SCRUB_W 245
+#define SCRUB_Y 181
+#define PLAY_X 88
+#define PLAY_Y 192
+
+/* x on the scrub bar for frame of frames. */
+static int scrub_at(int frame, int frames)
+{
+	return SCRUB_X0 + frame * (SCRUB_W - 2) / (frames - 1);
+}
+
+/* What the preview probes saw, one record per probe; each probe then sets
+ * the preview's clock to its entry in pv.clock. */
+#define PV_MAX 12
+static struct {
+	int probes;
+	int frame[PV_MAX];    /* shelf_screen_preview_frame() */
+	int position[PV_MAX]; /* shelf_screen_preview_position() */
+	bool playing[PV_MAX];
+	const Shelf_entry* selected[PV_MAX];
+	long clock[PV_MAX]; /* 0: leave the clock */
+	GoldenFrame frames[PV_MAX];
+	bool capture;
+	const char* golden[PV_MAX]; /* checked when set */
+	int golden_result[PV_MAX];
+	/* during full-screen PLAY */
+	uint32_t table[PJ_PRESENT_TABLE_SIZE];
+	Rgb3 ctab[COLORS];
+	UBYTE centre_class;
+} pv;
+
+static void probe_preview(void)
+{
+	int n = pv.probes;
+
+	if (n >= PV_MAX) {
+		return;
+	}
+	pv.frame[n] = shelf_screen_preview_frame();
+	pv.position[n] = shelf_screen_preview_position();
+	pv.playing[n] = shelf_screen_preview_playing();
+	pv.selected[n] = shelf_screen_selected();
+	if (pv.capture) {
+		golden_capture_screen(&pv.frames[n]);
+	}
+	if (pv.golden[n] != NULL) {
+		pv.golden_result[n] = shelf_golden_check_screen(pv.golden[n]);
+	}
+	if (pv.clock[n] != 0) {
+		shelf_screen_set_millis(true, pv.clock[n]);
+	}
+	pv.probes++;
+}
+
+static void reset_pv(void)
+{
+	int i;
+
+	for (i = 0; i < PV_MAX; i++) {
+		golden_frame_free(&pv.frames[i]);
+	}
+	memset(&pv, 0, sizeof(pv));
+}
+
+/* Do two captures differ inside the 320x200 box x,y,w,h? */
+static bool differ_in(const GoldenFrame* a, const GoldenFrame* b, int x, int y, int w, int h)
+{
+	int i, j;
+
+	for (j = y; j < y + h; j++) {
+		for (i = x; i < x + w; i++) {
+			size_t at = ((size_t)j * a->width + i) * 3;
+
+			if (memcmp(a->rgb + at, b->rgb + at, 3) != 0) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/* A folder holding one flic, play.flc, of frames frames (or a cel). */
+static const char* make_play_folder(const char* name, int frames, bool cel)
+{
+	const char* dir = new_folder(name);
+
+	write_file(dir, cel ? "play.cel" : "play.flc", 64, 40, frames, cel, false, 4);
+	return dir;
+}
+
+MU_TEST(preview_advances_at_flic_speed)
+{
+	static const Input_step steps[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, probe_preview, 0},
+		{PARK, PARK, 0, probe_preview, 0},
+		{PARK, PARK, 0, probe_preview, 0},
+		{PARK, PARK, 0, probe_preview, 0},
+		{PARK, PARK, 0, probe_preview, 0},
+		{PARK, PARK, 0, probe_preview, 0},
+		{PARK, PARK, 0, probe_preview, 0},
+	};
+	const long t0 = START_MILLIS, s = FIXTURE_SPEED;
+	const char* dir;
+
+	mu_check(undo_fixture_init(1) >= Success);
+	dir = make_play_folder("speed", 3, false);
+	reset_pv();
+	pv.capture = true;
+	/* Each probe sees what the poll before it did, then sets the clock for
+	 * the next poll: one tick short of a frame, a frame, and so on. */
+	pv.clock[0] = t0 + s - 1;
+	pv.clock[1] = t0 + s;
+	pv.clock[2] = t0 + 2 * s - 1;
+	pv.clock[3] = t0 + 2 * s;
+	pv.clock[4] = t0 + 3 * s;
+	pv.clock[5] = t0 + 3 * s + 2;
+	mu_assert_int_eq(Err_abort, open_with_steps(dir, steps, 9));
+	mu_assert_int_eq(7, pv.probes);
+
+	/* opened playing, at the first frame */
+	mu_check(pv.playing[0]);
+	mu_assert_int_eq(0, pv.position[0]);
+	mu_assert_int_eq(0, pv.frame[0]);
+	/* one tick short of the speed: still the first */
+	mu_assert_int_eq(0, pv.position[1]);
+	mu_assert_int_eq(0, pv.frame[1]);
+	/* at the speed, the second, decoded and shown */
+	mu_assert_int_eq(1, pv.position[2]);
+	mu_assert_int_eq(1, pv.frame[2]);
+	mu_check(differ_in(&pv.frames[0], &pv.frames[2], PREVIEW_X, PREVIEW_Y, PREVIEW_W,
+					   PREVIEW_H));
+	mu_assert_int_eq(1, pv.frame[3]);
+	mu_assert_int_eq(2, pv.frame[4]);
+	/* after the last frame, round to the first (from the cache again) */
+	mu_assert_int_eq(0, pv.position[5]);
+	mu_assert_int_eq(0, pv.frame[5]);
+	mu_check(!differ_in(&pv.frames[0], &pv.frames[5], PREVIEW_X, PREVIEW_Y, PREVIEW_W,
+						PREVIEW_H));
+	/* a frame's time has not passed again */
+	mu_assert_int_eq(0, pv.frame[6]);
+	mu_check(pv.playing[6]);
+	reset_pv();
+}
+
+MU_TEST(scrub_sets_frame_and_pauses)
+{
+	const int n = 5;
+	const Input_step steps[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, probe_preview, 0},
+		/* a click on frame 3 */
+		{(SHORT)scrub_at(3, n), SCRUB_Y, MBPEN, NULL, 0},
+		{(SHORT)scrub_at(3, n), SCRUB_Y, 0, NULL, 0},
+		{(SHORT)scrub_at(3, n), SCRUB_Y, 0, probe_preview, 0},
+		/* paused: time passes and it stays */
+		{(SHORT)scrub_at(3, n), SCRUB_Y, 0, probe_preview, 0},
+		/* Right and Left step frames with the strip in focus */
+		{(SHORT)scrub_at(3, n), SCRUB_Y, 0, NULL, RARROW},
+		{(SHORT)scrub_at(3, n), SCRUB_Y, 0, probe_preview, LARROW},
+		{(SHORT)scrub_at(3, n), SCRUB_Y, 0, NULL, LARROW},
+		{(SHORT)scrub_at(3, n), SCRUB_Y, 0, probe_preview, 0},
+		/* a drag from frame 4 to frame 1 */
+		{(SHORT)scrub_at(4, n), SCRUB_Y, MBPEN, NULL, 0},
+		{(SHORT)scrub_at(4, n), SCRUB_Y, MBPEN, probe_preview, 0},
+		{(SHORT)scrub_at(1, n), SCRUB_Y, MBPEN, NULL, 0},
+		{(SHORT)scrub_at(1, n), SCRUB_Y, 0, NULL, 0},
+		{(SHORT)scrub_at(1, n), SCRUB_Y, 0, probe_preview, 0},
+	};
+	const char* dir;
+
+	mu_check(undo_fixture_init(1) >= Success);
+	dir = new_folder("scrub");
+	write_file(dir, "a scrub.flc", 64, 40, n, false, false, 4);
+	write_file(dir, "b other.flc", 64, 40, 2, false, false, 5);
+	reset_pv();
+	pv.clock[1] = START_MILLIS + 10 * FIXTURE_SPEED;
+	mu_assert_int_eq(Err_abort,
+					 open_with_steps(dir, steps, (int)(sizeof(steps) / sizeof(steps[0]))));
+	mu_assert_int_eq(7, pv.probes);
+
+	mu_check(pv.playing[0]);
+	mu_assert_int_eq(0, pv.position[0]);
+	/* the click set frame 3, shown, and paused */
+	mu_assert_int_eq(3, pv.position[1]);
+	mu_assert_int_eq(3, pv.frame[1]);
+	mu_check(!pv.playing[1]);
+	mu_assert_int_eq(3, pv.frame[2]);
+	mu_check(!pv.playing[2]);
+	/* Right, then Left twice: frames, not the selection, moved */
+	mu_assert_int_eq(4, pv.frame[3]);
+	mu_assert_int_eq(2, pv.frame[4]);
+	mu_check(pv.selected[4] == pv.selected[0]);
+	mu_assert_string_eq("a scrub.flc", pv.selected[4]->name);
+	/* the drag followed the mouse and stopped on frame 1 */
+	mu_assert_int_eq(4, pv.frame[5]);
+	mu_assert_int_eq(1, pv.frame[6]);
+	mu_assert_int_eq(1, pv.position[6]);
+	mu_check(!pv.playing[6]);
+	reset_pv();
+}
+
+MU_TEST(cel_preview_does_not_animate)
+{
+	static const Input_step steps[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, probe_preview, 0},
+		{PARK, PARK, 0, probe_preview, 0},
+		{PARK, PARK, 0, probe_preview, 0},
+	};
+	Shelf_entry e;
+	const char* dir;
+
+	memset(&e, 0, sizeof(e));
+	e.kind = SHELF_KIND_FLIC;
+	e.frames = 3;
+	mu_check(shelf_preview_animates(&e));
+	e.kind = SHELF_KIND_CEL; /* a cel of three frames is still a cel */
+	mu_check(!shelf_preview_animates(&e));
+	e.kind = SHELF_KIND_FLIC;
+	e.frames = 1;
+	mu_check(!shelf_preview_animates(&e));
+	e.frames = 3;
+	e.is_folder = true;
+	mu_check(!shelf_preview_animates(&e));
+	e.is_folder = false;
+	e.unreadable = true;
+	mu_check(!shelf_preview_animates(&e));
+	mu_check(!shelf_preview_animates(NULL));
+
+	/* on the shelf, time passes and the cel stays on its first frame */
+	mu_check(undo_fixture_init(1) >= Success);
+	dir = make_play_folder("cel", 3, true);
+	reset_pv();
+	pv.capture = true;
+	pv.clock[0] = START_MILLIS + 5 * FIXTURE_SPEED;
+	pv.clock[1] = START_MILLIS + 9 * FIXTURE_SPEED;
+	mu_assert_int_eq(Err_abort, open_with_steps(dir, steps, 4));
+	mu_assert_int_eq(3, pv.probes);
+	mu_assert_string_eq("play.cel", pv.selected[0]->name);
+	mu_check(!pv.playing[0] && !pv.playing[2]);
+	mu_assert_int_eq(0, pv.position[2]);
+	mu_assert_int_eq(0, pv.frame[2]);
+	mu_check(!differ_in(&pv.frames[0], &pv.frames[2], 0, 0, 320, 200));
+	reset_pv();
+}
+
+static void probe_full_play(void)
+{
+	memcpy(pv.table, pj_present_table(), sizeof(pv.table));
+	memcpy(pv.ctab, vb.screen->wndo.cmap->ctab, sizeof(pv.ctab));
+	pv.centre_class = class_at(160, 100);
+	probe_preview();
+}
+
+MU_TEST(full_screen_play_returns_and_restores_palette)
+{
+	static const Input_step steps[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, probe_preview, 0},
+		/* a click on the preview plays full screen ... */
+		{PREVIEW_X + 30, PREVIEW_Y + 20, MBPEN, NULL, 0},
+		{PREVIEW_X + 30, PREVIEW_Y + 20, 0, NULL, 0},
+		{PREVIEW_X + 30, PREVIEW_Y + 20, 0, probe_full_play, 0},
+		/* ... until a click (off the screen, so no cursor shows) */
+		{PARK, PARK, MBPEN, NULL, 0},
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, probe_preview, 0},
+		/* the right button on PLAY plays full screen too, until a key */
+		{PLAY_X, PLAY_Y, MBRIGHT, NULL, 0},
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, probe_preview, 0},
+		{PARK, PARK, 0, NULL, ' '},
+		{PARK, PARK, 0, probe_preview, 0},
+	};
+	Rgb3 ctab[COLORS];
+	uint32_t before[PJ_PRESENT_TABLE_SIZE];
+	unsigned long sum;
+	const char* dir;
+	int i;
+
+	mu_check(undo_fixture_init(1) >= Success);
+	dir = make_play_folder("full", 3, false);
+	undo_fixture_draw_pattern(5);
+	for (i = 0; i < COLORS; i++) { /* a palette unlike the flic's */
+		vb.pencel->cmap->ctab[i].r = (UBYTE)(255 - i);
+		vb.pencel->cmap->ctab[i].g = (UBYTE)(i * 7);
+		vb.pencel->cmap->ctab[i].b = (UBYTE)(i * 13);
+	}
+	see_cmap();
+	memcpy(ctab, vb.pencel->cmap->ctab, sizeof(ctab));
+	sum = undo_fixture_checksum();
+	memcpy(before, pj_present_table(), sizeof(before));
+
+	reset_pv();
+	pv.capture = true;
+	mu_assert_int_eq(Err_abort,
+					 open_with_steps(dir, steps, (int)(sizeof(steps) / sizeof(steps[0]))));
+	mu_assert_int_eq(5, pv.probes);
+
+	/* while playing: the flic's colours in the picture palette, its
+	 * pixels picture pixels in the middle of the screen */
+	mu_check(memcmp(pv.ctab, ctab, sizeof(ctab)) != 0);
+	mu_check(memcmp(pv.table, before, 256 * sizeof(uint32_t)) != 0);
+	mu_assert_int_eq(PJ_CLASS_PIC, pv.centre_class);
+	mu_check(differ_in(&pv.frames[0], &pv.frames[1], 0, 0, 320, 200));
+	/* the click ended it: the shelf is back as it was */
+	mu_check(!differ_in(&pv.frames[0], &pv.frames[2], 0, 0, 320, 200));
+	/* the right button on PLAY played it full screen, and a key ended it */
+	mu_check(differ_in(&pv.frames[0], &pv.frames[3], 0, 0, 320, 200));
+	mu_check(!differ_in(&pv.frames[0], &pv.frames[4], 0, 0, 320, 200));
+
+	/* after: palette, picture and both tables as they were */
+	mu_check(memcmp(ctab, vb.pencel->cmap->ctab, sizeof(ctab)) == 0);
+	mu_check(undo_fixture_checksum() == sum);
+	mu_check(memcmp(pj_present_table(), before, sizeof(before)) == 0);
+	reset_pv();
+}
+
+/* The play marker on tile slot 0 at 320x200: red box, white triangle. */
+static void check_play_marker(const GoldenFrame* f, bool shown)
+{
+	Rgb3 red = mc_rgb(MC_RED), white = mc_rgb(MC_BRIGHT);
+	int x = 2, y = 16;
+
+	mu_check(rgb_is(f, x + 3, y + 29, &red) == shown);
+	mu_check(rgb_is(f, x + 9, y + 34, &red) == shown);
+	mu_check(rgb_is(f, x + 4, y + 29, &white) == shown);
+	mu_check(rgb_is(f, x + 4, y + 33, &white) == shown);
+	mu_check(rgb_is(f, x + 6, y + 31, &white) == shown);
+	mu_check(rgb_is(f, x + 7, y + 31, &red) == shown);
+}
+
+MU_TEST(selected_tile_animates_with_preview)
+{
+	static const Input_step steps[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, probe_preview, 0},
+		{PARK, PARK, 0, probe_preview, 0},
+		/* PLAY pauses: the marker goes and PLAY is no longer lit */
+		{PLAY_X, PLAY_Y, MBPEN, NULL, 0},
+		{PLAY_X, PLAY_Y, 0, NULL, 0},
+		{PARK, PARK, 0, probe_preview, 0},
+	};
+	const char* dir;
+
+	mu_check(undo_fixture_init(1) >= Success);
+	fix_clock();
+	dir = make_play_folder("tile", 3, false);
+	reset_pv();
+	pv.capture = true;
+	pv.golden[0] = "play_frame0_320x200";
+	pv.golden[1] = "play_frame1_320x200";
+	pv.clock[0] = START_MILLIS + FIXTURE_SPEED;
+	mu_assert_int_eq(Err_abort, open_with_steps(dir, steps, 7));
+	mu_assert_int_eq(3, pv.probes);
+	mu_assert_int_eq(0, pv.golden_result[0]);
+	mu_assert_int_eq(0, pv.golden_result[1]);
+
+	mu_assert_int_eq(0, pv.frame[0]);
+	mu_assert_int_eq(1, pv.frame[1]);
+	/* the tile's picture moved with the preview's */
+	mu_check(differ_in(&pv.frames[0], &pv.frames[1], 3, 17, 56, 35));
+	mu_check(differ_in(&pv.frames[0], &pv.frames[1], PREVIEW_X, PREVIEW_Y, PREVIEW_W,
+					   PREVIEW_H));
+	/* the rest of the grid did not */
+	mu_check(!differ_in(&pv.frames[0], &pv.frames[1], 62, 14, 250, 138));
+	/* the play marker shows on the selected tile while it plays */
+	check_play_marker(&pv.frames[0], true);
+	check_play_marker(&pv.frames[1], true);
+	mu_check(!pv.playing[2]);
+	check_play_marker(&pv.frames[2], false);
+	mu_assert_int_eq(1, pv.frame[2]);
+	unfix_time();
+	reset_pv();
+}
+
 MU_TEST_SUITE(shelf_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -2342,6 +2747,11 @@ MU_TEST_SUITE(shelf_suite)
 	MU_RUN_TEST(escape_clears_find);
 	MU_RUN_TEST(sort_menu_reorders_grid);
 	MU_RUN_TEST(sort_choice_survives_reopening);
+	MU_RUN_TEST(preview_advances_at_flic_speed);
+	MU_RUN_TEST(scrub_sets_frame_and_pauses);
+	MU_RUN_TEST(cel_preview_does_not_animate);
+	MU_RUN_TEST(full_screen_play_returns_and_restores_palette);
+	MU_RUN_TEST(selected_tile_animates_with_preview);
 }
 
 int main(void)
