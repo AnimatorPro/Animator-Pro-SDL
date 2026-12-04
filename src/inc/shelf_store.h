@@ -75,6 +75,17 @@ bool shelf_store_is_pinned(const Shelf_store* st, const char* path);
  * call a successful load or save makes. */
 Errcode shelf_store_record_recent(const char* path);
 
+/* True for the files Animator writes for itself: temp-drive names ("=:",
+ * "<:") and anything inside the working temp path, which also holds the
+ * undo files. */
+bool shelf_store_is_temp_file(const char* path);
+
+/* What the flic and cel loads and saves call when they succeed: path made
+ * absolute, temp files skipped, then shelf_store_record_recent.  A store
+ * that cannot be written is not the load's or save's failure, so errors go
+ * no further than the return value. */
+Errcode shelf_store_note_file(const char* path);
+
 /*--------------------------------------------------------------*/
 /* User folders for PLACES.                                     */
 /*--------------------------------------------------------------*/

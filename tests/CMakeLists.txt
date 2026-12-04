@@ -306,6 +306,29 @@ if (TARGET vpcore)
 	set_tests_properties(test_shelf_store PROPERTIES TIMEOUT 60)
 endif()
 
+# Media Shelf recents: flic and cel loads and saves (and Poco's SaveFlic)
+# record their files; temp files are left out.
+if (TARGET vpcore)
+	add_executable(test_shelf_recents
+		test_shelf_recents.c
+		undo_fixture.c
+	)
+	target_include_directories(test_shelf_recents PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_shelf_recents PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_shelf_recents PRIVATE vpcore)
+	if (WITH_POCO)
+		target_compile_definitions(test_shelf_recents PRIVATE SHELF_RECENTS_POCO)
+		target_link_libraries(test_shelf_recents PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_shelf_recents COMMAND test_shelf_recents
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_shelf_recents PROPERTIES TIMEOUT 120)
+endif()
+
 if (TARGET vpcore)
 	add_executable(test_undo_bugs
 		test_undo_bugs.c

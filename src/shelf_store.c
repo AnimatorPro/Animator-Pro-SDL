@@ -8,10 +8,12 @@
 
 #include <SDL3/SDL.h>
 
+#include "aaconfig.h"
 #include "errcodes.h"
 #include "jfile.h"
 #include "pj_sdl.h"
 #include "shelf_store.h"
+#include "tfile.h"
 #include "xfile.h"
 
 #define RECENT_PREFIX "recent "
@@ -296,6 +298,82 @@ Errcode shelf_store_record_recent(const char* path)
 	}
 	free(st);
 	return err;
+}
+
+static bool is_separator(char c);
+
+static bool is_absolute(const char* path)
+{
+	return is_separator(path[0]) ||
+		   (((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) &&
+			path[1] == ':');
+}
+
+static bool same_path_char(char a, char b)
+{
+	if (is_separator(a) && is_separator(b)) {
+		return true;
+	}
+#ifdef _WIN32
+	return SDL_tolower((unsigned char)a) == SDL_tolower((unsigned char)b);
+#else
+	return a == b;
+#endif
+}
+
+/* True if path is dir or lies under it.  dir ends at its first ';' (the
+ * temp path was once a list) and may end in a separator. */
+static bool is_under(const char* path, const char* dir)
+{
+	size_t len = strcspn(dir, ";");
+	size_t i;
+
+	while (len > 1 && is_separator(dir[len - 1])) {
+		len--;
+	}
+	if (len == 0) {
+		return false;
+	}
+	for (i = 0; i < len; i++) {
+		if (!same_path_char(path[i], dir[i])) {
+			return false;
+		}
+	}
+	return path[i] == '\0' || is_separator(path[i]) || is_separator(dir[i - 1]);
+}
+
+bool shelf_store_is_temp_file(const char* path)
+{
+	return path != NULL && (is_tdrive(path) || is_under(path, vconfg.temp_path));
+}
+
+Errcode shelf_store_note_file(const char* path)
+{
+	char full[PATH_SIZE];
+
+	if (!usable_path(path) || shelf_store_is_temp_file(path)) {
+		return Success;
+	}
+	if (is_absolute(path)) {
+		strcpy(full, path);
+	} else {
+		char* cwd = SDL_GetCurrentDirectory(); /* ends in a separator */
+		int n;
+
+		if (cwd == NULL) {
+			return Err_no_path;
+		}
+		n = snprintf(full, sizeof(full), "%s%s", cwd,
+					 (path[0] == '.' && is_separator(path[1])) ? path + 2 : path);
+		SDL_free(cwd);
+		if (n < 0 || n >= (int)sizeof(full)) {
+			return Err_too_big;
+		}
+		if (shelf_store_is_temp_file(full)) {
+			return Success;
+		}
+	}
+	return shelf_store_record_recent(full);
 }
 
 /*--------------------------------------------------------------*/

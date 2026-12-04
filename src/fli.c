@@ -9,6 +9,7 @@
 #include "flx.h"
 #include "jimk.h"
 #include "pentools.h"
+#include "shelf_store.h"
 #include "picdrive.h"
 #include "picfile.h"
 #include "timemenu.h"
@@ -220,6 +221,9 @@ error:
 reshow_out:
 	show_mp();
 	vs.bframe_ix = 0; /* back frame buffer no good now */
+	if (err >= Success) {
+		shelf_store_note_file(flicname);
+	}
 	return softerr(err, "!%s", "fli_load", flicname);
 }
 
