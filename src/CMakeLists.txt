@@ -218,6 +218,7 @@ set(PJMAIN_SRC_FILES
 	tweenlo.c
 	tweenmag.c
 	shelf/shelf_list.c
+	shelf/shelf_rules.c
 	undo_redo/undo_redo.c
 	vfeelme.c
 	vmarqi.c

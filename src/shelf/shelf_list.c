@@ -351,32 +351,6 @@ skip:
 	return SDL_ENUM_CONTINUE;
 }
 
-static int name_cmp(const char* a, const char* b)
-{
-	const unsigned char* pa = (const unsigned char*)a;
-	const unsigned char* pb = (const unsigned char*)b;
-
-	while (*pa != '\0' && ascii_lower(*pa) == ascii_lower(*pb)) {
-		pa++;
-		pb++;
-	}
-	if (ascii_lower(*pa) != ascii_lower(*pb)) {
-		return ascii_lower(*pa) - ascii_lower(*pb);
-	}
-	return strcmp(a, b);
-}
-
-static int entry_cmp(const void* va, const void* vb)
-{
-	const Shelf_entry* a = va;
-	const Shelf_entry* b = vb;
-
-	if (a->is_folder != b->is_folder) {
-		return a->is_folder ? -1 : 1;
-	}
-	return name_cmp(a->name, b->name);
-}
-
 void shelf_init(Shelf* shelf)
 {
 	memset(shelf, 0, sizeof(*shelf));
@@ -423,7 +397,7 @@ Errcode shelf_list(Shelf* shelf, const char* folder)
 		return shelf->err = st.err;
 	}
 	if (shelf->count > 1) {
-		qsort(shelf->entries, (size_t)shelf->count, sizeof(Shelf_entry), entry_cmp);
+		shelf_sort(shelf->entries, shelf->count, SHELF_SORT_NAME);
 	}
 	return Success;
 }

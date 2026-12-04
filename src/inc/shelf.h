@@ -87,4 +87,66 @@ Errcode shelf_path_last(char* dst, size_t dst_size, const char* path);
  * path. */
 size_t shelf_path_root_len(const char* path);
 
+/*--------------------------------------------------------------*/
+/* Rules the screen uses to order, filter and label entries.    */
+/*--------------------------------------------------------------*/
+
+typedef enum shelf_sort {
+	SHELF_SORT_NAME,   /* natural order, case-insensitive */
+	SHELF_SORT_DATE,   /* newest first */
+	SHELF_SORT_SIZE,   /* largest file first */
+	SHELF_SORT_FRAMES, /* most frames first */
+} Shelf_sort;
+
+/* Compare two names case-insensitively (ASCII letters), with runs of digits
+ * compared by value so "walk2" comes before "walk10".  Names equal under
+ * that order fall back to a byte compare, so the order is total. */
+int shelf_name_cmp(const char* a, const char* b);
+
+/* Sort entries: folders always first, then by key; ties fall back to the
+ * name order. */
+void shelf_sort(Shelf_entry* entries, int count, Shelf_sort key);
+
+/* Does name contain find, ignoring the case of ASCII letters?  An empty or
+ * NULL find matches every name. */
+bool shelf_filter_match(const char* name, const char* find);
+
+/* The indexes of the entries whose name matches find, in order, into
+ * matches (room for count).  Returns how many matched. */
+int shelf_filter(const Shelf_entry* entries, int count, const char* find, int* matches);
+
+/* "n OF m" into dst, as FIND shows it. */
+void shelf_filter_status(char* dst, size_t dst_size, int matched, int total);
+
+/* Room for a tile label: 9 characters of up to 4 UTF-8 bytes each. */
+#define SHELF_LABEL_CHARS 9
+#define SHELF_LABEL_SIZE (SHELF_LABEL_CHARS * 4 + 1)
+
+/* The label under a tile into dst (SHELF_LABEL_SIZE bytes): a file's name
+ * without its suffix, a folder's name with a trailing '/'.  Longer than 9
+ * characters, it is the first 7 characters then "..".  Characters are
+ * UTF-8 characters, never split.  No case change. */
+void shelf_tile_label(char dst[SHELF_LABEL_SIZE], const char* name, bool is_folder);
+
+/* One line of the PLACES path list. */
+typedef struct shelf_path_line {
+	int depth;                       /* indent, in spaces */
+	char label[SHELF_NAME_SIZE + 2]; /* "~/", the root, or "NAME/" */
+	char path[PATH_SIZE];            /* the folder the line opens */
+} Shelf_path_line;
+
+/* The PLACES path lines for folder: one line per folder from the top, the
+ * folder itself last.  The top is "~/" when folder is home or inside it
+ * (home may be NULL or ""), otherwise the root.  Each line is one level
+ * deeper than the one above.  *lines is allocated (free with
+ * shelf_path_lines_free) and the count returned; a negative Errcode on
+ * failure, with *lines NULL. */
+int shelf_path_lines(const char* folder, const char* home, Shelf_path_line** lines);
+
+void shelf_path_lines_free(Shelf_path_line* lines);
+
+/* A path line as drawn: depth spaces then the label.  Err_too_big (dst
+ * left "") when it does not fit. */
+Errcode shelf_path_line_text(char* dst, size_t dst_size, const Shelf_path_line* line);
+
 #endif

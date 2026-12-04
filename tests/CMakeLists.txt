@@ -1205,3 +1205,23 @@ if (TARGET vpcore)
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(test_shelf_list PROPERTIES TIMEOUT 60)
 endif()
+
+# Media Shelf rules: sort, FIND filter, tile labels and PLACES path lines.
+if (TARGET vpcore)
+	add_executable(test_shelf_rules
+		test_shelf_rules.c
+		undo_fixture.c
+	)
+	target_include_directories(test_shelf_rules PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_compile_definitions(test_shelf_rules PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_shelf_rules PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_shelf_rules PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_shelf_rules COMMAND test_shelf_rules
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_shelf_rules PROPERTIES TIMEOUT 60)
+endif()
