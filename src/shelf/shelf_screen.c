@@ -52,6 +52,20 @@
 #define FOLDERS_X 76   /* the path buttons start here ... */
 #define FIND_X 224     /* ... and end before FIND */
 
+#define HISTORY_MAX 32 /* folders Back remembers */
+
+/* The PLACES pull-down: under PLACES, rows of PLACE_ROW_H, separators of
+ * PLACE_SEP_H, text indented PLACE_TEXT_X from its left edge. */
+#define PLACES_X 30
+#define PLACES_MIN_W 117
+#define PLACES_MAX_W 288
+#define PLACE_ROW_H 9
+#define PLACE_SEP_H 4
+#define PLACE_PAD_TOP 2
+#define PLACE_PAD_BOTTOM 3
+#define PLACE_TEXT_X 5
+#define PLACES_MAX 24 /* rows and separators: 200 pixels hold no more */
+
 enum shelf_button {
 	B_BACK,
 	B_UP,
@@ -91,7 +105,35 @@ typedef struct shelf_screen {
 	/* the scale: 320x200 to the screen */
 	int num, den, ox, oy;
 	Button buttons[B_COUNT];
+	bool in_recent; /* showing the recent files, not a folder */
+	/* where Back goes: newest last, "" for the recent files */
+	int history_count;
+	char history[HISTORY_MAX][PATH_SIZE];
+	Shelf_store store; /* recents and pins, read when PLACES opens */
 } Shelf_screen;
+
+typedef enum place_kind {
+	PLACE_RECENT,
+	PLACE_FOLDER, /* a user folder, a path line or a pin */
+	PLACE_SEPARATOR,
+	PLACE_HEADING,
+	PLACE_PIN_TOGGLE,
+} Place_kind;
+
+typedef struct place {
+	Place_kind kind;
+	int depth;    /* indent, in characters */
+	bool current; /* the folder shown: drawn red */
+	char label[SHELF_NAME_SIZE + 2];
+	char path[PATH_SIZE];
+	int y, h; /* 320x200 */
+} Place;
+
+typedef struct places {
+	int x, y, w, h; /* the pull-down, 320x200 */
+	int count;
+	Place item[PLACES_MAX];
+} Places;
 
 static Shelf_screen* ss; /* the open shelf */
 static int64_t clock_override;
@@ -721,13 +763,53 @@ static void list_folder(const char* folder)
 	}
 }
 
+/* The recent files that still exist, newest first, as a virtual folder. */
+static void list_recent(void)
+{
+	const char* paths[SHELF_RECENT_MAX];
+	int n;
+
+	if (shelf_store_load(&ss->store, NULL) < Success) {
+		shelf_store_clear(&ss->store);
+	}
+	n = shelf_store_recent_list(&ss->store, paths, SHELF_RECENT_MAX);
+	ss->list_err = shelf_list_files(&ss->shelf, paths, n);
+}
+
 static void layout_path_buttons(void);
 static void see_bg(Menuwndo* mw);
 
-/* Show folder in place of the one shown. */
-static void enter_folder(Menuwndo* mw, const char* folder)
+/* Remember what is shown, for Back, dropping the oldest when full. */
+static void push_history(void)
 {
-	list_folder(folder);
+	if (ss->history_count == HISTORY_MAX) {
+		memmove(ss->history[0], ss->history[1], sizeof(ss->history[0]) * (HISTORY_MAX - 1));
+		ss->history_count--;
+	}
+	snprintf(ss->history[ss->history_count++], PATH_SIZE, "%s",
+			 ss->in_recent ? "" : ss->shelf.folder);
+}
+
+/* Redraw the whole screen. */
+static void redraw_all(Menuwndo* mw)
+{
+	see_bg(mw);
+	draw_buttonlist(&ss->buttons[0]);
+}
+
+/* Show folder (NULL: the recent files) in place of what is shown, first
+ * remembering that for Back when remember is set. */
+static void show_place(Menuwndo* mw, const char* folder, bool remember)
+{
+	if (remember) {
+		push_history();
+	}
+	ss->in_recent = folder == NULL;
+	if (folder == NULL) {
+		list_recent();
+	} else {
+		list_folder(folder);
+	}
 	ss->top_row = 0;
 	ss->selected = initial_selection(NULL);
 	ss->last_click_ix = -1;
@@ -736,8 +818,323 @@ static void enter_folder(Menuwndo* mw, const char* folder)
 	ss->buttons[B_PARENT].next = &ss->buttons[B_PARENT + 1];
 	ss->buttons[B_CURRENT].root = mw;
 	ss->buttons[B_CURRENT].next = &ss->buttons[B_CURRENT + 1];
-	see_bg(mw);
-	draw_buttonlist(&ss->buttons[0]);
+	redraw_all(mw);
+}
+
+/* Show folder, remembering what was shown for Back. */
+static void enter_folder(Menuwndo* mw, const char* folder)
+{
+	show_place(mw, folder, true);
+}
+
+/* Back: what was shown before the last move. */
+static void go_back(Menuwndo* mw)
+{
+	char folder[PATH_SIZE];
+
+	if (ss->history_count == 0) {
+		return;
+	}
+	strcpy(folder, ss->history[--ss->history_count]);
+	show_place(mw, folder[0] != '\0' ? folder : NULL, false);
+}
+
+/* Up: the folder holding the one shown. */
+static void go_up(Menuwndo* mw)
+{
+	char parent[PATH_SIZE];
+
+	if (ss->in_recent || !shelf_path_parent(parent, sizeof(parent), ss->shelf.folder) ||
+		strcmp(parent, ss->shelf.folder) == 0) {
+		return;
+	}
+	enter_folder(mw, parent);
+}
+
+static void feel_back(Button* b)
+{
+	go_back(b->root);
+}
+
+static void feel_up(Button* b)
+{
+	go_up(b->root);
+}
+
+/* The current folder's path button shows it again, read afresh. */
+static void feel_current(Button* b)
+{
+	if (!ss->in_recent) {
+		show_place(b->root, ss->shelf.folder, false);
+	}
+}
+
+/*--------------------------------------------------------------*/
+/* PLACES.                                                      */
+/*--------------------------------------------------------------*/
+
+static Places places;
+
+static const char* user_folder_label(Shelf_user_folder_kind kind)
+{
+	switch (kind) {
+		case SHELF_FOLDER_HOME:
+			return "HOME";
+		case SHELF_FOLDER_DESKTOP:
+			return "DESKTOP";
+		case SHELF_FOLDER_DOCUMENTS:
+			return "DOCUMENTS";
+		default:
+			return "";
+	}
+}
+
+/* Append a row (or separator) to p; NULL when p is full. */
+static Place* add_place(Places* p, Place_kind kind, const char* label, const char* path)
+{
+	Place* it;
+
+	if (p->count == PLACES_MAX) {
+		return NULL;
+	}
+	it = &p->item[p->count++];
+	memset(it, 0, sizeof(*it));
+	it->kind = kind;
+	snprintf(it->label, sizeof(it->label), "%s", label);
+	snprintf(it->path, sizeof(it->path), "%s", path);
+	it->h = kind == PLACE_SEPARATOR ? PLACE_SEP_H : PLACE_ROW_H;
+	return it;
+}
+
+/* Fill p: Recent and the user folders, the path lines (the folder shown
+ * last, red), the pins under PINNED, and pinning the folder shown.  Path
+ * lines then pins are cut, from the top and the end, to fit the screen. */
+static void build_places(Places* p)
+{
+	Shelf_user_folder folders[SHELF_FOLDER_COUNT];
+	Shelf_path_line* lines = NULL;
+	const char* home = NULL;
+	char name[SHELF_NAME_SIZE];
+	int i, n, nlines = 0, room, show_lines, show_pins, chars, longest = 0;
+	bool pinned;
+	Place* it;
+
+	memset(p, 0, sizeof(*p));
+	n = shelf_user_folders(folders);
+	add_place(p, PLACE_RECENT, "RECENT", "");
+	for (i = 0; i < n; i++) {
+		add_place(p, PLACE_FOLDER, user_folder_label(folders[i].kind), folders[i].path);
+		if (folders[i].kind == SHELF_FOLDER_HOME) {
+			home = folders[i].path;
+		}
+	}
+
+	room = 200 - TOP_H - PLACE_PAD_TOP - PLACE_PAD_BOTTOM - (1 + n) * PLACE_ROW_H;
+	if (!ss->in_recent) {
+		nlines = shelf_path_lines(ss->shelf.folder, home, &lines);
+		if (nlines < 0) {
+			nlines = 0;
+		}
+		room -= 2 * PLACE_SEP_H + PLACE_ROW_H; /* the separators and pinning */
+	}
+	show_lines = nlines < room / PLACE_ROW_H ? nlines : room / PLACE_ROW_H;
+	room -= show_lines * PLACE_ROW_H;
+	show_pins = 0;
+	if (ss->store.pin_count > 0 && room >= PLACE_SEP_H + 2 * PLACE_ROW_H) {
+		show_pins = (room - PLACE_SEP_H - PLACE_ROW_H) / PLACE_ROW_H;
+		if (show_pins > ss->store.pin_count) {
+			show_pins = ss->store.pin_count;
+		}
+	}
+
+	if (show_lines > 0) {
+		add_place(p, PLACE_SEPARATOR, "", "");
+		for (i = nlines - show_lines; i < nlines; i++) {
+			it = add_place(p, PLACE_FOLDER, lines[i].label, lines[i].path);
+			it->depth = lines[i].depth;
+			it->current = i == nlines - 1;
+		}
+	}
+	shelf_path_lines_free(lines);
+	if (show_pins > 0) {
+		add_place(p, PLACE_SEPARATOR, "", "");
+		add_place(p, PLACE_HEADING, "PINNED", "");
+		for (i = 0; i < show_pins; i++) {
+			if (shelf_path_last(name, sizeof(name), ss->store.pin[i]) < Success) {
+				name[0] = '\0';
+			}
+			add_place(p, PLACE_FOLDER, name, ss->store.pin[i]);
+		}
+	}
+	if (!ss->in_recent) {
+		pinned = shelf_store_is_pinned(&ss->store, ss->shelf.folder);
+		add_place(p, PLACE_SEPARATOR, "", "");
+		add_place(p, PLACE_PIN_TOGGLE, pinned ? "- UNPIN THIS FOLDER" : "+ PIN THIS FOLDER", "");
+	}
+
+	/* as wide as the longest row, within limits; rows too long are cut */
+	for (i = 0; i < p->count; i++) {
+		it = &p->item[i];
+		shelf_display_text(it->label, sizeof(it->label), it->label);
+		chars = it->depth + (int)strlen(it->label);
+		if (chars > longest) {
+			longest = chars;
+		}
+	}
+	p->x = PLACES_X;
+	p->y = TOP_H;
+	p->w = longest * CHAR_W + 2 * PLACE_TEXT_X;
+	if (p->w < PLACES_MIN_W) {
+		p->w = PLACES_MIN_W;
+	}
+	if (p->w > PLACES_MAX_W) {
+		p->w = PLACES_MAX_W;
+	}
+	p->h = PLACE_PAD_TOP;
+	for (i = 0; i < p->count; i++) {
+		it = &p->item[i];
+		chars = (p->w - 2 * PLACE_TEXT_X) / CHAR_W - it->depth;
+		if (chars < 3) {
+			chars = 3;
+		}
+		cut_label(it->label, sizeof(it->label), it->label, chars);
+		it->y = p->y + p->h;
+		p->h += it->h;
+	}
+	p->h += PLACE_PAD_BOTTOM;
+}
+
+/* Drawn like Animator's pull-downs: a grey box framed in dark grey, black
+ * text, the hovered row red, headings and separators dark grey. */
+static void draw_places(Raster* r, Vfont* f, const Places* p, int hover)
+{
+	Pixel black = mc(r, MC_BLACK), grey = mc(r, MC_GREY), red = mc(r, MC_RED);
+	const Place* it;
+	Pixel c;
+	int i, x;
+
+	fill(r, p->x, p->y, p->w, p->h, mc(r, MC_WHITE));
+	frame(r, p->x, p->y, p->w, p->h, grey);
+	for (i = 0; i < p->count; i++) {
+		it = &p->item[i];
+		if (it->kind == PLACE_SEPARATOR) {
+			fill(r, p->x + 1, it->y + it->h / 2, p->w - 2, 1, grey);
+			continue;
+		}
+		if (it->kind == PLACE_HEADING) {
+			c = grey;
+		} else {
+			c = (i == hover || it->current) ? red : black;
+		}
+		x = p->x + PLACE_TEXT_X + it->depth * CHAR_W;
+		text_in(r, f, it->label, x, it->y + 1, p->x + p->w - 1 - x, c);
+	}
+}
+
+/* The row of p under 320x200 x,y that can be chosen, or -1. */
+static int place_at(const Places* p, int x, int y)
+{
+	int i;
+
+	if (x < p->x || x >= p->x + p->w) {
+		return -1;
+	}
+	for (i = 0; i < p->count; i++) {
+		const Place* it = &p->item[i];
+
+		if (y >= it->y && y < it->y + it->h) {
+			return (it->kind == PLACE_SEPARATOR || it->kind == PLACE_HEADING) ? -1 : i;
+		}
+	}
+	return -1;
+}
+
+/* Pin the folder shown, or unpin it when it is pinned, and save. */
+static void toggle_pin(void)
+{
+	if (!shelf_store_remove_pin(&ss->store, ss->shelf.folder)) {
+		shelf_store_add_pin(&ss->store, ss->shelf.folder);
+	}
+	shelf_store_save(&ss->store, NULL);
+}
+
+/* PLACES: the pull-down follows the mouse until a click chooses a row; a
+ * click elsewhere, the right button or Escape closes it. */
+static void feel_places(Button* b)
+{
+	Menuwndo* mw = b->root;
+	Raster* r = (Raster*)mw;
+	Places* p = &places;
+	int hover = -1, now, pick = -1, x, y;
+
+	if (shelf_store_load(&ss->store, NULL) < Success) {
+		shelf_store_clear(&ss->store);
+	}
+	build_places(p);
+	b->flags |= MB_HILIT;
+	draw_buttontop(b);
+	draw_places(r, mw->font, p, hover);
+	for (;;) {
+		wait_input(MMOVE | MBPEN | MBRIGHT | KEYHIT);
+		mouse_320(b, &x, &y);
+		now = place_at(p, x, y);
+		if (now != hover) {
+			hover = now;
+			draw_places(r, mw->font, p, hover);
+		}
+		if (JSTHIT(KEYHIT)) {
+			if ((USHORT)icb.inkey == QUITKEY) {
+				reuse_input();
+				break;
+			}
+			if (icb.inkey == ESCKEY) {
+				break;
+			}
+			continue;
+		}
+		if (JSTHIT(MBRIGHT)) {
+			break;
+		}
+		if (JSTHIT(MBPEN)) {
+			if (x >= p->x && x < p->x + p->w && y >= p->y && y < p->y + p->h) {
+				if (hover < 0) {
+					continue;
+				}
+				pick = hover;
+			}
+			break;
+		}
+	}
+	b->flags &= ~MB_HILIT;
+	if (pick < 0) {
+		redraw_all(mw);
+		return;
+	}
+	switch (p->item[pick].kind) {
+		case PLACE_RECENT:
+			show_place(mw, NULL, !ss->in_recent);
+			break;
+		case PLACE_FOLDER:
+			enter_folder(mw, p->item[pick].path);
+			break;
+		case PLACE_PIN_TOGGLE:
+			toggle_pin();
+			redraw_all(mw);
+			break;
+		default:
+			redraw_all(mw);
+			break;
+	}
+}
+
+const Shelf* shelf_screen_shelf(void)
+{
+	return ss != NULL ? &ss->shelf : NULL;
+}
+
+bool shelf_screen_in_recent(void)
+{
+	return ss != NULL && ss->in_recent;
 }
 
 /* Open entry ix: enter a folder, or choose a file and close. */
@@ -858,6 +1255,10 @@ static bool shelf_key(SHORT key)
 
 static int shelf_domenu(Menuhdr* mh)
 {
+	if (JSTHIT(KEYHIT) && icb.inkey == '\b') {
+		go_up(mh->mw);
+		return 2;
+	}
 	if (JSTHIT(KEYHIT) && shelf_key(icb.inkey)) {
 		return 2;
 	}
@@ -896,9 +1297,14 @@ static void layout_path_buttons(void)
 	int x = FOLDERS_X, w, chars;
 	bool has_parent;
 
-	has_parent = shelf_path_parent(parent, sizeof(parent), ss->shelf.folder);
-	if (shelf_path_last(name, sizeof(name), ss->shelf.folder) < Success) {
-		name[0] = '\0';
+	if (ss->in_recent) {
+		has_parent = false;
+		strcpy(name, "RECENT");
+	} else {
+		has_parent = shelf_path_parent(parent, sizeof(parent), ss->shelf.folder);
+		if (shelf_path_last(name, sizeof(name), ss->shelf.folder) < Success) {
+			name[0] = '\0';
+		}
 	}
 	if (has_parent && shelf_path_root_len(parent) != strlen(parent) &&
 		shelf_path_last(ss->parent_label, sizeof(ss->parent_label), parent) >= Success) {
@@ -906,7 +1312,7 @@ static void layout_path_buttons(void)
 		shelf_display_text(ss->parent_label, sizeof(ss->parent_label), ss->parent_label);
 		chars = (int)strlen(ss->parent_label);
 		w = (chars > 10 ? 10 : chars) * CHAR_W + 8;
-		button(B_PARENT, x, 2, w, 10, ss->parent_label, ccorner_text, NULL, false);
+		button(B_PARENT, x, 2, w, 10, ss->parent_label, ccorner_text, feel_up, false);
 		x += w + CHAR_W + 2;
 	} else {
 		button(B_PARENT, x, 2, 0, 0, NULL, NULL, NULL, false);
@@ -919,16 +1325,16 @@ static void layout_path_buttons(void)
 		chars = (FIND_X - 4 - x - 8) / CHAR_W;
 	}
 	w = chars * CHAR_W + 8;
-	button(B_CURRENT, x, 2, w, 10, ss->current_label, ccorner_text, NULL, true);
+	button(B_CURRENT, x, 2, w, 10, ss->current_label, ccorner_text, feel_current, true);
 }
 
 static void layout(void)
 {
 	int i;
 
-	button(B_BACK, 2, 2, 12, 10, "<", ccorner_text, NULL, false);
-	button(B_UP, 16, 2, 12, 10, "^", ccorner_text, NULL, false);
-	button(B_PLACES, 30, 2, 42, 10, "PLACES", ccorner_text, NULL, false);
+	button(B_BACK, 2, 2, 12, 10, "<", ccorner_text, feel_back, false);
+	button(B_UP, 16, 2, 12, 10, "^", ccorner_text, feel_up, false);
+	button(B_PLACES, PLACES_X, 2, 42, 10, "PLACES", ccorner_text, feel_places, false);
 	layout_path_buttons();
 	button(B_FIND, FIND_X, 2, 30, 10, "FIND", ccorner_text, NULL, false);
 	button(B_SORT, 258, 2, 60, 10, "SORT:NAME", ccorner_text, NULL, false);

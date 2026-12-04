@@ -55,6 +55,11 @@ void shelf_init(Shelf* shelf);
  * returns (and stores in shelf->err) a negative Errcode. */
 Errcode shelf_list(Shelf* shelf, const char* folder);
 
+/* List the files at paths, in that order, as one virtual folder (folder
+ * ""): each entry named after its own file.  Paths that are missing, are
+ * not files, or are not flics or cels are left out. */
+Errcode shelf_list_files(Shelf* shelf, const char* const* paths, int n);
+
 /* Free the entries; the shelf is empty afterwards. */
 void shelf_free(Shelf* shelf);
 

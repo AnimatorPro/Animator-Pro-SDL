@@ -10,6 +10,7 @@
 #ifndef SHELF_SCREEN_H
 #define SHELF_SCREEN_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -31,7 +32,14 @@
  * A click selects a tile and a second click on it within DHIT_MICROS opens
  * it; the arrows move the selection, Page Up and Down a screenful, Home and
  * End to the ends.  Enter or LOAD opens the selection: a file is chosen, a
- * folder is shown in place of this one.  Escape or CANCEL closes. */
+ * folder is shown in place of this one.  Escape or CANCEL closes.
+ *
+ * Back (<) returns to what was shown before (a history kept while the
+ * shelf is open), up (^) and Backspace go to the folder holding this one,
+ * and the two path buttons go to the folder they name.  PLACES opens a
+ * pull-down of Recent (the recent files that still exist, as a virtual
+ * folder), Home, Desktop and Documents, the current path one folder per
+ * line, the pinned folders, and pinning or unpinning the folder shown. */
 Errcode shelf_open(const char* folder, Shelf_kind kind, char* chosen, size_t size);
 
 /* The folder the shelf starts in for a stored path (a Vset_path's path):
@@ -70,6 +78,11 @@ void shelf_detail_lines(const Shelf_entry* e, int64_t now, char* line1, char* li
  * base letter ("caf\xC3\xA9" -> "cafe") and anything else '?'.  dst may be
  * src. */
 void shelf_display_text(char* dst, size_t dst_size, const char* src);
+
+/* For tests: the shelf open now (NULL when none is), and whether it is
+ * showing the recent files rather than a folder. */
+const Shelf* shelf_screen_shelf(void);
+bool shelf_screen_in_recent(void);
 
 /* For tests: the time the strip compares modification times with (0: the
  * clock). */

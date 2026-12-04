@@ -61,6 +61,7 @@ static void test_setup(void)
 static void test_teardown(void)
 {
 	remove_driver();
+	shelf_set_user_folder_fn(NULL);
 	shelf_fixture_remove();
 	shelf_golden_set_dir(NULL);
 	shelf_screen_set_clock(0);
@@ -1513,6 +1514,336 @@ MU_TEST(reopening_returns_to_scroll_position)
 	free_probe_frames();
 }
 
+/*--------------------------------------------------------------*/
+/* PLACES and navigation.                                       */
+/*--------------------------------------------------------------*/
+
+/* Screen positions at 320x200: the top bar's buttons, a row of the PLACES
+ * pull-down (rows are 9 high from y 16, separators 4), LOAD. */
+#define BACK_X 8
+#define UP_X 22
+#define PLACES_BTN_X 51
+#define BAR_Y 7
+#define PARENT_BTN_X 80
+#define LOAD_X 300
+#define LOAD_Y 192
+#define PLACE_X 60
+#define PLACE_RECENT_Y 20
+#define PLACE_DESKTOP_Y 38
+/* with Home, Desktop and Documents and four path lines */
+#define PLACE_PROJECTS_Y 69
+#define PLACE_TOGGLE_NO_PINS_Y 100
+/* with two path lines (home/projects) */
+#define PLACE_PIN1_FROM_PROJECTS_Y 91
+#define PLACE_TOGGLE_ONE_PIN_Y 122
+
+static char user_dirs[SHELF_FOLDER_COUNT][PATH_SIZE];
+
+static const char* fake_user_folder(Shelf_user_folder_kind kind)
+{
+	return (int)kind < SHELF_FOLDER_COUNT && user_dirs[kind][0] != '\0' ? user_dirs[kind] : NULL;
+}
+
+/* media/home with Desktop and Documents, as the user folders, and
+ * projects/duck movie/flics holding two flics; returns flics. */
+static const char* make_places_tree(void)
+{
+	static char flics[PATH_SIZE];
+	const char* home = new_folder("home");
+	char path[PATH_SIZE];
+
+	snprintf(user_dirs[SHELF_FOLDER_HOME], PATH_SIZE, "%s", home);
+	snprintf(user_dirs[SHELF_FOLDER_DESKTOP], PATH_SIZE, "%s/Desktop", home);
+	snprintf(user_dirs[SHELF_FOLDER_DOCUMENTS], PATH_SIZE, "%s/Documents", home);
+	pj_make_dir(user_dirs[SHELF_FOLDER_DESKTOP]);
+	pj_make_dir(user_dirs[SHELF_FOLDER_DOCUMENTS]);
+	snprintf(path, sizeof(path), "%s/projects", home);
+	pj_make_dir(path);
+	write_file(path, "project.flc", 320, 200, 2, false, false, 5);
+	snprintf(path, sizeof(path), "%s/projects/duck movie", home);
+	pj_make_dir(path);
+	snprintf(flics, sizeof(flics), "%s/flics", path);
+	pj_make_dir(flics);
+	write_file(flics, "walk_cycle_v3.flc", 320, 200, 3, false, false, 1);
+	write_file(flics, "title.flc", 320, 200, 2, false, false, 2);
+	snprintf(path, sizeof(path), "%s/client acme", home);
+	pj_make_dir(path);
+	snprintf(path, sizeof(path), "%s/sprite library", home);
+	pj_make_dir(path);
+	shelf_set_user_folder_fn(fake_user_folder);
+	return flics;
+}
+
+static void places_cleanup(void)
+{
+	shelf_set_user_folder_fn(NULL);
+	memset(user_dirs, 0, sizeof(user_dirs));
+	pj_delete(shelf_store_path());
+}
+
+/* What the navigation probes saw: the folder shown, "RECENT" for the
+ * recent files, and in Recent the entries' names. */
+static struct {
+	int n;
+	char folder[12][PATH_SIZE];
+	int count;
+	char names[4][SHELF_NAME_SIZE];
+} nav;
+
+static void probe_folder(void)
+{
+	const Shelf* shelf = shelf_screen_shelf();
+	int i;
+
+	if (shelf == NULL || nav.n >= 12) {
+		return;
+	}
+	snprintf(nav.folder[nav.n++], PATH_SIZE, "%s",
+			 shelf_screen_in_recent() ? "RECENT" : shelf->folder);
+	nav.count = shelf->count;
+	for (i = 0; i < 4; i++) {
+		snprintf(nav.names[i], SHELF_NAME_SIZE, "%s", i < shelf->count ? shelf->entries[i].name : "");
+	}
+}
+
+/* Open the shelf at folder and play steps (screen positions) then Escape;
+ * returns what was chosen ("" for nothing). */
+static const char* nav_with_steps(const char* folder, const Input_step* steps, int n)
+{
+	Errcode err;
+	const char* got;
+
+	memset(&nav, 0, sizeof(nav));
+	got = choose_with_steps(folder, steps, n, &err);
+	if (err != Success && err != Err_abort) {
+		fprintf(stderr, "shelf_open failed: %d\n", (int)err);
+		return "error";
+	}
+	return got;
+}
+
+MU_TEST(places_lists_user_folders_path_and_pins)
+{
+	const Input_step steps[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{PLACES_BTN_X, BAR_Y, MBPEN, NULL, 0},
+		{PLACES_BTN_X, BAR_Y, 0, NULL, 0},
+		{PLACE_X, PLACE_DESKTOP_Y, 0, NULL, 0},
+		{PLACE_X, PLACE_DESKTOP_Y, 0, probe_shelf, 0},
+		{PLACE_X, PLACE_DESKTOP_Y, 0, NULL, ESCKEY},
+		{PARK, PARK, 0, NULL, 0},
+	};
+	Shelf_store* st = calloc(1, sizeof(*st));
+	const char* home;
+	const char* flics;
+	char path[PATH_SIZE];
+	Errcode err;
+
+	mu_check(undo_fixture_init(1) >= Success);
+	fix_clock();
+	flics = make_places_tree();
+	home = user_dirs[SHELF_FOLDER_HOME];
+	snprintf(path, sizeof(path), "%s/projects/duck movie", home);
+	mu_check(shelf_store_add_pin(st, path));
+	snprintf(path, sizeof(path), "%s/client acme", home);
+	mu_check(shelf_store_add_pin(st, path));
+	snprintf(path, sizeof(path), "%s/sprite library", home);
+	mu_check(shelf_store_add_pin(st, path));
+	mu_check(shelf_store_save(st, NULL) >= Success);
+	free(st);
+
+	golden_frame_free(&seen.frame);
+	memset(&seen, 0, sizeof(seen));
+	seen.golden = -1;
+	seen.golden_name = "places_320x200";
+	choose_with_steps(flics, steps, (int)(sizeof(steps) / sizeof(steps[0])), &err);
+	mu_assert_int_eq(Err_abort, err);
+	mu_assert_int_eq(1, seen.runs);
+	mu_assert_int_eq(0, seen.golden);
+	golden_frame_free(&seen.frame);
+	places_cleanup();
+	unfix_time();
+}
+
+MU_TEST(places_jumps_to_a_path_line)
+{
+	const Input_step steps[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{PLACES_BTN_X, BAR_Y, MBPEN, NULL, 0},
+		{PLACES_BTN_X, BAR_Y, 0, NULL, 0},
+		{PLACE_X, PLACE_PROJECTS_Y, 0, NULL, 0},
+		{PLACE_X, PLACE_PROJECTS_Y, MBPEN, NULL, 0},
+		{PLACE_X, PLACE_PROJECTS_Y, 0, NULL, 0},
+		{PARK, PARK, 0, probe_folder, 0},
+		/* Back returns to where PLACES was opened */
+		{BACK_X, BAR_Y, MBPEN, NULL, 0},
+		{BACK_X, BAR_Y, 0, NULL, 0},
+		{PARK, PARK, 0, probe_folder, 0},
+	};
+	char want[PATH_SIZE];
+	const char* flics;
+
+	mu_check(undo_fixture_init(1) >= Success);
+	flics = make_places_tree();
+	nav_with_steps(flics, steps, (int)(sizeof(steps) / sizeof(steps[0])));
+	mu_assert_int_eq(2, nav.n);
+	snprintf(want, sizeof(want), "%s/projects", user_dirs[SHELF_FOLDER_HOME]);
+	mu_assert_string_eq(want, nav.folder[0]);
+	mu_assert_int_eq(2, nav.count); /* duck movie/ and project.flc */
+	mu_assert_string_eq(flics, nav.folder[1]);
+	places_cleanup();
+}
+
+MU_TEST(pin_and_unpin_this_folder_persist)
+{
+	const Input_step pin[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{PLACES_BTN_X, BAR_Y, MBPEN, NULL, 0},
+		{PLACES_BTN_X, BAR_Y, 0, NULL, 0},
+		{PLACE_X, PLACE_TOGGLE_NO_PINS_Y, 0, NULL, 0},
+		{PLACE_X, PLACE_TOGGLE_NO_PINS_Y, MBPEN, NULL, 0},
+		{PLACE_X, PLACE_TOGGLE_NO_PINS_Y, 0, NULL, 0},
+		{PARK, PARK, 0, probe_folder, 0},
+	};
+	const Input_step go_pin[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{PLACES_BTN_X, BAR_Y, MBPEN, NULL, 0},
+		{PLACES_BTN_X, BAR_Y, 0, NULL, 0},
+		{PLACE_X, PLACE_PIN1_FROM_PROJECTS_Y, 0, NULL, 0},
+		{PLACE_X, PLACE_PIN1_FROM_PROJECTS_Y, MBPEN, NULL, 0},
+		{PLACE_X, PLACE_PIN1_FROM_PROJECTS_Y, 0, NULL, 0},
+		{PARK, PARK, 0, probe_folder, 0},
+	};
+	const Input_step unpin[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{PLACES_BTN_X, BAR_Y, MBPEN, NULL, 0},
+		{PLACES_BTN_X, BAR_Y, 0, NULL, 0},
+		{PLACE_X, PLACE_TOGGLE_ONE_PIN_Y, 0, NULL, 0},
+		{PLACE_X, PLACE_TOGGLE_ONE_PIN_Y, MBPEN, NULL, 0},
+		{PLACE_X, PLACE_TOGGLE_ONE_PIN_Y, 0, NULL, 0},
+		{PARK, PARK, 0, probe_folder, 0},
+	};
+	Shelf_store* st = calloc(1, sizeof(*st));
+	const char* flics;
+	char projects[PATH_SIZE];
+
+	mu_check(undo_fixture_init(1) >= Success);
+	flics = make_places_tree();
+	snprintf(projects, sizeof(projects), "%s/projects", user_dirs[SHELF_FOLDER_HOME]);
+
+	/* pinning the folder shown keeps the shelf there and saves the pin */
+	nav_with_steps(flics, pin, 7);
+	mu_assert_int_eq(1, nav.n);
+	mu_assert_string_eq(flics, nav.folder[0]);
+	mu_check(shelf_store_load(st, NULL) >= Success);
+	mu_assert_int_eq(1, st->pin_count);
+	mu_assert_string_eq(flics, st->pin[0]);
+
+	/* opened elsewhere, the pin is listed and goes to the folder */
+	nav_with_steps(projects, go_pin, 7);
+	mu_assert_int_eq(1, nav.n);
+	mu_assert_string_eq(flics, nav.folder[0]);
+
+	/* in the pinned folder the row unpins it */
+	nav_with_steps(flics, unpin, 7);
+	mu_assert_int_eq(1, nav.n);
+	mu_assert_string_eq(flics, nav.folder[0]);
+	mu_check(shelf_store_load(st, NULL) >= Success);
+	mu_assert_int_eq(0, st->pin_count);
+	free(st);
+	places_cleanup();
+}
+
+MU_TEST(recent_shows_recent_files_and_loads_one)
+{
+	const Input_step steps[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{PLACES_BTN_X, BAR_Y, MBPEN, NULL, 0},
+		{PLACES_BTN_X, BAR_Y, 0, NULL, 0},
+		{PLACE_X, PLACE_RECENT_Y, 0, NULL, 0},
+		{PLACE_X, PLACE_RECENT_Y, MBPEN, NULL, 0},
+		{PLACE_X, PLACE_RECENT_Y, 0, NULL, 0},
+		{PARK, PARK, 0, probe_folder, RARROW},
+		{LOAD_X, LOAD_Y, MBPEN, NULL, 0},
+		{LOAD_X, LOAD_Y, 0, NULL, 0},
+	};
+	Shelf_store* st = calloc(1, sizeof(*st));
+	char a[PATH_SIZE], inside[PATH_SIZE], missing[PATH_SIZE], dir[PATH_SIZE];
+	const char* got;
+
+	mu_check(undo_fixture_init(1) >= Success);
+	snprintf(dir, sizeof(dir), "%s", make_abc());
+	make_places_tree();
+	snprintf(a, sizeof(a), "%s/a.flc", dir);
+	snprintf(inside, sizeof(inside), "%s/sub/inside.flc", dir);
+	snprintf(missing, sizeof(missing), "%s/missing.flc", dir);
+	shelf_store_add_recent(st, inside);
+	shelf_store_add_recent(st, missing);
+	shelf_store_add_recent(st, a);
+	mu_check(shelf_store_save(st, NULL) >= Success);
+	free(st);
+
+	got = nav_with_steps(user_dirs[SHELF_FOLDER_HOME], steps,
+						 (int)(sizeof(steps) / sizeof(steps[0])));
+	mu_assert_int_eq(1, nav.n);
+	mu_assert_string_eq("RECENT", nav.folder[0]);
+	/* newest first, the missing file left out, each named from its file */
+	mu_assert_int_eq(2, nav.count);
+	mu_assert_string_eq("a.flc", nav.names[0]);
+	mu_assert_string_eq("inside.flc", nav.names[1]);
+	/* LOAD chose the second */
+	mu_assert_string_eq(inside, got);
+	places_cleanup();
+}
+
+MU_TEST(back_up_and_path_buttons_navigate)
+{
+	char sub[PATH_SIZE], media[PATH_SIZE];
+	Input_step steps[20];
+	const char* dir;
+	int n = 0, cur_x;
+
+	mu_check(undo_fixture_init(1) >= Success);
+	dir = make_abc();
+	snprintf(sub, sizeof(sub), "%s/sub", dir);
+	snprintf(media, sizeof(media), "%s/" SHELF_FIXTURE_PARENT, undo_fixture_dir());
+	/* in abc the path buttons read MEDIA (5 characters) and ABC */
+	cur_x = 76 + (5 * 6 + 8) + 6 + 2 + 4;
+
+	memset(steps, 0, sizeof(steps));
+#define CLICK(px, py)                                                                            \
+	steps[n].x = (SHORT)(px), steps[n].y = (SHORT)(py), steps[n++].buttons = MBPEN;             \
+	steps[n].x = (SHORT)(px), steps[n].y = (SHORT)(py), n++
+#define LOOK(k) steps[n].x = PARK, steps[n].y = PARK, steps[n].probe = probe_folder, steps[n++].key = (k)
+	steps[n].x = steps[n].y = PARK;
+	n++;
+	CLICK(UP_X, BAR_Y);           /* abc */
+	LOOK(0);
+	CLICK(BACK_X, BAR_Y);         /* sub */
+	LOOK('\b');                   /* Backspace: abc */
+	LOOK(0);
+	CLICK(PARENT_BTN_X, BAR_Y);   /* media */
+	LOOK(0);
+	CLICK(BACK_X, BAR_Y);         /* abc */
+	LOOK(0);
+	CLICK(cur_x, BAR_Y);          /* abc again, not remembered */
+	LOOK(0);
+	CLICK(BACK_X, BAR_Y);         /* sub */
+	LOOK(0);
+#undef CLICK
+#undef LOOK
+	nav_with_steps(sub, steps, n);
+	mu_assert_int_eq(7, nav.n);
+	mu_assert_string_eq(dir, nav.folder[0]);
+	mu_assert_string_eq(sub, nav.folder[1]);
+	mu_assert_string_eq(dir, nav.folder[2]);
+	mu_assert_string_eq(media, nav.folder[3]);
+	mu_assert_string_eq(dir, nav.folder[4]);
+	mu_assert_string_eq(dir, nav.folder[5]);
+	mu_assert_string_eq(sub, nav.folder[6]);
+	places_cleanup();
+}
+
 MU_TEST(path_over_66_characters_opens_and_loads)
 {
 	const Input_step steps[] = {
@@ -1612,6 +1943,11 @@ MU_TEST_SUITE(shelf_suite)
 	MU_RUN_TEST(reopening_returns_to_scroll_position);
 	MU_RUN_TEST(path_over_66_characters_opens_and_loads);
 	MU_RUN_TEST(missing_start_folder_falls_back_to_parent);
+	MU_RUN_TEST(places_lists_user_folders_path_and_pins);
+	MU_RUN_TEST(places_jumps_to_a_path_line);
+	MU_RUN_TEST(pin_and_unpin_this_folder_persist);
+	MU_RUN_TEST(recent_shows_recent_files_and_loads_one);
+	MU_RUN_TEST(back_up_and_path_buttons_navigate);
 }
 
 int main(void)

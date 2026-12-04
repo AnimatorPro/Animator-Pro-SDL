@@ -401,3 +401,46 @@ Errcode shelf_list(Shelf* shelf, const char* folder)
 	}
 	return Success;
 }
+
+Errcode shelf_list_files(Shelf* shelf, const char* const* paths, int n)
+{
+	List_state st;
+	Shelf_entry* e;
+	SDL_PathInfo info;
+	Shelf_kind kind;
+	int i;
+
+	shelf_free(shelf);
+	shelf->folder[0] = '\0';
+	shelf->err = Success;
+	if (n <= 0) {
+		return Success;
+	}
+	if ((e = pj_zalloc(sizeof(*e))) == NULL) {
+		return shelf->err = Err_no_memory;
+	}
+	memset(&st, 0, sizeof(st));
+	st.shelf = shelf;
+	st.err = Success;
+	for (i = 0; i < n && st.err >= Success; i++) {
+		memset(e, 0, sizeof(*e));
+		if (paths[i] == NULL ||
+			copy_span(e->path, sizeof(e->path), paths[i], strlen(paths[i])) < Success ||
+			shelf_path_last(e->name, sizeof(e->name), e->path) < Success ||
+			!shelf_is_browsable_name(e->name, &kind) || !SDL_GetPathInfo(e->path, &info) ||
+			info.type != SDL_PATHTYPE_FILE) {
+			continue; /* gone, or not a flic or cel */
+		}
+		e->kind = kind;
+		e->size = (int64_t)info.size;
+		e->mtime = (int64_t)SDL_NS_TO_SECONDS(info.modify_time);
+		shelf_read_header(e);
+		st.err = add_entry(&st, e);
+	}
+	pj_free(e);
+	if (st.err < Success) {
+		shelf_free(shelf);
+		return shelf->err = st.err;
+	}
+	return Success;
+}
