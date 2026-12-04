@@ -35,6 +35,12 @@
  * loop is waiting; pj_quit_pending() says a quit is still to be asked. */
 #define QUITKEY 0xfe00
 
+/* Not keys either: a tick of the mouse wheel away from (WHEELUP) or toward
+ * (WHEELDN) the user, reported only while pj_set_wheel_keys(true) asks for
+ * them, so loops that stop on any key don't stop on the wheel. */
+#define WHEELUP 0xfd00
+#define WHEELDN 0xfc00
+
 #ifndef REXLIB_CODE
 
 #ifndef STDTYPES_H
@@ -365,6 +371,11 @@ bool is_pressure(void);
 void pj_request_quit(void);
 bool pj_quit_pending(void);
 void pj_clear_quit(void);
+
+/* Whether the input driver reports the mouse wheel as WHEELUP and WHEELDN
+ * keys; off by default. */
+void pj_set_wheel_keys(bool on);
+bool pj_wheel_keys(void);
 
 bool check_input(ULONG checkflags);
 /* Present what changed on screen since it was last presented (the cursor

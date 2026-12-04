@@ -1040,7 +1040,9 @@ static void feel_full_play(Button* b)
 	if (e == NULL || e->is_folder || e->unreadable) {
 		return;
 	}
+	pj_set_wheel_keys(false); /* the wheel doesn't stop the play */
 	shelf_play_full(e->path);
+	pj_set_wheel_keys(true);
 	redraw_all(b->root);
 }
 
@@ -2053,11 +2055,16 @@ static void feel_load(Button* b)
 }
 
 /* Arrows move the selection, Page Up and Down by a screenful, Home and End
- * to the ends.  Returns true when the key was one of them. */
+ * to the ends; the mouse wheel scrolls a row a tick.  Returns true when the
+ * key was one of them. */
 static bool shelf_key(SHORT key)
 {
 	int sel = ss->selected, page = ROWS * COLS;
 
+	if ((USHORT)key == WHEELUP || (USHORT)key == WHEELDN) {
+		scroll_rows((USHORT)key == WHEELUP ? -1 : 1);
+		return true;
+	}
 	if (ss->view_count == 0) {
 		return key == LARROW || key == RARROW || key == UARROW || key == DARROW ||
 			   key == PAGEUP || key == PAGEDN || key == HOMEKEY || key == ENDKEY;
@@ -2341,7 +2348,9 @@ static Errcode run_shelf(const char* folder, const char* select_name, Shelf_kind
 	mc_set_ui_base(base);
 	init_waitask(&ss->tick, (FUNC)preview_tick, NULL, WT_KILLCURSOR);
 	add_waitask(&ss->tick);
+	pj_set_wheel_keys(true);
 	err = do_reqloop(vb.screen, &menu, NULL, NULL, NULL);
+	pj_set_wheel_keys(false);
 	rem_waitask(&ss->tick);
 	shelf_player_close(&ss->player);
 	mc_set_ui_base(NULL);

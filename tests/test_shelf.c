@@ -1588,6 +1588,31 @@ static int drag_thumb_to(int y)
 	return p.scroller_top;
 }
 
+MU_TEST(mouse_wheel_scrolls_rows)
+{
+	const Input_step steps[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, NULL, (SHORT)WHEELDN},
+		{PARK, PARK, 0, NULL, (SHORT)WHEELDN},
+		{PARK, PARK, 0, NULL, (SHORT)WHEELDN},
+		{PARK, PARK, 0, NULL, (SHORT)WHEELUP},
+	};
+	char stored[PATH_SIZE];
+	const char* dir;
+	Vset_path p;
+
+	load_fixture();
+	dir = make_many();
+	snprintf(stored, sizeof(stored), "%s/f01.flc", dir);
+	set_stored(FLI_PATH, stored, 0);
+	/* down three ticks stops at the last row, up one comes back a row */
+	run_go_browse(steps, 5, true);
+	get_stored(FLI_PATH, &p);
+	mu_assert_int_eq(1, p.scroller_top);
+	/* the selection stays where it was */
+	mu_assert_string_eq(stored, p.path);
+}
+
 MU_TEST(dragging_scroll_thumb_scrolls_rows)
 {
 	/* down a row, to the bottom, past the bottom, and not at all */
@@ -3330,6 +3355,7 @@ MU_TEST_SUITE(shelf_suite)
 	MU_RUN_TEST(browse_cels_loads_a_cel);
 	MU_RUN_TEST(reopening_returns_to_scroll_position);
 	MU_RUN_TEST(dragging_scroll_thumb_scrolls_rows);
+	MU_RUN_TEST(mouse_wheel_scrolls_rows);
 	MU_RUN_TEST(path_over_66_characters_opens_and_loads);
 	MU_RUN_TEST(missing_start_folder_falls_back_to_parent);
 	MU_RUN_TEST(places_lists_user_folders_path_and_pins);
