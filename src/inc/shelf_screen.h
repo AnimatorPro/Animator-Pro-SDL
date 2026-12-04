@@ -26,8 +26,25 @@
 /* Open the shelf at folder, browsing for kind (SHELF_KIND_FLIC or
  * SHELF_KIND_CEL).  Returns Success with the chosen file's full path in
  * chosen (size bytes), or Err_abort (chosen untouched) when the user
- * cancels.  A folder that cannot be read shows a message in the grid. */
+ * cancels.  A folder that cannot be read shows a message in the grid.
+ *
+ * A click selects a tile and a second click on it within DHIT_MICROS opens
+ * it; the arrows move the selection, Page Up and Down a screenful, Home and
+ * End to the ends.  Enter or LOAD opens the selection: a file is chosen, a
+ * folder is shown in place of this one.  Escape or CANCEL closes. */
 Errcode shelf_open(const char* folder, Shelf_kind kind, char* chosen, size_t size);
+
+/* The folder the shelf starts in for a stored path (a Vset_path's path):
+ * the path itself when it is a folder, else the folder holding it, else the
+ * nearest folder above that exists, else Home, else ".". */
+Errcode shelf_start_folder(char* dst, size_t dst_size, const char* stored);
+
+/* The shelf as the Browse items open it: at shelf_start_folder(stored),
+ * with the stored file selected when it is listed, and the grid scrolled to
+ * *top_row (a row number), which is written back on closing.  Otherwise as
+ * shelf_open. */
+Errcode shelf_browse(const char* stored, Shelf_kind kind, char* chosen, size_t size,
+					 SHORT* top_row);
 
 /* The UI table the shelf presents entries 0-249 from: the 6x6x6 cube in
  * 0-215 (red major, levels 0, 42, 85, 128, 170, 213), the shelf colours,

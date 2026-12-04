@@ -22,6 +22,8 @@
 #include "errcodes.h"
 #include "fli.h"
 #include "flicel.h"
+#include "flx.h"
+#include "inks.h"
 #include "input.h"
 #include "jfile.h"
 #include "jimk.h"
@@ -31,9 +33,11 @@
 #include "browse.h"
 #include "rcel.h"
 #include "shelf_screen.h"
+#include "shelf_store.h"
 #include "shelf_thumb.h"
 #include "tagrast.h"
 #include "unchunk.h"
+#include "vsetfile.h"
 #include "wndo.h"
 
 #include "golden_frame.h"
@@ -1185,6 +1189,402 @@ MU_TEST(cel_clear_pixels_show_checkerboard)
 	shelf_thumb_free_all();
 }
 
+/*--------------------------------------------------------------*/
+/* Selecting and loading.                                       */
+/*--------------------------------------------------------------*/
+
+/* Screen positions at 320x200: the middle of tile slot, CANCEL. */
+#define TILE_MID_X(slot) (2 + ((slot) % 5) * 62 + 29)
+#define TILE_MID_Y(slot) (16 + ((slot) / 5) * 45 + 18)
+#define CANCEL_X 258
+#define CANCEL_Y 192
+
+static Input_step played[40];
+
+/* Install steps, their positions screen coordinates, then an Escape when
+ * escape is set.  Steps that load leave it out: a key during a load asks
+ * whether to stop it. */
+static void install_steps(const Input_step* steps, int n, bool escape)
+{
+	int i;
+
+	for (i = 0; i < n && i < 38; i++) {
+		played[i] = steps[i];
+		played[i].x = (SHORT)(steps[i].x - PENWNDO->x);
+		played[i].y = (SHORT)(steps[i].y - PENWNDO->y);
+	}
+	played[n] = played[n - 1];
+	played[n].buttons = 0;
+	played[n].probe = NULL;
+	played[n].key = ESCKEY;
+	install_driver(played[0].x, played[0].y, played, escape ? n + 1 : n);
+}
+
+/* Open the shelf at folder, play steps, and return what was chosen ("" for
+ * nothing) in a static buffer. */
+static const char* choose_with_steps(const char* folder, const Input_step* steps, int n,
+									 Errcode* err)
+{
+	static char chosen[PATH_SIZE];
+
+	chosen[0] = '\0';
+	install_steps(steps, n, true);
+	*err = shelf_open(folder, SHELF_KIND_FLIC, chosen, sizeof(chosen));
+	remove_driver();
+	return chosen;
+}
+
+/* A fixture with what loading needs: inks and a clean picture. */
+static void load_fixture(void)
+{
+	mu_check(undo_fixture_init(1) >= Success);
+	if (vl.ink == NULL) {
+		attatch_inks();
+	}
+	dirty_file = 0;
+}
+
+static void set_stored(int ptype, const char* path, SHORT top)
+{
+	Vset_path p;
+
+	memset(&p, 0, sizeof(p));
+	p.scroller_top = top;
+	snprintf(p.path, sizeof(p.path), "%s", path);
+	mu_check(vset_set_pathinfo(ptype, &p) >= Success);
+}
+
+static void get_stored(int ptype, Vset_path* p)
+{
+	memset(p, 0, sizeof(*p));
+	mu_check(vset_get_pathinfo(ptype, p) >= Success);
+}
+
+static void run_go_browse(const Input_step* steps, int n, bool escape)
+{
+	install_steps(steps, n, escape);
+	go_browse();
+	remove_driver();
+}
+
+/* Three 320x200 flics of 2, 3 and 4 frames, and a subfolder. */
+static const char* make_abc(void)
+{
+	const char* dir = new_folder("abc");
+	char sub[PATH_SIZE];
+
+	write_file(dir, "a.flc", 320, 200, 2, false, false, 1);
+	write_file(dir, "b.flc", 320, 200, 3, false, false, 2);
+	write_file(dir, "c.flc", 320, 200, 4, false, false, 3);
+	snprintf(sub, sizeof(sub), "%s/sub", dir);
+	pj_make_dir(sub);
+	write_file(sub, "inside.flc", 320, 200, 5, false, false, 4);
+	return dir;
+}
+
+static struct {
+	int probes;
+	UBYTE outline[2][4]; /* slot 1 and 2's top left outline pixel, per probe */
+	UBYTE red;
+} sel;
+
+static void probe_outline(void)
+{
+	if (sel.probes < 4) {
+		sel.red = (UBYTE)vb.screen->mc_colors[MC_RED];
+		/* the outline's inner ring is the tile's frame */
+		sel.outline[0][sel.probes] = index_at(2 + 62, 16);
+		sel.outline[1][sel.probes] = index_at(2 + 124, 16);
+		sel.probes++;
+	}
+}
+
+MU_TEST(click_selects_and_double_click_loads_flic)
+{
+	const Input_step steps[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, probe_outline, 0},
+		{TILE_MID_X(2), TILE_MID_Y(2), 0, NULL, 0},
+		{TILE_MID_X(2), TILE_MID_Y(2), MBPEN, NULL, 0},
+		{TILE_MID_X(2), TILE_MID_Y(2), 0, NULL, 0},
+		{PARK, PARK, 0, probe_outline, 0},
+		{TILE_MID_X(3), TILE_MID_Y(3), 0, NULL, 0},
+		{TILE_MID_X(3), TILE_MID_Y(3), MBPEN, NULL, 0},
+		{TILE_MID_X(3), TILE_MID_Y(3), 0, NULL, 0},
+		{TILE_MID_X(3), TILE_MID_Y(3), MBPEN, NULL, 0},
+		{TILE_MID_X(3), TILE_MID_Y(3), 0, NULL, 0},
+	};
+	char want[PATH_SIZE];
+	const char* dir;
+	Vset_path p;
+
+	load_fixture();
+	dir = make_abc();
+	snprintf(want, sizeof(want), "%s/a.flc", dir);
+	set_stored(FLI_PATH, want, 0);
+	memset(&sel, 0, sizeof(sel));
+	run_go_browse(steps, (int)(sizeof(steps) / sizeof(steps[0])), false);
+
+	/* sub/ is slot 0; a.flc (slot 1), the stored file, starts selected,
+	 * and a click moves the outline to b.flc (slot 2) */
+	mu_assert_int_eq(2, sel.probes);
+	mu_assert_int_eq(sel.red, sel.outline[0][0]);
+	mu_check(sel.outline[1][0] != sel.red);
+	mu_check(sel.outline[0][1] != sel.red);
+	mu_assert_int_eq(sel.red, sel.outline[1][1]);
+
+	/* the double-click on c.flc loaded it and stored its path */
+	snprintf(want, sizeof(want), "%s/c.flc", dir);
+	get_stored(FLI_PATH, &p);
+	mu_assert_string_eq(want, p.path);
+	mu_assert_int_eq(4, flix.hdr.frame_count);
+}
+
+MU_TEST(keyboard_moves_selection_and_enter_loads)
+{
+	static const struct {
+		USHORT keys[4];
+		int want; /* f01 is 1 */
+	} runs[] = {
+		{{RARROW, RARROW, LARROW, '\r'}, 2},
+		{{DARROW, RARROW, '\r', 0}, 7},
+		{{DARROW, UARROW, RARROW, '\r'}, 2},
+		{{PAGEDN, '\r', 0, 0}, 16},
+		{{ENDKEY, '\r', 0, 0}, 25},
+		{{ENDKEY, HOMEKEY, '\r', 0}, 1},
+		{{PAGEDN, PAGEUP, RARROW, '\r'}, 2},
+	};
+	Input_step steps[6];
+	char want[PATH_SIZE], sub[PATH_SIZE];
+	const char* dir;
+	const char* got;
+	Errcode err;
+	size_t r;
+	int i, n;
+
+	mu_check(undo_fixture_init(1) >= Success);
+	memset(&th, 0, sizeof(th));
+	dir = make_many();
+	for (r = 0; r < sizeof(runs) / sizeof(runs[0]); r++) {
+		memset(steps, 0, sizeof(steps));
+		steps[0].x = steps[0].y = PARK;
+		n = 1;
+		for (i = 0; i < 4 && runs[r].keys[i] != 0; i++) {
+			steps[n] = steps[0];
+			steps[n].key = runs[r].keys[i];
+			n++;
+		}
+		got = choose_with_steps(dir, steps, n, &err);
+		mu_assert_int_eq(Success, err);
+		snprintf(want, sizeof(want), "%s/f%02d.flc", dir, runs[r].want);
+		mu_assert_string_eq(want, got);
+	}
+
+	/* Enter on a folder enters it; Enter again loads its first file */
+	dir = make_abc();
+	memset(steps, 0, sizeof(steps));
+	for (i = 0; i < 3; i++) {
+		steps[i].x = steps[i].y = PARK;
+	}
+	steps[1].key = HOMEKEY;
+	steps[2].key = '\r';
+	steps[3] = steps[0];
+	steps[3].key = '\r';
+	got = choose_with_steps(dir, steps, 4, &err);
+	mu_assert_int_eq(Success, err);
+	snprintf(sub, sizeof(sub), "%s/sub/inside.flc", dir);
+	mu_assert_string_eq(sub, got);
+}
+
+MU_TEST(escape_and_cancel_load_nothing)
+{
+	const Input_step esc[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, NULL, RARROW},
+	};
+	const Input_step cancel[] = {
+		{PARK, PARK, 0, NULL, RARROW},
+		{CANCEL_X, CANCEL_Y, 0, NULL, 0},
+		{CANCEL_X, CANCEL_Y, MBPEN, NULL, 0},
+		{CANCEL_X, CANCEL_Y, 0, NULL, 0},
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, NULL, '\r'},
+	};
+	char stored[PATH_SIZE];
+	const char* dir;
+	const char* got;
+	Errcode err;
+	Vset_path p;
+	LONG frames;
+
+	load_fixture();
+	frames = flix.hdr.frame_count;
+	dir = make_abc();
+	snprintf(stored, sizeof(stored), "%s/a.flc", dir);
+	set_stored(FLI_PATH, stored, 0);
+
+	run_go_browse(esc, 2, true);
+	get_stored(FLI_PATH, &p);
+	mu_assert_string_eq(stored, p.path);
+	mu_assert_int_eq(frames, flix.hdr.frame_count);
+
+	/* CANCEL closes before the Enter after it is read */
+	run_go_browse(cancel, 6, false);
+	get_stored(FLI_PATH, &p);
+	mu_assert_string_eq(stored, p.path);
+	mu_assert_int_eq(frames, flix.hdr.frame_count);
+
+	got = choose_with_steps(dir, cancel, 6, &err);
+	mu_assert_int_eq(Err_abort, err);
+	mu_assert_string_eq("", got);
+}
+
+MU_TEST(browse_cels_loads_a_cel)
+{
+	const Input_step steps[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, NULL, RARROW},
+		{PARK, PARK, 0, NULL, '\r'},
+	};
+	char stored[PATH_SIZE], want[PATH_SIZE];
+	const char* dir;
+	Vset_path p;
+
+	load_fixture();
+	dir = new_folder("cels");
+	write_file(dir, "one.cel", 40, 30, 2, true, false, 1);
+	write_file(dir, "two.cel", 48, 32, 2, true, false, 2);
+	write_file(dir, "zz.flc", 320, 200, 2, false, false, 3);
+	snprintf(stored, sizeof(stored), "%s/one.cel", dir);
+	set_stored(CEL_PATH, stored, 0);
+
+	install_steps(steps, 3, false);
+	mu_check(go_browse_cels() >= Success);
+	remove_driver();
+
+	snprintf(want, sizeof(want), "%s/two.cel", dir);
+	get_stored(CEL_PATH, &p);
+	mu_assert_string_eq(want, p.path);
+	mu_check(thecel != NULL && thecel->rc != NULL);
+	mu_assert_int_eq(48, thecel->rc->width);
+	mu_assert_int_eq(32, thecel->rc->height);
+	free_the_cel();
+}
+
+MU_TEST(reopening_returns_to_scroll_position)
+{
+	const Input_step down[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{SCROLL_DOWN_X, SCROLL_DOWN_Y, 0, NULL, 0},
+		{SCROLL_DOWN_X, SCROLL_DOWN_Y, MBPEN, NULL, 0},
+		{SCROLL_DOWN_X, SCROLL_DOWN_Y, 0, NULL, 0},
+		{SCROLL_DOWN_X, SCROLL_DOWN_Y, MBPEN, NULL, 0},
+		{SCROLL_DOWN_X, SCROLL_DOWN_Y, 0, NULL, 0},
+	};
+	const Input_step look[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, probe_cache, 0},
+	};
+	char stored[PATH_SIZE];
+	const char* dir;
+	Vset_path p;
+	int i;
+
+	load_fixture();
+	memset(&th, 0, sizeof(th));
+	dir = make_many();
+	snprintf(stored, sizeof(stored), "%s/f01.flc", dir);
+	set_stored(FLI_PATH, stored, 0);
+
+	run_go_browse(down, 6, true);
+	get_stored(FLI_PATH, &p);
+	mu_assert_int_eq(2, p.scroller_top);
+	mu_assert_string_eq(stored, p.path);
+
+	run_go_browse(look, 3, true);
+	mu_assert_int_eq(1, th.probes);
+	/* rows 3 to 5 show; f01 is still selected, so its preview is read too */
+	for (i = 0; i < 25; i++) {
+		mu_check(th.cached[0][i] == (i >= 10 || i == 0));
+	}
+	get_stored(FLI_PATH, &p);
+	mu_assert_int_eq(2, p.scroller_top);
+	free_probe_frames();
+}
+
+MU_TEST(path_over_66_characters_opens_and_loads)
+{
+	const Input_step steps[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, NULL, '\r'},
+	};
+	char stored[PATH_SIZE], folder[PATH_SIZE];
+	Vset_path p;
+
+	load_fixture();
+	mu_check(shelf_fixture_make() >= Success);
+	snprintf(folder, sizeof(folder), "%s", shelf_fixture_path(SHELF_FIXTURE_LONG_DIR));
+	mu_check(strlen(folder) > 66);
+	snprintf(stored, sizeof(stored), "%s/deep.flc", folder);
+	set_stored(FLI_PATH, stored, 0);
+
+	run_go_browse(steps, 2, false);
+	get_stored(FLI_PATH, &p);
+	mu_assert_string_eq(stored, p.path);
+	mu_assert_int_eq(2, flix.hdr.frame_count);
+	mu_assert_int_eq(64, flix.hdr.width);
+	mu_assert_int_eq(48, flix.hdr.height);
+}
+
+static char home_dir[PATH_SIZE];
+
+static const char* fake_home(Shelf_user_folder_kind kind)
+{
+	return kind == SHELF_FOLDER_HOME ? home_dir : NULL;
+}
+
+MU_TEST(missing_start_folder_falls_back_to_parent)
+{
+	const Input_step steps[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, NULL, '\r'},
+	};
+	char stored[PATH_SIZE], got[PATH_SIZE], want[PATH_SIZE];
+	const char* dir;
+	Vset_path p;
+
+	load_fixture();
+	dir = make_abc();
+
+	/* a stored file's folder; a folder itself; the nearest parent */
+	snprintf(stored, sizeof(stored), "%s/b.flc", dir);
+	mu_check(shelf_start_folder(got, sizeof(got), stored) >= Success);
+	mu_assert_string_eq(dir, got);
+	snprintf(stored, sizeof(stored), "%s/sub", dir);
+	mu_check(shelf_start_folder(got, sizeof(got), stored) >= Success);
+	mu_assert_string_eq(stored, got);
+	snprintf(stored, sizeof(stored), "%s/gone/also gone/x.flc", dir);
+	mu_check(shelf_start_folder(got, sizeof(got), stored) >= Success);
+	mu_assert_string_eq(dir, got);
+
+	/* nothing stored: Home */
+	snprintf(home_dir, sizeof(home_dir), "%s/sub", dir);
+	shelf_set_user_folder_fn(fake_home);
+	mu_check(shelf_start_folder(got, sizeof(got), "") >= Success);
+	shelf_set_user_folder_fn(NULL);
+	mu_assert_string_eq(home_dir, got);
+
+	/* Browse opens at the parent and loads from it */
+	snprintf(stored, sizeof(stored), "%s/gone/x.flc", dir);
+	set_stored(FLI_PATH, stored, 0);
+	run_go_browse(steps, 2, false);
+	snprintf(want, sizeof(want), "%s/a.flc", dir);
+	get_stored(FLI_PATH, &p);
+	mu_assert_string_eq(want, p.path);
+	mu_assert_int_eq(2, flix.hdr.frame_count);
+}
+
 MU_TEST_SUITE(shelf_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -1205,6 +1605,13 @@ MU_TEST_SUITE(shelf_suite)
 	MU_RUN_TEST(unreadable_file_shows_cant_read);
 	MU_RUN_TEST(palette_unchanged_after_thumbnails);
 	MU_RUN_TEST(cel_clear_pixels_show_checkerboard);
+	MU_RUN_TEST(click_selects_and_double_click_loads_flic);
+	MU_RUN_TEST(keyboard_moves_selection_and_enter_loads);
+	MU_RUN_TEST(escape_and_cancel_load_nothing);
+	MU_RUN_TEST(browse_cels_loads_a_cel);
+	MU_RUN_TEST(reopening_returns_to_scroll_position);
+	MU_RUN_TEST(path_over_66_characters_opens_and_loads);
+	MU_RUN_TEST(missing_start_folder_falls_back_to_parent);
 }
 
 int main(void)

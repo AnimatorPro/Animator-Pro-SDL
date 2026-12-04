@@ -15,11 +15,14 @@
 
 #include "jimk.h"
 #include "errcodes.h"
+#include "input.h"
+#include "jfile.h"
 #include "menus.h"
 #include "rastcurs.h"
 #include "rastext.h"
 #include "shelf.h"
 #include "shelf_screen.h"
+#include "shelf_store.h"
 #include "shelf_thumb.h"
 #include "tagrast.h"
 #include "wndo.h"
@@ -82,6 +85,9 @@ typedef struct shelf_screen {
 	char current_label[SHELF_NAME_SIZE];
 	char* chosen;
 	size_t chosen_size;
+	/* the last click on a tile, for double-clicks */
+	int last_click_ix;
+	long last_click_time;
 	/* the scale: 320x200 to the screen */
 	int num, den, ox, oy;
 	Button buttons[B_COUNT];
@@ -579,10 +585,17 @@ static void see_scrub(Button* b)
 	}
 }
 
+static int last_top_row(void)
+{
+	int last = total_rows() - ROWS;
+
+	return last > 0 ? last : 0;
+}
+
 /* Move the grid by rows, keeping a screenful in view. */
 static void scroll_rows(int rows)
 {
-	int top = ss->top_row + rows, last = total_rows() - ROWS;
+	int top = ss->top_row + rows, last = last_top_row();
 
 	if (top > last) {
 		top = last;
@@ -610,6 +623,176 @@ static void feel_scroll_down(Button* b)
 	scroll_rows(1);
 }
 
+/* The mouse in 320x200 coordinates. */
+static void mouse_320(Button* b, int* x, int* y)
+{
+	Menuwndo* mw = b->root;
+
+	*x = (icb.cx - mw->w.x - ss->ox) * ss->den / ss->num;
+	*y = (icb.cy - mw->w.y - ss->oy) * ss->den / ss->num;
+}
+
+/* A click in the scroll bar above the thumb scrolls up a screenful of rows,
+ * below it down a screenful. */
+static void feel_scroll_bar(Button* b)
+{
+	int x, y, track = b->orig_rect.height, rows = total_rows(), thumb_h, thumb_y;
+
+	if (rows <= ROWS) {
+		return;
+	}
+	mouse_320(b, &x, &y);
+	thumb_h = track * ROWS / rows;
+	if (thumb_h < 4) {
+		thumb_h = 4;
+	}
+	thumb_y = b->orig_rect.y + (track - thumb_h) * ss->top_row / (rows - ROWS);
+	if (y < thumb_y) {
+		scroll_rows(-ROWS);
+	} else if (y >= thumb_y + thumb_h) {
+		scroll_rows(ROWS);
+	}
+}
+
+static void redraw_selection(void)
+{
+	draw_buttontop(&ss->buttons[B_GRID]);
+	draw_buttontop(&ss->buttons[B_SCROLL_BAR]);
+	draw_buttontop(&ss->buttons[B_PREVIEW]);
+	draw_buttontop(&ss->buttons[B_DETAILS]);
+	draw_buttontop(&ss->buttons[B_SCRUB]);
+}
+
+/* Select entry ix (clamped to the list), scrolling so it shows. */
+static void select_entry(int ix)
+{
+	int row;
+
+	if (ss->shelf.count == 0) {
+		return;
+	}
+	if (ix < 0) {
+		ix = 0;
+	}
+	if (ix >= ss->shelf.count) {
+		ix = ss->shelf.count - 1;
+	}
+	row = ix / COLS;
+	if (row < ss->top_row) {
+		ss->top_row = row;
+	} else if (row >= ss->top_row + ROWS) {
+		ss->top_row = row - ROWS + 1;
+	}
+	ss->selected = ix;
+	redraw_selection();
+}
+
+/* The entry to select in a new listing: the one named name, else the first
+ * file, else the first entry; -1 for an empty list. */
+static int initial_selection(const char* name)
+{
+	int i;
+
+	if (name != NULL && name[0] != '\0') {
+		for (i = 0; i < ss->shelf.count; i++) {
+			if (!ss->shelf.entries[i].is_folder && strcmp(ss->shelf.entries[i].name, name) == 0) {
+				return i;
+			}
+		}
+	}
+	for (i = 0; i < ss->shelf.count; i++) {
+		if (!ss->shelf.entries[i].is_folder) {
+			return i;
+		}
+	}
+	return ss->shelf.count > 0 ? 0 : -1;
+}
+
+/* List folder into the shelf; a folder that cannot be read keeps its path
+ * so the grid can say so. */
+static void list_folder(const char* folder)
+{
+	char path[PATH_SIZE];
+
+	snprintf(path, sizeof(path), "%s", folder); /* folder may be in the shelf */
+	ss->list_err = shelf_list(&ss->shelf, path);
+	if (ss->list_err < Success) {
+		snprintf(ss->shelf.folder, sizeof(ss->shelf.folder), "%s", path);
+	}
+}
+
+static void layout_path_buttons(void);
+static void see_bg(Menuwndo* mw);
+
+/* Show folder in place of the one shown. */
+static void enter_folder(Menuwndo* mw, const char* folder)
+{
+	list_folder(folder);
+	ss->top_row = 0;
+	ss->selected = initial_selection(NULL);
+	ss->last_click_ix = -1;
+	layout_path_buttons(); /* new path buttons: link them in again */
+	ss->buttons[B_PARENT].root = mw;
+	ss->buttons[B_PARENT].next = &ss->buttons[B_PARENT + 1];
+	ss->buttons[B_CURRENT].root = mw;
+	ss->buttons[B_CURRENT].next = &ss->buttons[B_CURRENT + 1];
+	see_bg(mw);
+	draw_buttonlist(&ss->buttons[0]);
+}
+
+/* Open entry ix: enter a folder, or choose a file and close. */
+static void activate(Button* b, int ix)
+{
+	const Shelf_entry* e;
+
+	if (ix < 0 || ix >= ss->shelf.count) {
+		return;
+	}
+	e = &ss->shelf.entries[ix];
+	if (e->is_folder) {
+		enter_folder(b->root, e->path);
+		return;
+	}
+	if (strlen(e->path) >= ss->chosen_size) {
+		return;
+	}
+	strcpy(ss->chosen, e->path);
+	mb_close_ok(b);
+}
+
+/* A click on a tile selects it; a second click on it soon after opens it. */
+static void feel_grid(Button* b)
+{
+	int x, y, col, row, ix;
+	long now = pj_clock_1000();
+
+	mouse_320(b, &x, &y);
+	if (x < TILE_X0 || y < TILE_Y0) {
+		return;
+	}
+	col = (x - TILE_X0) / TILE_DX;
+	row = (y - TILE_Y0) / TILE_DY;
+	if (col >= COLS || row >= ROWS || (x - TILE_X0) % TILE_DX >= TILE_W ||
+		(y - TILE_Y0) % TILE_DY > LABEL_DY + TEXT_H) {
+		return;
+	}
+	ix = (ss->top_row + row) * COLS + col;
+	if (ix >= ss->shelf.count) {
+		return;
+	}
+	if (ix == ss->selected && ix == ss->last_click_ix &&
+		now - ss->last_click_time < DHIT_MICROS) {
+		ss->last_click_ix = -1;
+		activate(b, ix);
+		return;
+	}
+	ss->last_click_ix = ix;
+	ss->last_click_time = now;
+	if (ix != ss->selected) {
+		select_entry(ix);
+	}
+}
+
 static void feel_cancel(Button* b)
 {
 	mb_close_cancel(b);
@@ -617,17 +800,68 @@ static void feel_cancel(Button* b)
 
 static void feel_load(Button* b)
 {
-	const Shelf_entry* e;
+	activate(b, ss->selected);
+}
 
-	if (ss->selected < 0) {
-		return;
+/* Arrows move the selection, Page Up and Down by a screenful, Home and End
+ * to the ends.  Returns true when the key was one of them. */
+static bool shelf_key(SHORT key)
+{
+	int sel = ss->selected, page = ROWS * COLS;
+
+	if (ss->shelf.count == 0) {
+		return key == LARROW || key == RARROW || key == UARROW || key == DARROW ||
+			   key == PAGEUP || key == PAGEDN || key == HOMEKEY || key == ENDKEY;
 	}
-	e = &ss->shelf.entries[ss->selected];
-	if (e->is_folder || strlen(e->path) >= ss->chosen_size) {
-		return;
+	switch ((USHORT)key) {
+		case LARROW:
+			sel = sel < 0 ? 0 : sel - 1;
+			break;
+		case RARROW:
+			sel = sel < 0 ? 0 : sel + 1;
+			break;
+		case UARROW:
+			sel = sel < 0 ? 0 : (sel >= COLS ? sel - COLS : sel);
+			break;
+		case DARROW:
+			sel = sel < 0 ? 0 : (sel + COLS < ss->shelf.count ? sel + COLS : sel);
+			break;
+		case PAGEUP:
+			sel = sel < 0 ? 0 : (sel >= page ? sel - page : sel % COLS);
+			ss->top_row -= ROWS;
+			if (ss->top_row < 0) {
+				ss->top_row = 0;
+			}
+			break;
+		case PAGEDN:
+			sel = sel < 0 ? 0 : sel + page;
+			if (sel >= ss->shelf.count) {
+				sel = ss->shelf.count - 1;
+			}
+			ss->top_row += ROWS;
+			if (ss->top_row > last_top_row()) {
+				ss->top_row = last_top_row();
+			}
+			break;
+		case HOMEKEY:
+			sel = 0;
+			break;
+		case ENDKEY:
+			sel = ss->shelf.count - 1;
+			break;
+		default:
+			return false;
 	}
-	strcpy(ss->chosen, e->path);
-	mb_close_ok(b);
+	select_entry(sel);
+	return true;
+}
+
+static int shelf_domenu(Menuhdr* mh)
+{
+	if (JSTHIT(KEYHIT) && shelf_key(icb.inkey)) {
+		return 2;
+	}
+	return do_menubuttons(mh);
 }
 
 /* Set up one button at 320x200 x,y,w,h. */
@@ -699,13 +933,13 @@ static void layout(void)
 	button(B_FIND, FIND_X, 2, 30, 10, "FIND", ccorner_text, NULL, false);
 	button(B_SORT, 258, 2, 60, 10, "SORT:NAME", ccorner_text, NULL, false);
 
-	button(B_GRID, 0, GRID_Y, SCROLL_X, GRID_H, NULL, see_grid, NULL, false);
+	button(B_GRID, 0, GRID_Y, SCROLL_X, GRID_H, NULL, see_grid, feel_grid, false);
 	button(B_SCROLL_UP, SCROLL_X, GRID_Y + 1, SCROLL_W, 8, "^", ccorner_text,
 		   feel_scroll_up, false);
 	button(B_SCROLL_DOWN, SCROLL_X, STRIP_Y - 9, SCROLL_W, 8, "V", ccorner_text,
 		   feel_scroll_down, false);
 	button(B_SCROLL_BAR, SCROLL_X, GRID_Y + 10, SCROLL_W, GRID_H - 20, NULL, see_scroll_bar,
-		   NULL, false);
+		   feel_scroll_bar, false);
 
 	button(B_PREVIEW, 3, 155, 66, 42, NULL, see_preview, NULL, false);
 	button(B_DETAILS, STRIP_TEXT_X, 156, STRIP_TEXT_W, 23, NULL, see_details, NULL, false);
@@ -737,20 +971,46 @@ static void set_scale(void)
 	ss->oy = (h - 200 * ss->num / ss->den) / 2;
 }
 
-/* The first file, as the selection until the shelf can select. */
-static int first_file(void)
+Errcode shelf_start_folder(char* dst, size_t dst_size, const char* stored)
 {
-	int i;
+	char path[PATH_SIZE], up[PATH_SIZE];
+	Shelf_user_folder folders[SHELF_FOLDER_COUNT];
+	int i, n;
 
-	for (i = 0; i < ss->shelf.count; i++) {
-		if (!ss->shelf.entries[i].is_folder) {
-			return i;
+	if (stored != NULL && stored[0] != '\0') {
+		snprintf(path, sizeof(path), "%s", stored);
+		/* a stored folder is the folder; a stored file names its folder */
+		while (!pj_folder_exists(path)) {
+			if (!shelf_path_parent(up, sizeof(up), path) || strcmp(up, path) == 0) {
+				path[0] = '\0';
+				break;
+			}
+			strcpy(path, up);
+		}
+		if (path[0] != '\0' && pj_folder_exists(path)) {
+			if (strlen(path) >= dst_size) {
+				return Err_too_big;
+			}
+			strcpy(dst, path);
+			return Success;
 		}
 	}
-	return -1;
+	n = shelf_user_folders(folders);
+	for (i = 0; i < n; i++) {
+		if (folders[i].kind == SHELF_FOLDER_HOME && strlen(folders[i].path) < dst_size) {
+			strcpy(dst, folders[i].path);
+			return Success;
+		}
+	}
+	if (dst_size < 2) {
+		return Err_too_big;
+	}
+	strcpy(dst, ".");
+	return Success;
 }
 
-Errcode shelf_open(const char* folder, Shelf_kind kind, char* chosen, size_t size)
+static Errcode run_shelf(const char* folder, const char* select_name, Shelf_kind kind,
+						 char* chosen, size_t size, SHORT* top_row)
 {
 	static Shelf_screen screen;
 	Menuhdr menu;
@@ -765,12 +1025,13 @@ Errcode shelf_open(const char* folder, Shelf_kind kind, char* chosen, size_t siz
 	ss->kind = kind;
 	ss->chosen = chosen;
 	ss->chosen_size = size;
+	ss->last_click_ix = -1;
 	shelf_init(&ss->shelf);
-	ss->list_err = shelf_list(&ss->shelf, folder);
-	if (ss->list_err < Success) {
-		snprintf(ss->shelf.folder, sizeof(ss->shelf.folder), "%s", folder);
+	list_folder(folder);
+	ss->selected = initial_selection(select_name);
+	if (top_row != NULL && *top_row > 0) {
+		ss->top_row = *top_row < last_top_row() ? *top_row : last_top_row();
 	}
-	ss->selected = first_file();
 
 	set_scale();
 	layout();
@@ -786,6 +1047,7 @@ Errcode shelf_open(const char* folder, Shelf_kind kind, char* chosen, size_t siz
 	menu.font = SCREEN_FONT;
 	menu.cursor = &menu_cursor.hdr;
 	menu.seebg = see_bg;
+	menu.domenu = shelf_domenu;
 	menu.ioflags = MBPEN | MBRIGHT | KEYHIT;
 	menu.flags = MENU_NORESCALE | MENU_NOMB_RESCALE;
 
@@ -796,8 +1058,36 @@ Errcode shelf_open(const char* folder, Shelf_kind kind, char* chosen, size_t siz
 	mc_set_ui_base(NULL);
 	rezoom();
 
+	if (top_row != NULL) {
+		*top_row = (SHORT)ss->top_row;
+	}
 	shelf_thumb_free_all();
 	shelf_free(&ss->shelf);
 	ss = NULL;
 	return err >= Success ? Success : (Errcode)err;
+}
+
+Errcode shelf_open(const char* folder, Shelf_kind kind, char* chosen, size_t size)
+{
+	return run_shelf(folder, NULL, kind, chosen, size, NULL);
+}
+
+Errcode shelf_browse(const char* stored, Shelf_kind kind, char* chosen, size_t size,
+					 SHORT* top_row)
+{
+	char folder[PATH_SIZE], name[SHELF_NAME_SIZE];
+	Errcode err;
+
+	if (chosen == NULL || size == 0) {
+		return Err_bad_input;
+	}
+	if ((err = shelf_start_folder(folder, sizeof(folder), stored)) < Success) {
+		return err;
+	}
+	name[0] = '\0';
+	if (stored != NULL && stored[0] != '\0' && !pj_folder_exists(stored) &&
+		shelf_path_last(name, sizeof(name), stored) < Success) {
+		name[0] = '\0';
+	}
+	return run_shelf(folder, name, kind, chosen, size, top_row);
 }

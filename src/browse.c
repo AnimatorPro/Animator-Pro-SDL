@@ -13,6 +13,7 @@
 #include "palmenu.h"
 #include "rastcurs.h"
 #include "scroller.h"
+#include "shelf_screen.h"
 #include "softmenu.h"
 #include "wildlist.h"
 #include "zoom.h"
@@ -634,8 +635,13 @@ static void format_browse_menu(void)
 	brw_list_sel.height = listh;
 }
 
-static Errcode browse_anims(char* inpath, char* outpath, char* title_key, char* loadb_key,
-							SHORT* scroll_top)
+/* The old browse screen.  Nothing calls it since the Browse items open the
+ * Media Shelf; it goes with the rest of the old browser. */
+Errcode browse_anims(char* inpath, char* outpath, char* title_key, char* loadb_key,
+					 SHORT* scroll_top);
+
+Errcode browse_anims(char* inpath, char* outpath, char* title_key, char* loadb_key,
+					 SHORT* scroll_top)
 /* Put up browse screen.  Return with name of file selected, or NULL if
    no file selected.  Pass in a title string and string to put on
    button for default/accept file radio button */
@@ -690,7 +696,8 @@ void go_browse(void)
 	Vset_path cpath;
 
 	vset_get_pathinfo(FLI_PATH, &cpath);
-	if (browse_anims(cpath.path, name, "fli_title", "load", &cpath.scroller_top) >= Success) {
+	if (shelf_browse(cpath.path, SHELF_KIND_FLIC, name, sizeof(name), &cpath.scroller_top) >=
+		Success) {
 		if (confirm_dirty_load()) {
 			resize_load_fli(name);
 		}
@@ -707,8 +714,8 @@ Errcode go_browse_cels(void)
 	Vset_path cpath;
 
 	vset_get_pathinfo(CEL_PATH, &cpath);
-	if ((err = browse_anims(cpath.path, name, "cel_title", "load", &cpath.scroller_top)) >=
-		Success) {
+	if ((err = shelf_browse(cpath.path, SHELF_KIND_CEL, name, sizeof(name),
+							&cpath.scroller_top)) >= Success) {
 		err = load_the_cel(name);
 		strcpy(cpath.path, name);
 	}
