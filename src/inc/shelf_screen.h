@@ -20,6 +20,8 @@
 #define SHELF_C_TILE 216  /* tile and preview background */
 #define SHELF_C_FOLDER 217 /* folder icon */
 #define SHELF_C_FOLDER_LINE 218
+#define SHELF_C_CHECK_DARK 219 /* checkerboard behind a cel's clear pixels */
+#define SHELF_C_CHECK_LIGHT 220
 
 /* Open the shelf at folder, browsing for kind (SHELF_KIND_FLIC or
  * SHELF_KIND_CEL).  Returns Success with the chosen file's full path in

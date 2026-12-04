@@ -58,6 +58,11 @@ const char* shelf_fixture_root(void);
  * buffer overwritten by the next call. */
 const char* shelf_fixture_path(const char* relative);
 
+/* Write one file as the fixture writes f (a flic, cel, pic or text file)
+ * at an absolute path, its pattern and palette chosen by seed.  A cel's
+ * clear colour is 0, and seed 0 paints 0 in its top left 8x8 corner. */
+Errcode shelf_fixture_write(const char* path, const Shelf_fixture_file* f, int seed);
+
 /* The files the fixture writes, and how many. */
 const Shelf_fixture_file* shelf_fixture_files(int* count);
 

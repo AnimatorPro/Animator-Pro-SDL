@@ -168,6 +168,17 @@ static Errcode write_text(const char* path)
 	return fclose(fp) == 0 ? Success : Err_write;
 }
 
+Errcode shelf_fixture_write(const char* path, const Shelf_fixture_file* f, int seed)
+{
+	if (f->frames == 0) {
+		return write_text(path);
+	}
+	if (f->is_pic) {
+		return write_pic(path, f, seed);
+	}
+	return write_flic(path, f, seed);
+}
+
 /* Make every folder on the way to the file at relative. */
 static Errcode make_parents(const char* relative)
 {
@@ -210,13 +221,7 @@ Errcode shelf_fixture_make(void)
 			return err;
 		}
 		path = shelf_fixture_path(f->name);
-		if (f->frames == 0) {
-			err = write_text(path);
-		} else if (f->is_pic) {
-			err = write_pic(path, f, i);
-		} else {
-			err = write_flic(path, f, i);
-		}
+		err = shelf_fixture_write(path, f, i);
 		if (err < Success) {
 			fprintf(stderr, "shelf_fixture: cannot write %s (%d)\n", path, err);
 			return err;

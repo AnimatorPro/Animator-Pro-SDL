@@ -28,7 +28,11 @@
 #include "picfile.h"
 #include "present.h"
 #include "rastcurs.h"
+#include "browse.h"
+#include "rcel.h"
 #include "shelf_screen.h"
+#include "shelf_thumb.h"
+#include "tagrast.h"
 #include "unchunk.h"
 #include "wndo.h"
 
@@ -404,11 +408,13 @@ static struct {
 	GoldenFrame frame;
 	uint32_t table[PJ_PRESENT_TABLE_SIZE];
 	bool chose; /* shelf_open wrote a path */
+	int decodes; /* shelf_thumb_decodes() */
 } seen;
 
 static void probe_shelf(void)
 {
 	seen.runs++;
+	seen.decodes = shelf_thumb_decodes();
 	memcpy(seen.table, pj_present_table(), sizeof(seen.table));
 	golden_frame_free(&seen.frame);
 	memset(&seen.frame, 0, sizeof(seen.frame));
@@ -667,6 +673,518 @@ MU_TEST(unreadable_folder_shows_message_not_crash)
 	golden_frame_free(&seen.frame);
 }
 
+/*--------------------------------------------------------------*/
+/* Thumbnails.                                                  */
+/*--------------------------------------------------------------*/
+
+/* Where the mouse waits, off the screen, so no cursor shows. */
+#define PARK 3000
+
+/* A new empty folder media/name under the fixture's folder, its path in a
+ * static buffer. */
+static const char* new_folder(const char* name)
+{
+	static char dir[PATH_SIZE];
+
+	/* under a folder named the same in every run, which the top bar shows */
+	snprintf(dir, sizeof(dir), "%s/" SHELF_FIXTURE_PARENT, undo_fixture_dir());
+	if (!pj_folder_exists(dir)) {
+		pj_make_dir(dir);
+	}
+	snprintf(dir, sizeof(dir), "%s/" SHELF_FIXTURE_PARENT "/%s", undo_fixture_dir(), name);
+	if (pj_make_dir(dir) < Success) {
+		fprintf(stderr, "cannot make %s\n", dir);
+	}
+	return dir;
+}
+
+/* Write f into folder as name, last modified at FIXED_MTIME. */
+static void write_file(const char* folder, const char* name, int w, int h, int frames, bool cel,
+					   bool pic, int seed)
+{
+	Shelf_fixture_file f;
+	char path[PATH_SIZE];
+	struct utimbuf t;
+
+	memset(&f, 0, sizeof(f));
+	f.name = name;
+	f.width = w;
+	f.height = h;
+	f.frames = frames;
+	f.is_cel = cel;
+	f.is_pic = pic;
+	snprintf(path, sizeof(path), "%s/%s", folder, name);
+	mu_check(shelf_fixture_write(path, &f, seed) >= Success);
+	t.actime = FIXED_MTIME;
+	t.modtime = FIXED_MTIME;
+	mu_check(utime(path, &t) == 0);
+}
+
+static void fix_clock(void)
+{
+	setenv("TZ", "UTC", 1);
+	tzset();
+	shelf_screen_set_clock(FIXED_NOW);
+}
+
+/* Open the shelf at folder and play steps, their positions screen
+ * coordinates, then press Escape. */
+static Errcode open_with_steps(const char* folder, const Input_step* steps, int n)
+{
+	Input_step all[16];
+	char chosen[PATH_SIZE];
+	Errcode err;
+	int i;
+
+	if (n < 1 || n >= 16) {
+		return Err_bad_input;
+	}
+	for (i = 0; i < n; i++) {
+		all[i] = steps[i];
+		all[i].x = (SHORT)(steps[i].x - PENWNDO->x);
+		all[i].y = (SHORT)(steps[i].y - PENWNDO->y);
+	}
+	all[n] = steps[n - 1];
+	all[n].buttons = 0;
+	all[n].probe = NULL;
+	all[n].key = ESCKEY;
+	chosen[0] = '\0';
+	install_driver(all[0].x, all[0].y, all, n + 1);
+	err = shelf_open(folder, SHELF_KIND_FLIC, chosen, sizeof(chosen));
+	remove_driver();
+	return err;
+}
+
+static Raster* screen_rast(void)
+{
+	return (Raster*)vb.screen->viscel;
+}
+
+static UBYTE index_at(int x, int y)
+{
+	return screen_rast()->hw.bm.bp[0][(size_t)y * screen_rast()->hw.bm.bpr + x];
+}
+
+static UBYTE class_at(int x, int y)
+{
+	return pj_tagrast_class_plane(screen_rast())[(size_t)y * screen_rast()->hw.bm.bpr + x];
+}
+
+/* What the thumbnail probes saw: per tile of the first row, the box of
+ * stamp pixels (indices below the shelf colours) and the stamp pixels not
+ * drawn as UI pixels. */
+#define PROBED_TILES 3
+static struct {
+	Rectangle stamp[PROBED_TILES];
+	int top_left[PROBED_TILES], bottom_right[PROBED_TILES]; /* stamp corner indices */
+	long not_ui;
+	int decodes[4];
+	bool cached[4][25];
+	GoldenFrame frames[4];
+	int probes;
+	const char* golden_name;
+	int golden;
+	char paths[25][PATH_SIZE];
+} th;
+
+/* The screen rectangle inside tile slot's frame at scale s. */
+static void tile_inner(int slot, int s, Rectangle* r)
+{
+	r->x = (SHORT)((2 + slot * 62 + 1) * s);
+	r->y = (SHORT)((16 + 1) * s);
+	r->width = (SHORT)(56 * s);
+	r->height = (SHORT)(35 * s);
+}
+
+static void free_probe_frames(void)
+{
+	int i;
+
+	for (i = 0; i < 4; i++) {
+		golden_frame_free(&th.frames[i]);
+	}
+}
+
+static void probe_stamps(void)
+{
+	int s = vb.screen->wndo.width / 320, slot, x, y;
+
+	for (slot = 0; slot < PROBED_TILES; slot++) {
+		Rectangle in;
+		int x0 = 10000, y0 = 10000, x1 = -1, y1 = -1;
+
+		tile_inner(slot, s, &in);
+		for (y = in.y; y < in.y + in.height; y++) {
+			for (x = in.x; x < in.x + in.width; x++) {
+				if (index_at(x, y) < SHELF_C_TILE ||
+					index_at(x, y) == SHELF_C_CHECK_DARK ||
+					index_at(x, y) == SHELF_C_CHECK_LIGHT) {
+					th.not_ui += class_at(x, y) != PJ_CLASS_UI;
+					x0 = x < x0 ? x : x0;
+					y0 = y < y0 ? y : y0;
+					x1 = x > x1 ? x : x1;
+					y1 = y > y1 ? y : y1;
+				}
+			}
+		}
+		th.stamp[slot].x = (SHORT)x0;
+		th.stamp[slot].y = (SHORT)y0;
+		th.stamp[slot].width = (SHORT)(x1 - x0 + 1);
+		th.stamp[slot].height = (SHORT)(y1 - y0 + 1);
+		th.top_left[slot] = x1 >= 0 ? index_at(x0, y0) : -1;
+		th.bottom_right[slot] = x1 >= 0 ? index_at(x1, y1) : -1;
+	}
+	/* the preview box, too */
+	for (y = 156 * s; y < 196 * s; y++) {
+		for (x = 4 * s; x < 68 * s; x++) {
+			if (index_at(x, y) < SHELF_C_TILE) {
+				th.not_ui += class_at(x, y) != PJ_CLASS_UI;
+			}
+		}
+	}
+	th.golden = th.golden_name != NULL ? shelf_golden_check_screen(th.golden_name) : 0;
+	golden_frame_free(&th.frames[0]);
+	golden_capture_screen(&th.frames[0]);
+	th.probes++;
+}
+
+/* The 6x6x6 cube index of the first frame's pixel x,y of the flic at path. */
+static int frame_cube_index(const char* path, int x, int y)
+{
+	Flifile flif;
+	Rcel* cel = NULL;
+	UBYTE xlat[COLORS];
+	int ix = -1;
+
+	memset(&flif, 0, sizeof(flif));
+	if (pj_fli_open((char*)path, &flif, XREADONLY) < Success) {
+		return -1;
+	}
+	if (valloc_ramcel(&cel, flif.hdr.width, flif.hdr.height) >= Success &&
+		pj_fli_read_first(NULL, &flif, cel, true) >= Success) {
+		pj_make_pstamp_xlat(cel->cmap->ctab, xlat, COLORS);
+		ix = xlat[pj_get_dot(cel, x, y)];
+	}
+	pj_rcel_free(cel);
+	pj_fli_close(&flif);
+	return ix;
+}
+
+static void aspect_at(int s)
+{
+	static const Input_step steps[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, probe_stamps, 0},
+	};
+	static const struct {
+		const char* name;
+		int w, h;
+	} flics[] = {{"a 4x3.flc", 160, 120}, {"b 16x9.flc", 192, 108}};
+	char golden[32], path[PATH_SIZE];
+	const char* dir;
+	int i;
+
+	undo_fixture_set_screen_size(320 * s, 200 * s);
+	mu_check(undo_fixture_init_size(1, 320 * s, 200 * s) >= Success);
+	fix_clock();
+	dir = new_folder("aspect");
+	write_file(dir, flics[0].name, flics[0].w, flics[0].h, 2, false, false, 3);
+	write_file(dir, flics[1].name, flics[1].w, flics[1].h, 2, false, false, 5);
+	write_file(dir, "c clear.cel", 48, 32, 1, true, false, 0); /* clear top left */
+
+	memset(&th, 0, sizeof(th));
+	snprintf(golden, sizeof(golden), "thumbs_%dx%d", 320 * s, 200 * s);
+	th.golden_name = golden;
+	mu_assert_int_eq(Err_abort, open_with_steps(dir, steps, 3));
+	mu_assert_int_eq(1, th.probes);
+	mu_assert_int_eq(0, th.golden);
+
+	for (i = 0; i < 2; i++) {
+		Rectangle in, *got = &th.stamp[i];
+		SHORT w, h;
+		int ix;
+
+		tile_inner(i, s, &in);
+		pj_get_stampsize(in.width, in.height, (SHORT)flics[i].w, (SHORT)flics[i].h, &w, &h);
+		/* the whole frame, shrunk to fill the box one way, at its aspect */
+		mu_assert_int_eq(w, got->width);
+		mu_assert_int_eq(h, got->height);
+		mu_check(w == in.width || h == in.height);
+		mu_check(abs(got->width * flics[i].h - got->height * flics[i].w) <=
+				 flics[i].w + flics[i].h);
+		mu_assert_int_eq(in.x + (in.width - w) / 2, got->x);
+		mu_assert_int_eq(in.y + (in.height - h) / 2, got->y);
+		/* its corners are the frame's corners */
+		snprintf(path, sizeof(path), "%s/%s", dir, flics[i].name);
+		ix = frame_cube_index(path, 0, 0);
+		mu_check(ix >= 0);
+		mu_assert_int_eq(ix, th.top_left[i]);
+		ix = frame_cube_index(path, flics[i].w - 1, flics[i].h - 1);
+		mu_assert_int_eq(ix, th.bottom_right[i]);
+	}
+	/* the cel's clear corner is the checkerboard */
+	mu_assert_int_eq(SHELF_C_CHECK_DARK, th.top_left[2]);
+	free_probe_frames();
+	unfix_time();
+}
+
+MU_TEST(thumbnail_shows_whole_frame_at_its_aspect)
+{
+	aspect_at(1);
+	undo_fixture_cleanup();
+	aspect_at(2);
+}
+
+MU_TEST(thumbnail_pixels_are_ui_class)
+{
+	aspect_at(1);
+	mu_assert_int_eq(0, th.not_ui);
+	mu_check(th.stamp[0].width > 10 && th.stamp[1].width > 10);
+}
+
+/* The many folder: 25 flics, five rows of five. */
+static const char* make_many(void)
+{
+	const char* dir = new_folder("many");
+	char name[32];
+	int i;
+
+	for (i = 0; i < 25; i++) {
+		snprintf(name, sizeof(name), "f%02d.flc", i + 1);
+		write_file(dir, name, 32, 20, 1, false, false, i);
+		snprintf(th.paths[i], sizeof(th.paths[i]), "%s/%s", dir, name);
+	}
+	return dir;
+}
+
+static void probe_cache(void)
+{
+	int i, n = th.probes;
+
+	if (n >= 4) {
+		return;
+	}
+	th.decodes[n] = shelf_thumb_decodes();
+	for (i = 0; i < 25; i++) {
+		th.cached[n][i] = shelf_thumb_cached(th.paths[i]);
+	}
+	golden_capture_screen(&th.frames[n]);
+	th.probes++;
+}
+
+/* Down and up arrows of the scroll bar, at 320x200. */
+#define SCROLL_DOWN_X 315
+#define SCROLL_DOWN_Y 147
+#define SCROLL_UP_X 315
+#define SCROLL_UP_Y 18
+
+MU_TEST(only_visible_tiles_are_decoded)
+{
+	static const Input_step steps[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, probe_cache, 0},
+	};
+	const char* dir;
+	int i;
+
+	mu_check(undo_fixture_init(1) >= Success);
+	memset(&th, 0, sizeof(th));
+	dir = make_many();
+	mu_assert_int_eq(Err_abort, open_with_steps(dir, steps, 3));
+	mu_assert_int_eq(1, th.probes);
+	/* the fifteen tiles shown, and the selected first file's preview */
+	mu_assert_int_eq(16, th.decodes[0]);
+	for (i = 0; i < 25; i++) {
+		mu_check(th.cached[0][i] == (i < 15));
+	}
+	/* closing frees the cache */
+	mu_assert_int_eq(0, shelf_thumb_count());
+	mu_assert_int_eq(0, shelf_thumb_decodes());
+	free_probe_frames();
+}
+
+MU_TEST(cached_stamp_reused_after_scroll)
+{
+	static const Input_step steps[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, probe_cache, 0},
+		{SCROLL_DOWN_X, SCROLL_DOWN_Y, 0, NULL, 0},
+		{SCROLL_DOWN_X, SCROLL_DOWN_Y, MBPEN, NULL, 0},
+		{SCROLL_DOWN_X, SCROLL_DOWN_Y, 0, NULL, 0},
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, probe_cache, 0},
+		{SCROLL_UP_X, SCROLL_UP_Y, 0, NULL, 0},
+		{SCROLL_UP_X, SCROLL_UP_Y, MBPEN, NULL, 0},
+		{SCROLL_UP_X, SCROLL_UP_Y, 0, NULL, 0},
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, probe_cache, 0},
+	};
+	const char* dir;
+	int i;
+
+	mu_check(undo_fixture_init(1) >= Success);
+	memset(&th, 0, sizeof(th));
+	dir = make_many();
+	mu_assert_int_eq(Err_abort, open_with_steps(dir, steps, (int)(sizeof(steps) / sizeof(steps[0]))));
+	mu_assert_int_eq(3, th.probes);
+	/* one row down: only the row that came into view is read */
+	mu_assert_int_eq(16, th.decodes[0]);
+	mu_assert_int_eq(21, th.decodes[1]);
+	for (i = 0; i < 25; i++) {
+		mu_check(th.cached[1][i] == (i < 20));
+	}
+	mu_check(th.frames[1].rgb != NULL && th.frames[0].rgb != NULL &&
+			 memcmp(th.frames[0].rgb, th.frames[1].rgb, 320 * 200 * 3) != 0);
+	/* and back up: the first rows come from the cache, unchanged */
+	mu_assert_int_eq(21, th.decodes[2]);
+	mu_check(th.frames[2].rgb != NULL &&
+			 memcmp(th.frames[0].rgb, th.frames[2].rgb, 320 * 200 * 3) == 0);
+	mu_assert_int_eq(0, shelf_thumb_count());
+	free_probe_frames();
+}
+
+MU_TEST(unreadable_file_shows_cant_read)
+{
+	static const Input_step steps[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, NULL, 0},
+		{PARK, PARK, 0, probe_stamps, 0},
+	};
+	char path[PATH_SIZE];
+	const char* dir;
+	FILE* fp;
+	char* data;
+	long size;
+	struct utimbuf t;
+	Rgb3 red;
+	int slot, x, y, reds;
+
+	mu_check(undo_fixture_init(1) >= Success);
+	fix_clock();
+	dir = new_folder("broken");
+	write_file(dir, "a good.flc", 64, 48, 2, false, false, 2);
+	write_file(dir, "b garbage.flc", 0, 0, 0, false, false, 0); /* text */
+	/* a whole header and part of its first frame */
+	write_file(dir, "c cut.flc", 64, 48, 2, false, false, 4);
+	snprintf(path, sizeof(path), "%s/c cut.flc", dir);
+	fp = fopen(path, "rb");
+	mu_check(fp != NULL);
+	data = malloc(4096);
+	size = (long)fread(data, 1, 4096, fp);
+	fclose(fp);
+	mu_check(size > 200);
+	fp = fopen(path, "wb");
+	mu_check(fp != NULL && fwrite(data, 1, 160, fp) == 160);
+	fclose(fp);
+	free(data);
+	t.actime = FIXED_MTIME;
+	t.modtime = FIXED_MTIME;
+	mu_check(utime(path, &t) == 0);
+
+	memset(&th, 0, sizeof(th));
+	th.golden_name = "cant_read_320x200";
+	mu_assert_int_eq(Err_abort, open_with_steps(dir, steps, 3));
+	mu_assert_int_eq(1, th.probes);
+	mu_assert_int_eq(0, th.golden);
+
+	/* red text in the two bad files' boxes, none in the good one's */
+	red = mc_rgb(MC_RED);
+	{
+		const GoldenFrame* f = &th.frames[0];
+
+		mu_check(f->rgb != NULL);
+		for (slot = 0; slot < 3; slot++) {
+			Rectangle in;
+
+			tile_inner(slot, 1, &in);
+			reds = 0;
+			for (y = in.y; y < in.y + in.height; y++) {
+				for (x = in.x; x < in.x + in.width; x++) {
+					reds += rgb_is(f, x, y, &red);
+				}
+			}
+			if (slot == 0) {
+				mu_assert_int_eq(0, reds);
+			} else {
+				mu_check(reds > 20);
+			}
+		}
+	}
+	free_probe_frames();
+	unfix_time();
+}
+
+MU_TEST(palette_unchanged_after_thumbnails)
+{
+	Rgb3 ctab[COLORS];
+	uint32_t before[PJ_PRESENT_TABLE_SIZE];
+	unsigned long sum;
+	int i;
+
+	mu_check(undo_fixture_init(1) >= Success);
+	mu_check(shelf_fixture_make() >= Success);
+	undo_fixture_draw_pattern(7);
+	for (i = 0; i < COLORS; i++) { /* a palette unlike the cube */
+		vb.pencel->cmap->ctab[i].r = (UBYTE)(i * 11);
+		vb.pencel->cmap->ctab[i].g = (UBYTE)(255 - i);
+		vb.pencel->cmap->ctab[i].b = (UBYTE)(i * 3);
+	}
+	see_cmap();
+	memcpy(ctab, vb.pencel->cmap->ctab, sizeof(ctab));
+	sum = undo_fixture_checksum();
+	memcpy(before, pj_present_table(), sizeof(before));
+
+	mu_assert_int_eq(Err_abort, open_look_escape(shelf_fixture_root(), 0, 0, NULL));
+	mu_assert_int_eq(1, seen.runs);
+	mu_check(seen.decodes >= 6); /* the thumbnails were made */
+	mu_check(memcmp(seen.table, before, 256 * sizeof(uint32_t)) == 0);
+	golden_frame_free(&seen.frame);
+
+	mu_check(memcmp(ctab, vb.pencel->cmap->ctab, sizeof(ctab)) == 0);
+	mu_check(undo_fixture_checksum() == sum);
+	mu_check(memcmp(pj_present_table(), before, sizeof(before)) == 0);
+}
+
+MU_TEST(cel_clear_pixels_show_checkerboard)
+{
+	static const char* names[] = {"pro.cel", "old.cel"};
+	const char* dir;
+	char path[PATH_SIZE];
+	Rcel* stamp;
+	const Rcel* thumb;
+	int i;
+
+	mu_check(undo_fixture_init(1) >= Success);
+	dir = new_folder("cels");
+	write_file(dir, names[0], 48, 32, 2, true, false, 0);
+	write_file(dir, names[1], 48, 32, 1, true, true, 0);
+	for (i = 0; i < 2; i++) {
+		snprintf(path, sizeof(path), "%s/%s", dir, names[i]);
+		mu_check(make_postage_stamp(path, 48, 32, true, &stamp) >= Success);
+		mu_check(stamp != NULL && stamp->width == 48 && stamp->height == 32);
+		mu_assert_int_eq(PSTAMP_CLEAR, pj_get_dot(stamp, 0, 0));
+		mu_assert_int_eq(PSTAMP_CLEAR, pj_get_dot(stamp, 7, 7));
+		mu_check(pj_get_dot(stamp, 8, 0) < 216);
+		mu_check(pj_get_dot(stamp, 47, 31) < 216);
+		pj_rcel_free(stamp);
+
+		/* as a flic, colour 0 is a colour */
+		mu_check(make_postage_stamp(path, 48, 32, false, &stamp) >= Success);
+		mu_check(pj_get_dot(stamp, 0, 0) < 216);
+		pj_rcel_free(stamp);
+
+		thumb = shelf_thumb_get(path, FIXED_MTIME, 48, 32, true, 4, NULL);
+		mu_check(thumb != NULL);
+		mu_assert_int_eq(SHELF_C_CHECK_DARK, pj_get_dot((Rcel*)thumb, 0, 0));
+		mu_assert_int_eq(SHELF_C_CHECK_LIGHT, pj_get_dot((Rcel*)thumb, 4, 0));
+		mu_assert_int_eq(SHELF_C_CHECK_DARK, pj_get_dot((Rcel*)thumb, 4, 4));
+	}
+	shelf_thumb_free_all();
+}
+
 MU_TEST_SUITE(shelf_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -680,6 +1198,13 @@ MU_TEST_SUITE(shelf_suite)
 	MU_RUN_TEST(long_names_stay_inside_their_tiles);
 	MU_RUN_TEST(opening_and_closing_leaves_palette_and_picture);
 	MU_RUN_TEST(unreadable_folder_shows_message_not_crash);
+	MU_RUN_TEST(thumbnail_shows_whole_frame_at_its_aspect);
+	MU_RUN_TEST(thumbnail_pixels_are_ui_class);
+	MU_RUN_TEST(only_visible_tiles_are_decoded);
+	MU_RUN_TEST(cached_stamp_reused_after_scroll);
+	MU_RUN_TEST(unreadable_file_shows_cant_read);
+	MU_RUN_TEST(palette_unchanged_after_thumbnails);
+	MU_RUN_TEST(cel_clear_pixels_show_checkerboard);
 }
 
 int main(void)

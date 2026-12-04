@@ -220,6 +220,7 @@ set(PJMAIN_SRC_FILES
 	shelf/shelf_list.c
 	shelf/shelf_rules.c
 	shelf/shelf_screen.c
+	shelf/shelf_thumb.c
 	undo_redo/undo_redo.c
 	vfeelme.c
 	vmarqi.c

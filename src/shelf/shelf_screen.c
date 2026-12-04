@@ -20,6 +20,8 @@
 #include "rastext.h"
 #include "shelf.h"
 #include "shelf_screen.h"
+#include "shelf_thumb.h"
+#include "tagrast.h"
 #include "wndo.h"
 #include "zoom.h"
 
@@ -246,6 +248,8 @@ void shelf_ui_base(uint32_t out[256])
 	out[SHELF_C_TILE] = 0x2A2A2Au;
 	out[SHELF_C_FOLDER] = 0x9C9C9Cu;
 	out[SHELF_C_FOLDER_LINE] = 0xD6D6D6u;
+	out[SHELF_C_CHECK_DARK] = 0x1A1A1Au;
+	out[SHELF_C_CHECK_LIGHT] = 0x3C3C3Cu;
 }
 
 /*--------------------------------------------------------------*/
@@ -411,6 +415,48 @@ static void draw_folder_icon(Raster* r, int x, int y, int w, int h)
 	fill(r, x + w / 2 - 11, y + h / 2 - 4, 22, 1, SHELF_C_FOLDER_LINE);
 }
 
+/* Lines of text centred in the screen rectangle b. */
+static void text_centred(Raster* r, Vfont* f, const char* const* lines, int n, const Rectangle* b,
+						 Pixel c)
+{
+	Clipbox cb;
+	int i, line_h = tallest_char(f) + 1, y;
+
+	pj_clipbox_make(&cb, r, b->x, b->y, b->width, b->height);
+	y = (b->height - n * line_h) / 2;
+	for (i = 0; i < n; i++) {
+		gftext(&cb, f, (char*)lines[i], font_xcent_oset(f, (char*)lines[i], b->width), y, c,
+			   TM_MASK1, 0);
+		y += line_h;
+	}
+}
+
+/* The first frame of entry e, shrunk to fit the 320x200 box x,y,w,h at the
+ * screen's scale and centred in it, as UI pixels; "CAN'T READ!" in red when
+ * the file cannot be read. */
+static void draw_thumb(Raster* r, Vfont* f, const Shelf_entry* e, int x, int y, int w, int h)
+{
+	static const char* const cant_read[] = {"CAN'T", "READ!"};
+	Rectangle b;
+	const Rcel* stamp = NULL;
+	int check;
+
+	scale_box(x, y, w, h, &b);
+	if (!e->unreadable) {
+		check = 4 * ss->num / ss->den;
+		stamp = shelf_thumb_get(e->path, e->mtime, b.width, b.height, e->kind == SHELF_KIND_CEL,
+								check, NULL);
+	}
+	if (stamp == NULL) {
+		text_centred(r, f, cant_read, 2, &b, mc(r, MC_RED));
+		return;
+	}
+	pj_class_push(PJ_CLASS_UI);
+	pj_blitrect((Raster*)stamp, 0, 0, r, b.x + (b.width - stamp->width) / 2,
+				b.y + (b.height - stamp->height) / 2, stamp->width, stamp->height);
+	pj_class_pop();
+}
+
 static void draw_tile(Raster* r, Vfont* f, int slot, int ix)
 {
 	const Shelf_entry* e = &ss->shelf.entries[ix];
@@ -423,6 +469,8 @@ static void draw_tile(Raster* r, Vfont* f, int slot, int ix)
 	fill(r, x + 1, y + 1, TILE_W - 2, TILE_H - 2, SHELF_C_TILE);
 	if (e->is_folder) {
 		draw_folder_icon(r, x + 1, y + 1, TILE_W - 2, TILE_H - 2);
+	} else {
+		draw_thumb(r, f, e, x + 1, y + 1, TILE_W - 2, TILE_H - 2);
 	}
 	if (selected) {
 		thick_frame(r, x, y, TILE_W, TILE_H, red);
@@ -489,8 +537,14 @@ static void see_preview(Button* b)
 
 	frame(r, o->x, o->y, o->width, o->height, mc(r, MC_GREY));
 	fill(r, o->x + 1, o->y + 1, o->width - 2, o->height - 2, SHELF_C_TILE);
-	if (ss->selected >= 0 && ss->shelf.entries[ss->selected].is_folder) {
+	if (ss->selected < 0) {
+		return;
+	}
+	if (ss->shelf.entries[ss->selected].is_folder) {
 		draw_folder_icon(r, o->x + 1, o->y + 1, o->width - 2, o->height - 2);
+	} else {
+		draw_thumb(r, bfont(b), &ss->shelf.entries[ss->selected], o->x + 1, o->y + 1,
+				   o->width - 2, o->height - 2);
 	}
 }
 
@@ -523,6 +577,37 @@ static void see_scrub(Button* b)
 	if (ss->selected >= 0 && !ss->shelf.entries[ss->selected].is_folder) {
 		fill(r, o->x, o->y, 2, o->height, mc(r, MC_RED));
 	}
+}
+
+/* Move the grid by rows, keeping a screenful in view. */
+static void scroll_rows(int rows)
+{
+	int top = ss->top_row + rows, last = total_rows() - ROWS;
+
+	if (top > last) {
+		top = last;
+	}
+	if (top < 0) {
+		top = 0;
+	}
+	if (top == ss->top_row) {
+		return;
+	}
+	ss->top_row = top;
+	draw_buttontop(&ss->buttons[B_GRID]);
+	draw_buttontop(&ss->buttons[B_SCROLL_BAR]);
+}
+
+static void feel_scroll_up(Button* b)
+{
+	(void)b;
+	scroll_rows(-1);
+}
+
+static void feel_scroll_down(Button* b)
+{
+	(void)b;
+	scroll_rows(1);
 }
 
 static void feel_cancel(Button* b)
@@ -615,8 +700,10 @@ static void layout(void)
 	button(B_SORT, 258, 2, 60, 10, "SORT:NAME", ccorner_text, NULL, false);
 
 	button(B_GRID, 0, GRID_Y, SCROLL_X, GRID_H, NULL, see_grid, NULL, false);
-	button(B_SCROLL_UP, SCROLL_X, GRID_Y + 1, SCROLL_W, 8, "^", ccorner_text, NULL, false);
-	button(B_SCROLL_DOWN, SCROLL_X, STRIP_Y - 9, SCROLL_W, 8, "V", ccorner_text, NULL, false);
+	button(B_SCROLL_UP, SCROLL_X, GRID_Y + 1, SCROLL_W, 8, "^", ccorner_text,
+		   feel_scroll_up, false);
+	button(B_SCROLL_DOWN, SCROLL_X, STRIP_Y - 9, SCROLL_W, 8, "V", ccorner_text,
+		   feel_scroll_down, false);
 	button(B_SCROLL_BAR, SCROLL_X, GRID_Y + 10, SCROLL_W, GRID_H - 20, NULL, see_scroll_bar,
 		   NULL, false);
 
@@ -709,6 +796,7 @@ Errcode shelf_open(const char* folder, Shelf_kind kind, char* chosen, size_t siz
 	mc_set_ui_base(NULL);
 	rezoom();
 
+	shelf_thumb_free_all();
 	shelf_free(&ss->shelf);
 	ss = NULL;
 	return err >= Success ? Success : (Errcode)err;
