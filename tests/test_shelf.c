@@ -1916,6 +1916,395 @@ MU_TEST(missing_start_folder_falls_back_to_parent)
 	mu_assert_int_eq(2, flix.hdr.frame_count);
 }
 
+/*--------------------------------------------------------------*/
+/* FIND and SORT.                                               */
+/*--------------------------------------------------------------*/
+
+#define FIND_BTN_X 229
+#define SORT_BTN_X 283
+/* the SORT pull-down's rows: NAME, DATE, SIZE, FRAMES */
+#define SORT_ROW_Y(k) (14 + 2 + (k) * 9 + 4)
+
+/* What the grid probes saw: what the grid showed, the selection, whether
+ * FIND was open, and SORT's label. */
+static struct {
+	int n;
+	struct {
+		int count;
+		char names[8][SHELF_NAME_SIZE];
+		char selected[SHELF_NAME_SIZE];
+		bool finding;
+		char sort[16];
+	} at[8];
+} grid;
+
+static void probe_grid(void)
+{
+	const Shelf_entry* e;
+	int i;
+
+	if (grid.n >= 8) {
+		return;
+	}
+	grid.at[grid.n].count = shelf_screen_shown_count();
+	for (i = 0; i < 8; i++) {
+		e = shelf_screen_shown(i);
+		snprintf(grid.at[grid.n].names[i], SHELF_NAME_SIZE, "%s", e != NULL ? e->name : "");
+	}
+	e = shelf_screen_selected();
+	snprintf(grid.at[grid.n].selected, SHELF_NAME_SIZE, "%s", e != NULL ? e->name : "");
+	grid.at[grid.n].finding = shelf_screen_finding();
+	snprintf(grid.at[grid.n].sort, 16, "%s", shelf_screen_sort_label());
+	grid.n++;
+}
+
+/* Six flics as in the mockup's FIND, one of them matching "walk". */
+static const char* make_find_folder(void)
+{
+	static const char* names[] = {"intro.flc",          "jump.flc", "run_fast.flc",
+								  "sky_loop.flc",       "title.flc", "walk_cycle_v3.flc"};
+	const char* dir = new_folder("find");
+	int i;
+
+	for (i = 0; i < 6; i++) {
+		write_file(dir, names[i], 320, 200, 2, false, false, i + 1);
+	}
+	return dir;
+}
+
+/* Append steps typing text, each key on its own step at PARK. */
+static int type_text(Input_step* steps, int n, const char* text)
+{
+	for (; *text != '\0'; text++, n++) {
+		memset(&steps[n], 0, sizeof(steps[n]));
+		steps[n].x = steps[n].y = PARK;
+		steps[n].key = (USHORT)(unsigned char)*text;
+	}
+	return n;
+}
+
+static int add_step(Input_step* steps, int n, int x, int y, LONG buttons, void (*probe)(void),
+					USHORT key)
+{
+	steps[n].x = (SHORT)x;
+	steps[n].y = (SHORT)y;
+	steps[n].buttons = buttons;
+	steps[n].probe = probe;
+	steps[n].key = key;
+	return n + 1;
+}
+
+/* Steps choosing SORT row k. */
+static int choose_sort(Input_step* steps, int n, int k)
+{
+	n = add_step(steps, n, SORT_BTN_X, BAR_Y, MBPEN, NULL, 0);
+	n = add_step(steps, n, SORT_BTN_X, BAR_Y, 0, NULL, 0);
+	n = add_step(steps, n, SORT_BTN_X, SORT_ROW_Y(k), 0, NULL, 0);
+	n = add_step(steps, n, SORT_BTN_X, SORT_ROW_Y(k), MBPEN, NULL, 0);
+	n = add_step(steps, n, SORT_BTN_X, SORT_ROW_Y(k), 0, NULL, 0);
+	return add_step(steps, n, PARK, PARK, 0, NULL, 0);
+}
+
+/* Open the shelf at folder, play steps then Escape, recording the probes
+ * in grid; returns shelf_open's result and the choice in chosen. */
+static Errcode grid_with_steps(const char* folder, const Input_step* steps, int n,
+							   const char** chosen)
+{
+	Errcode err;
+	const char* got;
+
+	memset(&grid, 0, sizeof(grid));
+	got = choose_with_steps(folder, steps, n, &err);
+	if (chosen != NULL) {
+		*chosen = got;
+	}
+	return err;
+}
+
+MU_TEST(typing_starts_find_and_filters)
+{
+	Input_step steps[24];
+	char want[PATH_SIZE];
+	const char* dir;
+	const char* got;
+	int n = 0;
+
+	mu_check(undo_fixture_init(1) >= Success);
+	pj_delete(shelf_store_path());
+	dir = make_find_folder();
+
+	/* typing opens FIND; each key narrows; Backspace widens again */
+	n = add_step(steps, n, PARK, PARK, 0, NULL, 0);
+	n = add_step(steps, n, PARK, PARK, 0, probe_grid, 'W');
+	n = add_step(steps, n, PARK, PARK, 0, probe_grid, 'a');
+	n = type_text(steps, n, "lkx");
+	n = add_step(steps, n, PARK, PARK, 0, probe_grid, '\b');
+	n = add_step(steps, n, PARK, PARK, 0, probe_grid, 0);
+	n = add_step(steps, n, PARK, PARK, 0, NULL, ESCKEY); /* closes FIND */
+	mu_assert_int_eq(Err_abort, grid_with_steps(dir, steps, n, NULL));
+	mu_assert_int_eq(4, grid.n);
+	mu_check(!grid.at[0].finding);
+	mu_assert_int_eq(6, grid.at[0].count);
+	/* "w": one name holds a w, and is selected */
+	mu_check(grid.at[1].finding);
+	mu_assert_int_eq(1, grid.at[1].count);
+	mu_assert_string_eq("walk_cycle_v3.flc", grid.at[1].names[0]);
+	mu_assert_string_eq("walk_cycle_v3.flc", grid.at[1].selected);
+	/* "walkx" matches nothing, Backspace gives "walk" */
+	mu_assert_int_eq(0, grid.at[2].count);
+	mu_assert_string_eq("", grid.at[2].selected);
+	mu_assert_int_eq(1, grid.at[3].count);
+	mu_assert_string_eq("walk_cycle_v3.flc", grid.at[3].selected);
+
+	/* FIND's button opens it too; "t" matches three, "ti" one */
+	n = 0;
+	n = add_step(steps, n, PARK, PARK, 0, NULL, 0);
+	n = add_step(steps, n, FIND_BTN_X, BAR_Y, MBPEN, NULL, 0);
+	n = add_step(steps, n, FIND_BTN_X, BAR_Y, 0, NULL, 0);
+	n = add_step(steps, n, PARK, PARK, 0, probe_grid, 't');
+	n = add_step(steps, n, PARK, PARK, 0, probe_grid, 'i');
+	n = add_step(steps, n, PARK, PARK, 0, probe_grid, 0);
+	n = add_step(steps, n, PARK, PARK, 0, NULL, ESCKEY);
+	mu_assert_int_eq(Err_abort, grid_with_steps(dir, steps, n, NULL));
+	mu_assert_int_eq(3, grid.n);
+	mu_check(grid.at[0].finding);
+	mu_assert_int_eq(6, grid.at[0].count);
+	mu_assert_int_eq(3, grid.at[1].count); /* intro, run_fast, title */
+	mu_assert_string_eq("intro.flc", grid.at[1].selected);
+	mu_assert_int_eq(1, grid.at[2].count);
+	mu_assert_string_eq("title.flc", grid.at[2].selected);
+
+	/* Enter loads the selected match */
+	n = 0;
+	n = add_step(steps, n, PARK, PARK, 0, NULL, 0);
+	n = type_text(steps, n, "run");
+	n = add_step(steps, n, PARK, PARK, 0, NULL, '\r');
+	mu_assert_int_eq(Success, grid_with_steps(dir, steps, n, &got));
+	snprintf(want, sizeof(want), "%s/run_fast.flc", dir);
+	mu_assert_string_eq(want, got);
+}
+
+MU_TEST(find_shows_n_of_m)
+{
+	Input_step steps[12];
+	const char* dir;
+	Rgb3 red;
+	int n = 0;
+
+	mu_check(undo_fixture_init(1) >= Success);
+	pj_delete(shelf_store_path());
+	fix_clock();
+	dir = make_find_folder();
+	golden_frame_free(&seen.frame);
+	memset(&seen, 0, sizeof(seen));
+	seen.golden = -1;
+	seen.golden_name = "find_320x200";
+	n = add_step(steps, n, PARK, PARK, 0, NULL, 0);
+	n = type_text(steps, n, "walk");
+	n = add_step(steps, n, PARK, PARK, 0, NULL, 0);
+	n = add_step(steps, n, PARK, PARK, 0, probe_shelf, ESCKEY);
+	mu_assert_int_eq(Err_abort, grid_with_steps(dir, steps, n, NULL));
+	mu_assert_int_eq(1, seen.runs);
+	mu_assert_int_eq(0, seen.golden);
+	/* the field's red frame where the path buttons were, the cursor after
+	 * "FIND: WALK" */
+	red = mc_rgb(MC_RED);
+	mu_check(rgb_is(&seen.frame, 76, 2, &red));
+	mu_check(rgb_is(&seen.frame, 243, 11, &red));
+	mu_check(rgb_is(&seen.frame, 76 + 4 + 10 * 6 + 2, 7, &red));
+	golden_frame_free(&seen.frame);
+	unfix_time();
+}
+
+MU_TEST(escape_clears_find)
+{
+	Input_step steps[16];
+	const char* dir;
+	int n = 0;
+
+	mu_check(undo_fixture_init(1) >= Success);
+	pj_delete(shelf_store_path());
+	dir = make_find_folder();
+	n = add_step(steps, n, PARK, PARK, 0, NULL, 0);
+	n = type_text(steps, n, "sky");
+	n = add_step(steps, n, PARK, PARK, 0, probe_grid, ESCKEY);
+	n = add_step(steps, n, PARK, PARK, 0, probe_grid, 0);
+	/* a second Escape (added by the helper) closes the shelf */
+	mu_assert_int_eq(Err_abort, grid_with_steps(dir, steps, n, NULL));
+	mu_assert_int_eq(2, grid.n);
+	mu_check(grid.at[0].finding);
+	mu_assert_int_eq(1, grid.at[0].count);
+	/* everything shows again, the match still selected */
+	mu_check(!grid.at[1].finding);
+	mu_assert_int_eq(6, grid.at[1].count);
+	mu_assert_string_eq("intro.flc", grid.at[1].names[0]);
+	mu_assert_string_eq("sky_loop.flc", grid.at[1].selected);
+}
+
+/* A folder, and four flics whose name, date, size and frame orders all
+ * differ: alpha is first by name, delta the newest, charlie the largest
+ * file and bravo has the most frames. */
+static const char* make_sort_folder(void)
+{
+	static const struct {
+		const char* name;
+		int w, h, frames;
+		long age;
+	} files[] = {
+		{"alpha.flc", 32, 20, 2, 3000},
+		{"bravo.flc", 32, 20, 12, 2000},
+		{"charlie.flc", 320, 200, 3, 1000},
+		{"delta.flc", 64, 40, 4, 0},
+	};
+	const char* dir = new_folder("sorts");
+	char path[PATH_SIZE];
+	struct utimbuf t;
+	size_t i;
+
+	for (i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+		write_file(dir, files[i].name, files[i].w, files[i].h, files[i].frames, false, false,
+				   (int)i + 1);
+		snprintf(path, sizeof(path), "%s/%s", dir, files[i].name);
+		t.actime = t.modtime = FIXED_MTIME - files[i].age;
+		if (utime(path, &t) != 0) {
+			fprintf(stderr, "cannot set the time of %s\n", path);
+		}
+	}
+	snprintf(path, sizeof(path), "%s/zz folder", dir);
+	pj_make_dir(path);
+	return dir;
+}
+
+MU_TEST(sort_menu_reorders_grid)
+{
+	static const struct {
+		const char* label;
+		const char* order[5];
+	} want[] = {
+		{"SORT:NAME", {"zz folder", "alpha.flc", "bravo.flc", "charlie.flc", "delta.flc"}},
+		{"SORT:DATE", {"zz folder", "delta.flc", "charlie.flc", "bravo.flc", "alpha.flc"}},
+		{"SORT:SIZE", {"zz folder", "charlie.flc", NULL, NULL, NULL}},
+		{"SORT:FRAMES", {"zz folder", "bravo.flc", "delta.flc", "charlie.flc", "alpha.flc"}},
+	};
+	Input_step steps[24];
+	const char* dir;
+	int k, i, n;
+	int64_t last;
+	Shelf probe_list;
+
+	mu_check(undo_fixture_init(1) >= Success);
+	dir = make_sort_folder();
+	shelf_init(&probe_list);
+	mu_check(shelf_list(&probe_list, dir) >= Success);
+	for (k = 3; k >= 0; k--) { /* FRAMES first, so NAME is a change too */
+		pj_delete(shelf_store_path());
+		n = 0;
+		n = add_step(steps, n, PARK, PARK, 0, NULL, 0);
+		if (k == 0) {
+			n = choose_sort(steps, n, 3);
+		}
+		n = choose_sort(steps, n, k);
+		n = add_step(steps, n, PARK, PARK, 0, probe_grid, 0);
+		mu_assert_int_eq(Err_abort, grid_with_steps(dir, steps, n, NULL));
+		mu_assert_int_eq(1, grid.n);
+		mu_assert_string_eq(want[k].label, grid.at[0].sort);
+		mu_assert_int_eq(5, grid.at[0].count);
+		for (i = 0; i < 5; i++) {
+			if (want[k].order[i] != NULL) {
+				mu_assert_string_eq(want[k].order[i], grid.at[0].names[i]);
+			}
+		}
+		if (k == 2) { /* sizes fall from charlie on */
+			last = INT64_MAX;
+			for (i = 1; i < 5; i++) {
+				int j;
+
+				for (j = 0; j < probe_list.count; j++) {
+					if (strcmp(probe_list.entries[j].name, grid.at[0].names[i]) == 0) {
+						mu_check(probe_list.entries[j].size <= last);
+						last = probe_list.entries[j].size;
+					}
+				}
+			}
+		}
+	}
+
+	/* FIND and SORT together: the matches, in the new order */
+	pj_delete(shelf_store_path());
+	n = 0;
+	n = add_step(steps, n, PARK, PARK, 0, NULL, 0);
+	n = type_text(steps, n, "a");
+	n = choose_sort(steps, n, 1);
+	n = add_step(steps, n, PARK, PARK, 0, probe_grid, ESCKEY);
+	mu_assert_int_eq(Err_abort, grid_with_steps(dir, steps, n, NULL));
+	mu_assert_int_eq(1, grid.n);
+	mu_check(grid.at[0].finding);
+	mu_assert_int_eq(4, grid.at[0].count); /* delta, charlie, bravo, alpha */
+	mu_assert_string_eq("delta.flc", grid.at[0].names[0]);
+	mu_assert_string_eq("alpha.flc", grid.at[0].names[3]);
+	mu_assert_string_eq("delta.flc", grid.at[0].selected);
+	shelf_free(&probe_list);
+
+	/* the pull-down, drawn as PLACES is, with DATE (kept from the run
+	 * above) red */
+	fix_clock();
+	golden_frame_free(&seen.frame);
+	memset(&seen, 0, sizeof(seen));
+	seen.golden = -1;
+	seen.golden_name = "sort_320x200";
+	n = 0;
+	n = add_step(steps, n, PARK, PARK, 0, NULL, 0);
+	n = add_step(steps, n, SORT_BTN_X, BAR_Y, MBPEN, NULL, 0);
+	n = add_step(steps, n, SORT_BTN_X, BAR_Y, 0, NULL, 0);
+	n = add_step(steps, n, PARK, PARK, 0, NULL, 0);
+	n = add_step(steps, n, PARK, PARK, 0, probe_shelf, ESCKEY); /* closes the pull-down */
+	n = add_step(steps, n, PARK, PARK, 0, NULL, 0);
+	mu_assert_int_eq(Err_abort, grid_with_steps(dir, steps, n, NULL));
+	mu_assert_int_eq(1, seen.runs);
+	mu_assert_int_eq(0, seen.golden);
+	golden_frame_free(&seen.frame);
+	unfix_time();
+	pj_delete(shelf_store_path());
+}
+
+MU_TEST(sort_choice_survives_reopening)
+{
+	Input_step steps[16];
+	Shelf_store* st = calloc(1, sizeof(*st));
+	const char* dir;
+	int n = 0;
+
+	mu_check(undo_fixture_init(1) >= Success);
+	pj_delete(shelf_store_path());
+	dir = make_sort_folder();
+	n = add_step(steps, n, PARK, PARK, 0, NULL, 0);
+	n = choose_sort(steps, n, 1);
+	mu_assert_int_eq(Err_abort, grid_with_steps(dir, steps, n, NULL));
+	mu_check(shelf_store_load(st, NULL) >= Success);
+	mu_assert_int_eq(SHELF_SORT_DATE, st->sort);
+
+	/* opened again, SORT reads DATE and the grid is by date */
+	n = 0;
+	n = add_step(steps, n, PARK, PARK, 0, NULL, 0);
+	n = add_step(steps, n, PARK, PARK, 0, probe_grid, 0);
+	mu_assert_int_eq(Err_abort, grid_with_steps(dir, steps, n, NULL));
+	mu_assert_int_eq(1, grid.n);
+	mu_assert_string_eq("SORT:DATE", grid.at[0].sort);
+	mu_assert_string_eq("delta.flc", grid.at[0].names[1]);
+
+	/* recents and pins written afterwards keep it */
+	{
+		char path[PATH_SIZE];
+
+		snprintf(path, sizeof(path), "%s/alpha.flc", dir);
+		mu_check(shelf_store_record_recent(path) >= Success);
+	}
+	mu_check(shelf_store_load(st, NULL) >= Success);
+	mu_assert_int_eq(SHELF_SORT_DATE, st->sort);
+	free(st);
+	pj_delete(shelf_store_path());
+}
+
 MU_TEST_SUITE(shelf_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -1948,6 +2337,11 @@ MU_TEST_SUITE(shelf_suite)
 	MU_RUN_TEST(pin_and_unpin_this_folder_persist);
 	MU_RUN_TEST(recent_shows_recent_files_and_loads_one);
 	MU_RUN_TEST(back_up_and_path_buttons_navigate);
+	MU_RUN_TEST(typing_starts_find_and_filters);
+	MU_RUN_TEST(find_shows_n_of_m);
+	MU_RUN_TEST(escape_clears_find);
+	MU_RUN_TEST(sort_menu_reorders_grid);
+	MU_RUN_TEST(sort_choice_survives_reopening);
 }
 
 int main(void)

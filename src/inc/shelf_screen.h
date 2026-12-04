@@ -39,7 +39,15 @@
  * and the two path buttons go to the folder they name.  PLACES opens a
  * pull-down of Recent (the recent files that still exist, as a virtual
  * folder), Home, Desktop and Documents, the current path one folder per
- * line, the pinned folders, and pinning or unpinning the folder shown. */
+ * line, the pinned folders, and pinning or unpinning the folder shown.
+ *
+ * FIND, or typing a printable character other than a space, turns FIND and
+ * the path buttons into a field "FIND: <text>" with "n OF m"; the grid shows
+ * the entries whose names hold the text (any case), the first selected.
+ * Backspace edits it, Escape closes it and shows everything again, and
+ * Enter opens the selection.  SORT orders the grid by name, date, size or
+ * frames (folders first); the choice is kept in the shelf store for the
+ * next opening.  A change of either scrolls the grid to the top. */
 Errcode shelf_open(const char* folder, Shelf_kind kind, char* chosen, size_t size);
 
 /* The folder the shelf starts in for a stored path (a Vset_path's path):
@@ -83,6 +91,15 @@ void shelf_display_text(char* dst, size_t dst_size, const char* src);
  * showing the recent files rather than a folder. */
 const Shelf* shelf_screen_shelf(void);
 bool shelf_screen_in_recent(void);
+
+/* For tests: what the grid shows (FIND's matches in the SORT order), the
+ * entry at grid position pos (NULL past the end), the selected entry (NULL
+ * for none), whether the FIND field is open, and SORT's label. */
+int shelf_screen_shown_count(void);
+const Shelf_entry* shelf_screen_shown(int pos);
+const Shelf_entry* shelf_screen_selected(void);
+bool shelf_screen_finding(void);
+const char* shelf_screen_sort_label(void);
 
 /* For tests: the time the strip compares modification times with (0: the
  * clock). */

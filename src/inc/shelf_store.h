@@ -6,6 +6,8 @@
  *
  *   recent <path>      newest first, at most SHELF_RECENT_MAX
  *   pin <path>         in the order they were added
+ *   sort <key>         the shelf's SORT choice: name, date, size or frames;
+ *                      written only when it is not name
  *
  * Lines of any other kind are ignored.  A missing file, or one that is not
  * text (NUL bytes, bad UTF-8, a line longer than a path), reads as empty.
@@ -20,6 +22,7 @@
 
 #include "jimk.h"
 #include "filepath.h"
+#include "shelf.h"
 
 #define SHELF_STORE_FILE "media_shelf.txt"
 #define SHELF_RECENT_MAX 20
@@ -30,9 +33,10 @@ typedef struct shelf_store {
 	int pin_count;
 	char recent[SHELF_RECENT_MAX][PATH_SIZE]; /* [0] is the newest */
 	char pin[SHELF_PIN_MAX][PATH_SIZE];       /* in the order added */
+	Shelf_sort sort;                          /* SORT's choice */
 } Shelf_store;
 
-/* Empty the store. */
+/* Empty the store: no recents or pins, sorting by name. */
 void shelf_store_clear(Shelf_store* st);
 
 /* Full path of the store file in the preferences directory, in a static

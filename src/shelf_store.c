@@ -18,6 +18,9 @@
 
 #define RECENT_PREFIX "recent "
 #define PIN_PREFIX "pin "
+#define SORT_PREFIX "sort "
+
+static const char* const store_sort_names[] = {"name", "date", "size", "frames"};
 
 /* Bigger than any well-formed store: every entry at its longest. */
 #define STORE_MAX_BYTES ((long)(SHELF_RECENT_MAX + SHELF_PIN_MAX) * (PATH_SIZE + 8) + 1024)
@@ -26,6 +29,7 @@ void shelf_store_clear(Shelf_store* st)
 {
 	st->recent_count = 0;
 	st->pin_count = 0;
+	st->sort = SHELF_SORT_NAME;
 }
 
 const char* shelf_store_path(void)
@@ -128,6 +132,15 @@ static bool parse(Shelf_store* st, char* buf)
 			if (!shelf_store_is_pinned(st, path) && st->pin_count < SHELF_PIN_MAX) {
 				strcpy(st->pin[st->pin_count++], path);
 			}
+		} else if (strncmp(line, SORT_PREFIX, strlen(SORT_PREFIX)) == 0) {
+			size_t k;
+
+			/* an unknown key is left as name */
+			for (k = 0; k < sizeof(store_sort_names) / sizeof(store_sort_names[0]); k++) {
+				if (strcmp(line + strlen(SORT_PREFIX), store_sort_names[k]) == 0) {
+					st->sort = (Shelf_sort)k;
+				}
+			}
 		}
 		/* Blank lines and lines of other kinds are skipped. */
 		line = next;
@@ -196,6 +209,11 @@ Errcode shelf_store_save(const Shelf_store* st, const char* file)
 	err = write_lines(xf, RECENT_PREFIX, st->recent, st->recent_count);
 	if (err >= Success) {
 		err = write_lines(xf, PIN_PREFIX, st->pin, st->pin_count);
+	}
+	if (err >= Success && st->sort > SHELF_SORT_NAME && st->sort <= SHELF_SORT_FRAMES &&
+		(xfputs(SORT_PREFIX, xf) < 0 || xfputs(store_sort_names[st->sort], xf) < 0 ||
+		 xfputc('\n', xf) == EOF)) {
+		err = Err_write;
 	}
 	if (err >= Success && xfflush(xf) != 0) {
 		err = Err_write;

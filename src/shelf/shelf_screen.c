@@ -9,7 +9,9 @@
  * the UI table, which holds the shelf's colours while it is open.
  */
 
+#include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -49,8 +51,12 @@
 #define STRIP_TEXT_X 73
 #define STRIP_TEXT_W 245
 
-#define FOLDERS_X 76   /* the path buttons start here ... */
-#define FIND_X 224     /* ... and end before FIND */
+#define FOLDERS_X 76   /* the path buttons, or the FIND field, start here ... */
+#define FIND_X 214     /* ... and the path buttons end before FIND */
+#define FIND_W 30
+#define SORT_X 248
+#define SORT_W 70      /* room for SORT:FRAMES */
+#define FIND_MAX 64    /* bytes of FIND text */
 
 #define HISTORY_MAX 32 /* folders Back remembers */
 
@@ -94,7 +100,16 @@ typedef struct shelf_screen {
 	Shelf_kind kind;
 	Errcode list_err;
 	int top_row;  /* first row shown */
-	int selected; /* entry index, -1 for none */
+	int selected; /* position in view, -1 for none */
+	/* what the grid shows: indexes into shelf.entries of the entries
+	 * matching find, in order */
+	int* view;
+	int view_count;
+	bool finding; /* the FIND field replaces FIND and the path buttons */
+	char find[FIND_MAX];
+	char find_label[16]; /* "n OF m" */
+	Shelf_sort sort;
+	char sort_label[16]; /* "SORT:NAME" */
 	char parent_label[SHELF_NAME_SIZE];
 	char current_label[SHELF_NAME_SIZE];
 	char* chosen;
@@ -109,21 +124,24 @@ typedef struct shelf_screen {
 	/* where Back goes: newest last, "" for the recent files */
 	int history_count;
 	char history[HISTORY_MAX][PATH_SIZE];
-	Shelf_store store; /* recents and pins, read when PLACES opens */
+	Shelf_store store; /* recents, pins and the sort, read when PLACES or SORT opens */
 } Shelf_screen;
 
+/* A row of a pull-down: PLACES or SORT. */
 typedef enum place_kind {
 	PLACE_RECENT,
 	PLACE_FOLDER, /* a user folder, a path line or a pin */
 	PLACE_SEPARATOR,
 	PLACE_HEADING,
 	PLACE_PIN_TOGGLE,
+	PLACE_SORT_KEY, /* a SORT row */
 } Place_kind;
 
 typedef struct place {
 	Place_kind kind;
 	int depth;    /* indent, in characters */
-	bool current; /* the folder shown: drawn red */
+	int key;      /* PLACE_SORT_KEY: the Shelf_sort */
+	bool current; /* the folder shown, or the sort in use: drawn red */
 	char label[SHELF_NAME_SIZE + 2];
 	char path[PATH_SIZE];
 	int y, h; /* 320x200 */
@@ -137,6 +155,12 @@ typedef struct places {
 
 static Shelf_screen* ss; /* the open shelf */
 static int64_t clock_override;
+
+/* The entry at position pos of the grid. */
+static const Shelf_entry* shown(int pos)
+{
+	return &ss->shelf.entries[ss->view[pos]];
+}
 
 /*--------------------------------------------------------------*/
 /* Text rules.                                                  */
@@ -507,7 +531,7 @@ static void draw_thumb(Raster* r, Vfont* f, const Shelf_entry* e, int x, int y, 
 
 static void draw_tile(Raster* r, Vfont* f, int slot, int ix)
 {
-	const Shelf_entry* e = &ss->shelf.entries[ix];
+	const Shelf_entry* e = shown(ix);
 	int x = TILE_X0 + (slot % COLS) * TILE_DX;
 	int y = TILE_Y0 + (slot / COLS) * TILE_DY;
 	bool selected = ix == ss->selected;
@@ -547,16 +571,27 @@ static void see_grid(Button* b)
 	}
 	for (i = 0; i < COLS * ROWS; i++) {
 		ix = ss->top_row * COLS + i;
-		if (ix >= ss->shelf.count) {
+		if (ix >= ss->view_count) {
 			break;
 		}
 		draw_tile(r, f, i, ix);
+	}
+	if (!ss->finding) {
+		return;
+	}
+	if (ss->view_count == 0) {
+		text_in(r, f, "NO NAMES MATCH.", 8, 60, 296, mc(r, MC_GREY));
+	}
+	/* the hint, below the matches while they leave room for it */
+	if (ss->view_count <= 2 * COLS) {
+		text_in(r, f, "MATCHES NAMES IN THIS FOLDER.", 8, 112, 296, mc(r, MC_GREY));
+		text_in(r, f, "ENTER LOADS, ESC CLEARS.", 8, 121, 296, mc(r, MC_GREY));
 	}
 }
 
 static int total_rows(void)
 {
-	return (ss->shelf.count + COLS - 1) / COLS;
+	return (ss->view_count + COLS - 1) / COLS;
 }
 
 static void see_scroll_bar(Button* b)
@@ -588,10 +623,10 @@ static void see_preview(Button* b)
 	if (ss->selected < 0) {
 		return;
 	}
-	if (ss->shelf.entries[ss->selected].is_folder) {
+	if (shown(ss->selected)->is_folder) {
 		draw_folder_icon(r, o->x + 1, o->y + 1, o->width - 2, o->height - 2);
 	} else {
-		draw_thumb(r, bfont(b), &ss->shelf.entries[ss->selected], o->x + 1, o->y + 1,
+		draw_thumb(r, bfont(b), shown(ss->selected), o->x + 1, o->y + 1,
 				   o->width - 2, o->height - 2);
 	}
 }
@@ -608,7 +643,7 @@ static void see_details(Button* b)
 	if (ss->selected < 0) {
 		return;
 	}
-	e = &ss->shelf.entries[ss->selected];
+	e = shown(ss->selected);
 	shelf_detail_lines(e, shelf_now(), l1, l2, sizeof(l1));
 	text_in(r, f, e->name, o->x, o->y, o->width, mc(r, MC_BLACK));
 	text_in(r, f, l1, o->x, o->y + 8, o->width, mc(r, MC_BLACK));
@@ -622,7 +657,7 @@ static void see_scrub(Button* b)
 
 	fill(r, o->x, o->y, o->width, o->height, mc(r, MC_WHITE));
 	fill(r, o->x, o->y + 1, o->width, o->height - 2, mc(r, MC_BLACK));
-	if (ss->selected >= 0 && !ss->shelf.entries[ss->selected].is_folder) {
+	if (ss->selected >= 0 && !shown(ss->selected)->is_folder) {
 		fill(r, o->x, o->y, 2, o->height, mc(r, MC_RED));
 	}
 }
@@ -710,14 +745,14 @@ static void select_entry(int ix)
 {
 	int row;
 
-	if (ss->shelf.count == 0) {
+	if (ss->view_count == 0) {
 		return;
 	}
 	if (ix < 0) {
 		ix = 0;
 	}
-	if (ix >= ss->shelf.count) {
-		ix = ss->shelf.count - 1;
+	if (ix >= ss->view_count) {
+		ix = ss->view_count - 1;
 	}
 	row = ix / COLS;
 	if (row < ss->top_row) {
@@ -729,25 +764,72 @@ static void select_entry(int ix)
 	redraw_selection();
 }
 
-/* The entry to select in a new listing: the one named name, else the first
- * file, else the first entry; -1 for an empty list. */
+/* The grid position to select in a new listing: the file named name, else
+ * the first file, else the first entry; -1 for an empty grid. */
 static int initial_selection(const char* name)
 {
 	int i;
 
 	if (name != NULL && name[0] != '\0') {
-		for (i = 0; i < ss->shelf.count; i++) {
-			if (!ss->shelf.entries[i].is_folder && strcmp(ss->shelf.entries[i].name, name) == 0) {
+		for (i = 0; i < ss->view_count; i++) {
+			if (!shown(i)->is_folder && strcmp(shown(i)->name, name) == 0) {
 				return i;
 			}
 		}
 	}
-	for (i = 0; i < ss->shelf.count; i++) {
-		if (!ss->shelf.entries[i].is_folder) {
+	for (i = 0; i < ss->view_count; i++) {
+		if (!shown(i)->is_folder) {
 			return i;
 		}
 	}
-	return ss->shelf.count > 0 ? 0 : -1;
+	return ss->view_count > 0 ? 0 : -1;
+}
+
+/* The grid position showing entry index ix, or -1. */
+static int view_pos(int ix)
+{
+	int i;
+
+	for (i = 0; i < ss->view_count; i++) {
+		if (ss->view[i] == ix) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+/* Fill the view with the entries matching the FIND text (all of them when
+ * it is empty), scrolled to the top.  Selects the entry index keep when it
+ * still shows, scrolling to it; else the first match while finding; else
+ * the first file. */
+static void filter_view(int keep)
+{
+	int pos;
+
+	free(ss->view);
+	ss->view = malloc(sizeof(int) * (size_t)(ss->shelf.count > 0 ? ss->shelf.count : 1));
+	ss->view_count = 0;
+	if (ss->view != NULL) {
+		ss->view_count = shelf_filter(ss->shelf.entries, ss->shelf.count, ss->find, ss->view);
+	}
+	shelf_filter_status(ss->find_label, sizeof(ss->find_label), ss->view_count, ss->shelf.count);
+	ss->top_row = 0;
+	ss->last_click_ix = -1;
+	pos = keep >= 0 ? view_pos(keep) : -1;
+	if (pos < 0) {
+		pos = ss->find[0] != '\0' ? (ss->view_count > 0 ? 0 : -1) : initial_selection(NULL);
+	}
+	ss->selected = pos;
+	if (pos >= ROWS * COLS) {
+		ss->top_row = pos / COLS - ROWS + 1;
+	}
+}
+
+/* Sort the listing by the SORT choice and show it all. */
+static void sort_listing(void)
+{
+	shelf_sort(ss->shelf.entries, ss->shelf.count, ss->sort);
+	filter_view(-1);
 }
 
 /* List folder into the shelf; a folder that cannot be read keeps its path
@@ -776,8 +858,22 @@ static void list_recent(void)
 	ss->list_err = shelf_list_files(&ss->shelf, paths, n);
 }
 
-static void layout_path_buttons(void);
+static void layout_top(void);
 static void see_bg(Menuwndo* mw);
+
+/* Lay the top bar's path buttons (or FIND field) out again and link them
+ * into mw. */
+static void relayout_top(Menuwndo* mw)
+{
+	int i;
+
+	layout_top();
+	for (i = B_PARENT; i <= B_FIND; i++) {
+		ss->buttons[i].root = mw;
+		ss->buttons[i].next = &ss->buttons[i + 1];
+		ss->buttons[i].flags |= ss->buttons[B_BACK].flags & MB_ROOTISWNDO;
+	}
+}
 
 /* Remember what is shown, for Back, dropping the oldest when full. */
 static void push_history(void)
@@ -810,14 +906,10 @@ static void show_place(Menuwndo* mw, const char* folder, bool remember)
 	} else {
 		list_folder(folder);
 	}
-	ss->top_row = 0;
-	ss->selected = initial_selection(NULL);
-	ss->last_click_ix = -1;
-	layout_path_buttons(); /* new path buttons: link them in again */
-	ss->buttons[B_PARENT].root = mw;
-	ss->buttons[B_PARENT].next = &ss->buttons[B_PARENT + 1];
-	ss->buttons[B_CURRENT].root = mw;
-	ss->buttons[B_CURRENT].next = &ss->buttons[B_CURRENT + 1];
+	ss->finding = false; /* a new place shows all of itself */
+	ss->find[0] = '\0';
+	sort_listing();
+	relayout_top(mw);
 	redraw_all(mw);
 }
 
@@ -1058,19 +1150,16 @@ static void toggle_pin(void)
 	shelf_store_save(&ss->store, NULL);
 }
 
-/* PLACES: the pull-down follows the mouse until a click chooses a row; a
- * click elsewhere, the right button or Escape closes it. */
-static void feel_places(Button* b)
+/* Run the pull-down p under button b: it follows the mouse until a click
+ * chooses a row; a click elsewhere, the right button or Escape closes it.
+ * Returns the row chosen, or -1.  The screen under it is left to the
+ * caller to redraw. */
+static int run_pulldown(Button* b, const Places* p)
 {
 	Menuwndo* mw = b->root;
 	Raster* r = (Raster*)mw;
-	Places* p = &places;
 	int hover = -1, now, pick = -1, x, y;
 
-	if (shelf_store_load(&ss->store, NULL) < Success) {
-		shelf_store_clear(&ss->store);
-	}
-	build_places(p);
 	b->flags |= MB_HILIT;
 	draw_buttontop(b);
 	draw_places(r, mw->font, p, hover);
@@ -1106,6 +1195,27 @@ static void feel_places(Button* b)
 		}
 	}
 	b->flags &= ~MB_HILIT;
+	return pick;
+}
+
+/* Read the store, leaving it empty when it cannot be read. */
+static void load_store(void)
+{
+	if (shelf_store_load(&ss->store, NULL) < Success) {
+		shelf_store_clear(&ss->store);
+	}
+}
+
+/* PLACES: Recent, the user folders, the path lines and the pins. */
+static void feel_places(Button* b)
+{
+	Menuwndo* mw = b->root;
+	Places* p = &places;
+	int pick;
+
+	load_store();
+	build_places(p);
+	pick = run_pulldown(b, p);
 	if (pick < 0) {
 		redraw_all(mw);
 		return;
@@ -1127,6 +1237,160 @@ static void feel_places(Button* b)
 	}
 }
 
+/*--------------------------------------------------------------*/
+/* SORT.                                                        */
+/*--------------------------------------------------------------*/
+
+static const char* const sort_keys[] = {"NAME", "DATE", "SIZE", "FRAMES"};
+
+static void set_sort_label(void)
+{
+	snprintf(ss->sort_label, sizeof(ss->sort_label), "SORT:%s", sort_keys[ss->sort]);
+}
+
+/* The SORT pull-down under SORT, the sort in use red. */
+static void build_sort(Places* p)
+{
+	Place* it;
+	int k;
+
+	memset(p, 0, sizeof(*p));
+	p->x = SORT_X;
+	p->y = TOP_H;
+	p->w = SORT_W;
+	p->h = PLACE_PAD_TOP;
+	for (k = 0; k < (int)(sizeof(sort_keys) / sizeof(sort_keys[0])); k++) {
+		it = add_place(p, PLACE_SORT_KEY, sort_keys[k], "");
+		it->key = k;
+		it->current = k == (int)ss->sort;
+		it->y = p->y + p->h;
+		p->h += it->h;
+	}
+	p->h += PLACE_PAD_BOTTOM;
+}
+
+/* SORT: choose the order, which the store keeps for the next opening. */
+static void feel_sort(Button* b)
+{
+	Menuwndo* mw = b->root;
+	Places* p = &places;
+	int pick;
+
+	build_sort(p);
+	pick = run_pulldown(b, p);
+	if (pick >= 0 && p->item[pick].key != (int)ss->sort) {
+		ss->sort = (Shelf_sort)p->item[pick].key;
+		set_sort_label();
+		load_store();
+		ss->store.sort = ss->sort;
+		shelf_store_save(&ss->store, NULL);
+		sort_listing();
+	}
+	redraw_all(mw);
+}
+
+/*--------------------------------------------------------------*/
+/* FIND.                                                        */
+/*--------------------------------------------------------------*/
+
+/* The FIND field: "FIND: <text>", a red cursor, and "n OF m" at the right,
+ * in a red frame. */
+static void see_find_field(Button* b)
+{
+	Raster* r = broot(b);
+	Vfont* f = bfont(b);
+	const Rectangle* o = &b->orig_rect;
+	char text[FIND_MAX + 8];
+	const char* tail = ss->find;
+	int i, len, room, count_x;
+
+	fill(r, o->x, o->y, o->width, o->height, mc(r, MC_BLACK));
+	frame(r, o->x, o->y, o->width, o->height, mc(r, MC_RED));
+	count_x = o->x + o->width - 4 - (int)strlen(ss->find_label) * CHAR_W;
+	text_in(r, f, ss->find_label, count_x, 4, o->x + o->width - 1 - count_x, mc(r, MC_GREY));
+	/* the end of the text when it is too long to show whole */
+	room = (count_x - CHAR_W - (o->x + 4)) / CHAR_W - 6 - 1;
+	len = (int)strlen(tail);
+	if (len > room) {
+		tail += len - room;
+	}
+	len = snprintf(text, sizeof(text), "FIND: %s", tail);
+	for (i = 0; i < len; i++) {
+		text[i] = (char)toupper((unsigned char)text[i]);
+	}
+	text_in(r, f, text, o->x + 4, 4, count_x - (o->x + 4), mc(r, MC_BRIGHT));
+	fill(r, o->x + 4 + len * CHAR_W, 4, CHAR_W - 1, 6, mc(r, MC_RED));
+}
+
+/* Show the matches of the FIND text, the first selected. */
+static void refind(void)
+{
+	filter_view(-1);
+	draw_buttontop(&ss->buttons[B_FIND]);
+	redraw_selection();
+}
+
+/* Open the FIND field, empty, in place of FIND and the path buttons. */
+static void start_find(Menuwndo* mw)
+{
+	if (ss->finding) {
+		return;
+	}
+	ss->finding = true;
+	ss->find[0] = '\0';
+	filter_view(ss->selected >= 0 ? ss->view[ss->selected] : -1);
+	relayout_top(mw);
+	redraw_all(mw);
+}
+
+/* Close the FIND field and show everything, keeping the selection. */
+static void end_find(Menuwndo* mw)
+{
+	int keep = ss->selected >= 0 ? ss->view[ss->selected] : -1;
+
+	ss->finding = false;
+	ss->find[0] = '\0';
+	filter_view(keep);
+	relayout_top(mw);
+	redraw_all(mw);
+}
+
+static void feel_find(Button* b)
+{
+	start_find(b->root);
+}
+
+/* FIND's keys: a printable character (other than a space, Animator's
+ * cancel, when FIND is closed) opens FIND and is added to the text;
+ * Backspace takes the last one off; Escape closes FIND.  Returns true when
+ * the key was one of them. */
+static bool find_key(Menuwndo* mw, SHORT key)
+{
+	size_t len = strlen(ss->find);
+
+	if (ss->finding && (USHORT)key == ESCKEY) {
+		end_find(mw);
+		return true;
+	}
+	if (ss->finding && key == '\b') {
+		if (len > 0) {
+			ss->find[len - 1] = '\0';
+			refind();
+		}
+		return true;
+	}
+	if (key < ' ' || key > '~' || (key == ' ' && !ss->finding)) {
+		return false;
+	}
+	start_find(mw);
+	if (len + 1 < sizeof(ss->find)) {
+		ss->find[len] = (char)key;
+		ss->find[len + 1] = '\0';
+		refind();
+	}
+	return true;
+}
+
 const Shelf* shelf_screen_shelf(void)
 {
 	return ss != NULL ? &ss->shelf : NULL;
@@ -1137,15 +1401,40 @@ bool shelf_screen_in_recent(void)
 	return ss != NULL && ss->in_recent;
 }
 
+int shelf_screen_shown_count(void)
+{
+	return ss != NULL ? ss->view_count : 0;
+}
+
+const Shelf_entry* shelf_screen_shown(int pos)
+{
+	return ss != NULL && pos >= 0 && pos < ss->view_count ? shown(pos) : NULL;
+}
+
+const Shelf_entry* shelf_screen_selected(void)
+{
+	return ss != NULL ? shelf_screen_shown(ss->selected) : NULL;
+}
+
+bool shelf_screen_finding(void)
+{
+	return ss != NULL && ss->finding;
+}
+
+const char* shelf_screen_sort_label(void)
+{
+	return ss != NULL ? ss->sort_label : "";
+}
+
 /* Open entry ix: enter a folder, or choose a file and close. */
 static void activate(Button* b, int ix)
 {
 	const Shelf_entry* e;
 
-	if (ix < 0 || ix >= ss->shelf.count) {
+	if (ix < 0 || ix >= ss->view_count) {
 		return;
 	}
-	e = &ss->shelf.entries[ix];
+	e = shown(ix);
 	if (e->is_folder) {
 		enter_folder(b->root, e->path);
 		return;
@@ -1174,7 +1463,7 @@ static void feel_grid(Button* b)
 		return;
 	}
 	ix = (ss->top_row + row) * COLS + col;
-	if (ix >= ss->shelf.count) {
+	if (ix >= ss->view_count) {
 		return;
 	}
 	if (ix == ss->selected && ix == ss->last_click_ix &&
@@ -1206,7 +1495,7 @@ static bool shelf_key(SHORT key)
 {
 	int sel = ss->selected, page = ROWS * COLS;
 
-	if (ss->shelf.count == 0) {
+	if (ss->view_count == 0) {
 		return key == LARROW || key == RARROW || key == UARROW || key == DARROW ||
 			   key == PAGEUP || key == PAGEDN || key == HOMEKEY || key == ENDKEY;
 	}
@@ -1221,7 +1510,7 @@ static bool shelf_key(SHORT key)
 			sel = sel < 0 ? 0 : (sel >= COLS ? sel - COLS : sel);
 			break;
 		case DARROW:
-			sel = sel < 0 ? 0 : (sel + COLS < ss->shelf.count ? sel + COLS : sel);
+			sel = sel < 0 ? 0 : (sel + COLS < ss->view_count ? sel + COLS : sel);
 			break;
 		case PAGEUP:
 			sel = sel < 0 ? 0 : (sel >= page ? sel - page : sel % COLS);
@@ -1232,8 +1521,8 @@ static bool shelf_key(SHORT key)
 			break;
 		case PAGEDN:
 			sel = sel < 0 ? 0 : sel + page;
-			if (sel >= ss->shelf.count) {
-				sel = ss->shelf.count - 1;
+			if (sel >= ss->view_count) {
+				sel = ss->view_count - 1;
 			}
 			ss->top_row += ROWS;
 			if (ss->top_row > last_top_row()) {
@@ -1244,7 +1533,7 @@ static bool shelf_key(SHORT key)
 			sel = 0;
 			break;
 		case ENDKEY:
-			sel = ss->shelf.count - 1;
+			sel = ss->view_count - 1;
 			break;
 		default:
 			return false;
@@ -1255,6 +1544,9 @@ static bool shelf_key(SHORT key)
 
 static int shelf_domenu(Menuhdr* mh)
 {
+	if (JSTHIT(KEYHIT) && find_key(mh->mw, icb.inkey)) {
+		return 2;
+	}
 	if (JSTHIT(KEYHIT) && icb.inkey == '\b') {
 		go_up(mh->mw);
 		return 2;
@@ -1290,13 +1582,22 @@ static Button* button(int which, int x, int y, int w, int h, const char* text, B
 }
 
 /* The path buttons: the folder above and the folder shown, each cut to fit
- * the room between PLACES and FIND. */
-static void layout_path_buttons(void)
+ * the room between PLACES and FIND, then FIND; or, while finding, the FIND
+ * field in place of all three. */
+static void layout_top(void)
 {
 	char parent[PATH_SIZE], name[SHELF_NAME_SIZE];
 	int x = FOLDERS_X, w, chars;
 	bool has_parent;
 
+	if (ss->finding) {
+		button(B_PARENT, x, 2, 0, 0, NULL, NULL, NULL, false);
+		button(B_CURRENT, x, 2, 0, 0, NULL, NULL, NULL, false);
+		button(B_FIND, FOLDERS_X, 2, FIND_X + FIND_W - FOLDERS_X, 10, NULL, see_find_field, NULL,
+			   false);
+		return;
+	}
+	button(B_FIND, FIND_X, 2, FIND_W, 10, "FIND", ccorner_text, feel_find, false);
 	if (ss->in_recent) {
 		has_parent = false;
 		strcpy(name, "RECENT");
@@ -1335,9 +1636,9 @@ static void layout(void)
 	button(B_BACK, 2, 2, 12, 10, "<", ccorner_text, feel_back, false);
 	button(B_UP, 16, 2, 12, 10, "^", ccorner_text, feel_up, false);
 	button(B_PLACES, PLACES_X, 2, 42, 10, "PLACES", ccorner_text, feel_places, false);
-	layout_path_buttons();
-	button(B_FIND, FIND_X, 2, 30, 10, "FIND", ccorner_text, NULL, false);
-	button(B_SORT, 258, 2, 60, 10, "SORT:NAME", ccorner_text, NULL, false);
+	layout_top();
+	set_sort_label();
+	button(B_SORT, SORT_X, 2, SORT_W, 10, ss->sort_label, ccorner_text, feel_sort, false);
 
 	button(B_GRID, 0, GRID_Y, SCROLL_X, GRID_H, NULL, see_grid, feel_grid, false);
 	button(B_SCROLL_UP, SCROLL_X, GRID_Y + 1, SCROLL_W, 8, "^", ccorner_text,
@@ -1433,7 +1734,10 @@ static Errcode run_shelf(const char* folder, const char* select_name, Shelf_kind
 	ss->chosen_size = size;
 	ss->last_click_ix = -1;
 	shelf_init(&ss->shelf);
+	load_store();
+	ss->sort = ss->store.sort;
 	list_folder(folder);
+	sort_listing();
 	ss->selected = initial_selection(select_name);
 	if (top_row != NULL && *top_row > 0) {
 		ss->top_row = *top_row < last_top_row() ? *top_row : last_top_row();
@@ -1469,6 +1773,7 @@ static Errcode run_shelf(const char* folder, const char* select_name, Shelf_kind
 	}
 	shelf_thumb_free_all();
 	shelf_free(&ss->shelf);
+	free(ss->view);
 	ss = NULL;
 	return err >= Success ? Success : (Errcode)err;
 }
