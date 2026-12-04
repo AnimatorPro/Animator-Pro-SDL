@@ -2491,7 +2491,10 @@ static struct {
 	int frame[PV_MAX];    /* shelf_screen_preview_frame() */
 	int position[PV_MAX]; /* shelf_screen_preview_position() */
 	bool playing[PV_MAX];
+	/* Compared for identity only: the shelf frees its entries when
+	 * shelf_open returns, so read names from selected_name. */
 	const Shelf_entry* selected[PV_MAX];
+	char selected_name[PV_MAX][SHELF_NAME_SIZE];
 	long clock[PV_MAX]; /* 0: leave the clock */
 	GoldenFrame frames[PV_MAX];
 	bool capture;
@@ -2514,6 +2517,8 @@ static void probe_preview(void)
 	pv.position[n] = shelf_screen_preview_position();
 	pv.playing[n] = shelf_screen_preview_playing();
 	pv.selected[n] = shelf_screen_selected();
+	snprintf(pv.selected_name[n], SHELF_NAME_SIZE, "%s",
+			 pv.selected[n] != NULL ? pv.selected[n]->name : "");
 	if (pv.capture) {
 		golden_capture_screen(&pv.frames[n]);
 	}
@@ -2666,7 +2671,7 @@ MU_TEST(scrub_sets_frame_and_pauses)
 	mu_assert_int_eq(4, pv.frame[3]);
 	mu_assert_int_eq(2, pv.frame[4]);
 	mu_check(pv.selected[4] == pv.selected[0]);
-	mu_assert_string_eq("a scrub.flc", pv.selected[4]->name);
+	mu_assert_string_eq("a scrub.flc", pv.selected_name[4]);
 	/* the drag followed the mouse and stopped on frame 1 */
 	mu_assert_int_eq(4, pv.frame[5]);
 	mu_assert_int_eq(1, pv.frame[6]);
@@ -2712,7 +2717,7 @@ MU_TEST(cel_preview_does_not_animate)
 	pv.clock[1] = START_MILLIS + 9 * FIXTURE_SPEED;
 	mu_assert_int_eq(Err_abort, open_with_steps(dir, steps, 4));
 	mu_assert_int_eq(3, pv.probes);
-	mu_assert_string_eq("play.cel", pv.selected[0]->name);
+	mu_assert_string_eq("play.cel", pv.selected_name[0]);
 	mu_check(!pv.playing[0] && !pv.playing[2]);
 	mu_assert_int_eq(0, pv.position[2]);
 	mu_assert_int_eq(0, pv.frame[2]);
