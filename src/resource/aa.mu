@@ -1744,6 +1744,12 @@ Text poco_abort {"Abort poco program?"}
 
 Text chop_end_ok {"This will chop off ![1] frames at the end ok?"}
 Text really_del {"![1]\nReally delete file permanently?"}
+Text shelf_trash {"![1]\nMove this file to the Trash?"}
+Text shelf_no_trash {"![1]\nThis disk has no Trash.\nDelete the file permanently?"}
+Text shelf_rename {"Rename \"![1]\" to:"}
+Text shelf_name_empty {"A file needs a name."}
+Text shelf_name_sep {"\"![1]\"\nA name can't hold / or \\."}
+Text shelf_name_exists {"\"![1]\" already exists."}
 Text setting_cmap {
 	"There is no palette chunk present.\n"
 	"Load default colors?"
@@ -1889,6 +1895,7 @@ seq_corrupt "Fatal error: sequence corrupted."
 seq_lost "Critical Error: sequence lost"
 seq_term "Error: sequence terminated."
 set_load "Can't read settings from\n\"![1]\"\n, using defaults"
+shelf_cant_rename "Can't rename \"![1]\"."
 smu_choice "Can't load choice menu."
 smu_number "Can't get number."
 smu_string "Can't get string."

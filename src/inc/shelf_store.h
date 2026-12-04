@@ -79,6 +79,19 @@ bool shelf_store_is_pinned(const Shelf_store* st, const char* path);
  * call a successful load or save makes. */
 Errcode shelf_store_record_recent(const char* path);
 
+/* The file at old_path is now at new_path: a recent or a pin naming it
+ * names new_path instead, keeping its place (a recent of new_path already
+ * there is dropped).  Returns true if anything changed. */
+bool shelf_store_rename_path(Shelf_store* st, const char* old_path, const char* new_path);
+
+/* Load the store file, apply shelf_store_rename_path and save it if that
+ * changed anything: what RENAME on the shelf calls. */
+Errcode shelf_store_note_rename(const char* old_path, const char* new_path);
+
+/* Load the store file, take path out of the recents and save it if it was
+ * there: what DELETE on the shelf calls. */
+Errcode shelf_store_note_delete(const char* path);
+
 /* True for the files Animator writes for itself: temp-drive names ("=:",
  * "<:") and anything inside the working temp path, which also holds the
  * undo files. */

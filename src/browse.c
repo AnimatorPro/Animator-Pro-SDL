@@ -637,9 +637,20 @@ void go_browse(void)
 	char name[PATH_SIZE];
 	Vset_path cpath;
 
+	Vset_path celpath;
+	Errcode err;
+
 	vset_get_pathinfo(FLI_PATH, &cpath);
-	if (shelf_browse(cpath.path, SHELF_KIND_FLIC, name, sizeof(name), &cpath.scroller_top) >=
-		Success) {
+	err = shelf_browse(cpath.path, SHELF_KIND_FLIC, name, sizeof(name), &cpath.scroller_top);
+	if (err == SHELF_AS_CEL) {
+		/* AS CEL: loaded as the cel, as the cel shelf's LOAD does */
+		if (load_the_cel(name) >= Success) {
+			vset_get_pathinfo(CEL_PATH, &celpath);
+			strcpy(celpath.path, name);
+			vset_set_pathinfo(CEL_PATH, &celpath);
+		}
+		strcpy(cpath.path, name);
+	} else if (err >= Success) {
 		if (confirm_dirty_load()) {
 			resize_load_fli(name);
 		}

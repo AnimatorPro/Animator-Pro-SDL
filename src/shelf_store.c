@@ -318,6 +318,74 @@ Errcode shelf_store_record_recent(const char* path)
 	return err;
 }
 
+bool shelf_store_rename_path(Shelf_store* st, const char* old_path, const char* new_path)
+{
+	bool changed = false;
+	int i;
+
+	if (!usable_path(old_path) || !usable_path(new_path) || strcmp(old_path, new_path) == 0) {
+		return false;
+	}
+	for (i = 0; i < st->recent_count; i++) {
+		if (strcmp(st->recent[i], old_path) == 0) {
+			shelf_store_remove_recent(st, new_path);
+			changed = true;
+			break;
+		}
+	}
+	for (i = 0; changed && i < st->recent_count; i++) {
+		if (strcmp(st->recent[i], old_path) == 0) {
+			strcpy(st->recent[i], new_path);
+			break;
+		}
+	}
+	for (i = 0; i < st->pin_count; i++) {
+		if (strcmp(st->pin[i], old_path) == 0) {
+			if (shelf_store_is_pinned(st, new_path)) {
+				shelf_store_remove_pin(st, old_path);
+			} else {
+				strcpy(st->pin[i], new_path);
+			}
+			changed = true;
+			break;
+		}
+	}
+	return changed;
+}
+
+/* Load the store, apply change to it and save it when change says so. */
+static Errcode update_store(bool (*change)(Shelf_store* st, const char* a, const char* b),
+							const char* a, const char* b)
+{
+	Shelf_store* st;
+	Errcode err;
+
+	if ((st = malloc(sizeof(*st))) == NULL) {
+		return Err_no_memory;
+	}
+	if ((err = shelf_store_load(st, NULL)) >= Success && change(st, a, b)) {
+		err = shelf_store_save(st, NULL);
+	}
+	free(st);
+	return err;
+}
+
+static bool remove_recent_change(Shelf_store* st, const char* path, const char* unused)
+{
+	(void)unused;
+	return shelf_store_remove_recent(st, path);
+}
+
+Errcode shelf_store_note_rename(const char* old_path, const char* new_path)
+{
+	return update_store(shelf_store_rename_path, old_path, new_path);
+}
+
+Errcode shelf_store_note_delete(const char* path)
+{
+	return update_store(remove_recent_change, path, NULL);
+}
+
 static bool is_separator(char c);
 
 static bool is_absolute(const char* path)

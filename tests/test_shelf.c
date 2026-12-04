@@ -68,6 +68,8 @@ static void test_teardown(void)
 {
 	remove_driver();
 	shelf_set_user_folder_fn(NULL);
+	shelf_screen_set_trash_fn(NULL);
+	shelf_screen_set_open_url_fn(NULL);
 	shelf_fixture_remove();
 	shelf_golden_set_dir(NULL);
 	shelf_screen_set_clock(0);
@@ -2710,6 +2712,415 @@ MU_TEST(selected_tile_animates_with_preview)
 	reset_pv();
 }
 
+/*--------------------------------------------------------------*/
+/* AS CEL and MORE.                                             */
+/*--------------------------------------------------------------*/
+
+#define AS_CEL_X 127
+#define MORE_BTN_X 169
+#define MORE_BTN_Y 192
+#define MORE_ROW_X 175
+#define MORE_ROW_Y(k) (154 + 2 + (k) * 9 + 4)
+#define MORE_REVEAL 0
+#define MORE_RENAME 1
+#define MORE_DELETE 2
+
+/* Steps choosing MORE row k. */
+static int choose_more(Input_step* steps, int n, int k)
+{
+	n = add_step(steps, n, MORE_BTN_X, MORE_BTN_Y, MBPEN, NULL, 0);
+	n = add_step(steps, n, MORE_BTN_X, MORE_BTN_Y, 0, NULL, 0);
+	n = add_step(steps, n, MORE_ROW_X, MORE_ROW_Y(k), 0, NULL, 0);
+	n = add_step(steps, n, MORE_ROW_X, MORE_ROW_Y(k), MBPEN, NULL, 0);
+	n = add_step(steps, n, MORE_ROW_X, MORE_ROW_Y(k), 0, NULL, 0);
+	return add_step(steps, n, PARK, PARK, 0, NULL, 0);
+}
+
+/* A key typed into a requester, then two still steps: closing a requester
+ * and opening the next each wait for the pen to be up, which reads one. */
+static int answer(Input_step* steps, int n, USHORT key)
+{
+	n = add_step(steps, n, PARK, PARK, 0, NULL, key);
+	n = add_step(steps, n, PARK, PARK, 0, NULL, 0);
+	return add_step(steps, n, PARK, PARK, 0, NULL, 0);
+}
+
+/* RENAME: choose it, type name (nothing for an empty name) and Enter. */
+static int rename_to(Input_step* steps, int n, const char* name)
+{
+	n = choose_more(steps, n, MORE_RENAME);
+	if (name[0] == '\0') {
+		n = add_step(steps, n, PARK, PARK, 0, NULL, ESCKEY);
+	}
+	n = type_text(steps, n, name);
+	return answer(steps, n, '\r');
+}
+
+/* What the trash and URL stubs saw. */
+static struct {
+	int trashed;
+	char trash_path[4][PATH_SIZE];
+	bool no_trash; /* answer Err_no_trash */
+	int opened;
+	char url[PATH_SIZE * 3];
+} more;
+
+/* Stands in for the Trash: the file is moved to a folder of the fixture. */
+static Errcode stub_trash(const char* path)
+{
+	char dst[PATH_SIZE], name[SHELF_NAME_SIZE];
+
+	if (more.trashed < 4) {
+		snprintf(more.trash_path[more.trashed], PATH_SIZE, "%s", path);
+	}
+	more.trashed++;
+	if (more.no_trash) {
+		return Err_no_trash;
+	}
+	snprintf(dst, sizeof(dst), "%s/trash", undo_fixture_dir());
+	if (!pj_folder_exists(dst)) {
+		pj_make_dir(dst);
+	}
+	if (shelf_path_last(name, sizeof(name), path) < Success) {
+		return Err_file_name_err;
+	}
+	snprintf(dst, sizeof(dst), "%s/trash/%s", undo_fixture_dir(), name);
+	pj_delete(dst);
+	return pj_rename(path, dst);
+}
+
+static bool stub_open_url(const char* url)
+{
+	more.opened++;
+	snprintf(more.url, sizeof(more.url), "%s", url);
+	return true;
+}
+
+static void more_setup(void)
+{
+	memset(&more, 0, sizeof(more));
+	memset(&grid, 0, sizeof(grid));
+	shelf_screen_set_trash_fn(stub_trash);
+	shelf_screen_set_open_url_fn(stub_open_url);
+}
+
+static void more_teardown(void)
+{
+	shelf_screen_set_trash_fn(NULL);
+	shelf_screen_set_open_url_fn(NULL);
+}
+
+static bool in_folder(const char* dir, const char* name)
+{
+	char path[PATH_SIZE];
+
+	snprintf(path, sizeof(path), "%s/%s", dir, name);
+	return file_exists(path);
+}
+
+MU_TEST(as_cel_loads_flic_as_cel)
+{
+	const Input_step steps[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{AS_CEL_X, LOAD_Y, MBPEN, NULL, 0},
+		{AS_CEL_X, LOAD_Y, 0, NULL, 0},
+	};
+	const Input_step on_cel_shelf[] = {
+		{PARK, PARK, 0, NULL, 0},
+		{AS_CEL_X, LOAD_Y, MBPEN, NULL, 0},
+		{AS_CEL_X, LOAD_Y, 0, NULL, 0},
+		{PARK, PARK, 0, NULL, 0},
+	};
+	char stored[PATH_SIZE], chosen[PATH_SIZE];
+	const char* dir;
+	const char* got;
+	Errcode err;
+	Vset_path p;
+	int frames;
+
+	load_fixture();
+	free_the_cel();
+	dir = new_folder("ascel");
+	write_file(dir, "a.flc", 320, 200, 2, false, false, 1);
+	write_file(dir, "b.flc", 64, 40, 3, false, false, 2);
+	snprintf(stored, sizeof(stored), "%s/b.flc", dir);
+
+	/* the shelf says AS CEL rather than LOAD */
+	got = choose_with_steps(dir, steps, 3, &err);
+	mu_assert_int_eq(SHELF_AS_CEL, err);
+	snprintf(chosen, sizeof(chosen), "%s/a.flc", dir);
+	mu_assert_string_eq(chosen, got);
+
+	/* Browse loads it as the cel, not as the flic */
+	set_stored(FLI_PATH, stored, 0);
+	frames = flix.hdr.frame_count;
+	run_go_browse(steps, 3, false);
+	mu_check(thecel != NULL && thecel->rc != NULL);
+	mu_assert_int_eq(64, thecel->rc->width);
+	mu_assert_int_eq(40, thecel->rc->height);
+	mu_assert_int_eq(frames, flix.hdr.frame_count);
+	get_stored(CEL_PATH, &p);
+	mu_assert_string_eq(stored, p.path);
+	get_stored(FLI_PATH, &p);
+	mu_assert_string_eq(stored, p.path);
+	free_the_cel();
+
+	/* the cel shelf has no AS CEL: the click there does nothing */
+	chosen[0] = '\0';
+	install_steps(on_cel_shelf, 4, true);
+	err = shelf_open(dir, SHELF_KIND_CEL, chosen, sizeof(chosen));
+	remove_driver();
+	mu_assert_int_eq(Err_abort, err);
+	mu_assert_string_eq("", chosen);
+}
+
+MU_TEST(reveal_builds_file_url)
+{
+	Input_step steps[16];
+	char url[64], want[PATH_SIZE * 3];
+	const char* dir;
+	int n = 0;
+
+	/* the URL: percent-encoded UTF-8, '/' kept */
+	mu_assert_int_eq(Success, shelf_folder_url(url, sizeof(url), "/a b/caf\xC3\xA9/[1]%"));
+	mu_assert_string_eq("file:///a%20b/caf%C3%A9/%5B1%5D%25", url);
+	mu_assert_int_eq(Success, shelf_folder_url(url, sizeof(url), "/"));
+	mu_assert_string_eq("file:///", url);
+	mu_assert_int_eq(Err_too_big, shelf_folder_url(url, 12, "/a b/c"));
+	mu_assert_string_eq("", url);
+#ifdef _WIN32
+	mu_assert_int_eq(Success, shelf_folder_url(url, sizeof(url), "C:\\My Flics"));
+	mu_assert_string_eq("file:///C:/My%20Flics", url);
+	mu_assert_int_eq(Success, shelf_folder_url(url, sizeof(url), "\\\\server\\share"));
+	mu_assert_string_eq("file://server/share", url);
+#endif
+
+	/* REVEAL hands the folder's URL to the opener and the shelf stays */
+	mu_check(undo_fixture_init(1) >= Success);
+	more_setup();
+	dir = new_folder("re veal");
+	write_file(dir, "x.flc", 64, 40, 2, false, false, 1);
+	n = add_step(steps, n, PARK, PARK, 0, NULL, 0);
+	n = choose_more(steps, n, MORE_REVEAL);
+	n = add_step(steps, n, PARK, PARK, 0, probe_grid, 0);
+	mu_assert_int_eq(Err_abort, grid_with_steps(dir, steps, n, NULL));
+	mu_assert_int_eq(1, more.opened);
+	mu_assert_int_eq(Success, shelf_folder_url(want, sizeof(want), dir));
+	mu_assert_string_eq(want, more.url);
+	mu_check(strncmp(more.url, "file:///", 8) == 0);
+	mu_check(strstr(more.url, "/re%20veal") != NULL);
+	mu_assert_int_eq(1, grid.n);
+	mu_assert_string_eq("x.flc", grid.at[0].selected);
+	more_teardown();
+}
+
+MU_TEST(rename_refuses_existing_and_keeps_suffix)
+{
+	Input_step steps[38];
+	char name[64];
+	const char* dir;
+	int n = 0;
+
+	/* the name rules */
+	mu_assert_int_eq(Success, shelf_rename_name(name, sizeof(name), "a.flc", "walk"));
+	mu_assert_string_eq("walk.flc", name);
+	mu_assert_int_eq(Success, shelf_rename_name(name, sizeof(name), "a.flc", "walk.FLI"));
+	mu_assert_string_eq("walk.FLI", name);
+	mu_assert_int_eq(Success, shelf_rename_name(name, sizeof(name), "a.cel", "v1.2"));
+	mu_assert_string_eq("v1.2.cel", name);
+	mu_assert_int_eq(Err_bad_input, shelf_rename_name(name, sizeof(name), "a.flc", ""));
+	mu_assert_int_eq(Err_bad_input, shelf_rename_name(name, sizeof(name), "a.flc", "  "));
+	mu_assert_int_eq(Err_file_name_err, shelf_rename_name(name, sizeof(name), "a.flc", "x/y"));
+	mu_assert_int_eq(Err_file_name_err, shelf_rename_name(name, sizeof(name), "a.flc", "x\\y"));
+	mu_assert_string_eq("", name);
+
+	mu_check(undo_fixture_init(1) >= Success);
+	more_setup();
+	pj_delete(shelf_store_path());
+	dir = new_folder("rename");
+	write_file(dir, "a.flc", 64, 40, 2, false, false, 1);
+	write_file(dir, "b.flc", 64, 40, 2, false, false, 2);
+
+	/* refused: an empty name, a separator, a name taken; each says so */
+	n = add_step(steps, n, PARK, PARK, 0, NULL, 0);
+	n = rename_to(steps, n, "");
+	n = answer(steps, n, 'c');
+	n = rename_to(steps, n, "x/y");
+	n = answer(steps, n, 'c');
+	n = add_step(steps, n, PARK, PARK, 0, probe_grid, 0);
+	mu_check(n <= 38);
+	mu_assert_int_eq(Err_abort, grid_with_steps(dir, steps, n, NULL));
+	mu_assert_int_eq(1, grid.n);
+	mu_check(!grid.at[0].finding); /* each 'c' answered a message, not FIND */
+	mu_assert_int_eq(2, grid.at[0].count);
+	mu_assert_string_eq("a.flc", grid.at[0].selected);
+	n = 0;
+	n = add_step(steps, n, PARK, PARK, 0, NULL, 0);
+	n = rename_to(steps, n, "b");
+	n = answer(steps, n, 'c');
+	n = add_step(steps, n, PARK, PARK, 0, probe_grid, 0);
+	mu_assert_int_eq(Err_abort, grid_with_steps(dir, steps, n, NULL));
+	mu_assert_int_eq(1, grid.n);
+	mu_check(!grid.at[0].finding);
+	mu_assert_int_eq(2, grid.at[0].count);
+	mu_assert_string_eq("a.flc", grid.at[0].selected);
+	mu_check(in_folder(dir, "a.flc"));
+	mu_check(in_folder(dir, "b.flc"));
+
+	/* "z" keeps the suffix; the grid lists z.flc, still selected */
+	n = 0;
+	n = add_step(steps, n, PARK, PARK, 0, NULL, 0);
+	n = rename_to(steps, n, "z");
+	n = add_step(steps, n, PARK, PARK, 0, probe_grid, 0);
+	memset(&grid, 0, sizeof(grid));
+	mu_assert_int_eq(Err_abort, grid_with_steps(dir, steps, n, NULL));
+	mu_assert_int_eq(1, grid.n);
+	mu_assert_int_eq(2, grid.at[0].count);
+	mu_assert_string_eq("b.flc", grid.at[0].names[0]);
+	mu_assert_string_eq("z.flc", grid.at[0].names[1]);
+	mu_assert_string_eq("z.flc", grid.at[0].selected);
+	mu_check(!in_folder(dir, "a.flc"));
+	mu_check(in_folder(dir, "z.flc"));
+	mu_check(in_folder(dir, "b.flc"));
+	more_teardown();
+}
+
+MU_TEST(delete_confirms_then_trashes)
+{
+	Input_step steps[38];
+	char a[PATH_SIZE];
+	const char* dir;
+	int n = 0;
+
+	mu_check(undo_fixture_init(1) >= Success);
+	more_setup();
+	pj_delete(shelf_store_path());
+	dir = new_folder("delete");
+	write_file(dir, "a.flc", 64, 40, 2, false, false, 1);
+	write_file(dir, "b.flc", 64, 40, 2, false, false, 2);
+	write_file(dir, "c.flc", 64, 40, 2, false, false, 3);
+	snprintf(a, sizeof(a), "%s/a.flc", dir);
+
+	n = add_step(steps, n, PARK, PARK, 0, NULL, 0);
+	/* No: nothing happens */
+	n = choose_more(steps, n, MORE_DELETE);
+	n = answer(steps, n, 'n');
+	n = add_step(steps, n, PARK, PARK, 0, probe_grid, 0);
+	/* Yes: to the Trash, and the next file takes its place */
+	n = choose_more(steps, n, MORE_DELETE);
+	n = answer(steps, n, 'y');
+	n = add_step(steps, n, PARK, PARK, 0, probe_grid, 0);
+	mu_assert_int_eq(Err_abort, grid_with_steps(dir, steps, n, NULL));
+	mu_assert_int_eq(2, grid.n);
+	mu_assert_int_eq(3, grid.at[0].count);
+	mu_assert_string_eq("a.flc", grid.at[0].selected);
+	mu_assert_int_eq(1, more.trashed);
+	mu_assert_string_eq(a, more.trash_path[0]);
+	mu_assert_int_eq(2, grid.at[1].count);
+	mu_assert_string_eq("b.flc", grid.at[1].names[0]);
+	mu_assert_string_eq("c.flc", grid.at[1].names[1]);
+	mu_assert_string_eq("b.flc", grid.at[1].selected);
+	mu_check(!grid.at[0].finding && !grid.at[1].finding);
+	mu_check(!in_folder(dir, "a.flc"));
+	more_teardown();
+}
+
+MU_TEST(delete_without_trash_asks_again_before_deleting)
+{
+	Input_step steps[38];
+	const char* dir;
+	int n = 0;
+
+	mu_check(undo_fixture_init(1) >= Success);
+	more_setup();
+	more.no_trash = true;
+	pj_delete(shelf_store_path());
+	dir = new_folder("notrash");
+	write_file(dir, "a.flc", 64, 40, 2, false, false, 1);
+	write_file(dir, "b.flc", 64, 40, 2, false, false, 2);
+
+	n = add_step(steps, n, PARK, PARK, 0, NULL, 0);
+	/* Yes, then No to deleting for good: the file stays */
+	n = choose_more(steps, n, MORE_DELETE);
+	n = answer(steps, n, 'y');
+	n = answer(steps, n, 'n');
+	n = add_step(steps, n, PARK, PARK, 0, probe_grid, 0);
+	/* Yes twice: deleted */
+	n = choose_more(steps, n, MORE_DELETE);
+	n = answer(steps, n, 'y');
+	n = answer(steps, n, 'y');
+	n = add_step(steps, n, PARK, PARK, 0, probe_grid, 0);
+	mu_assert_int_eq(Err_abort, grid_with_steps(dir, steps, n, NULL));
+	mu_assert_int_eq(2, grid.n);
+	mu_assert_int_eq(2, grid.at[0].count);
+	mu_assert_string_eq("a.flc", grid.at[0].selected);
+	mu_assert_int_eq(2, more.trashed);
+	mu_assert_int_eq(1, grid.at[1].count);
+	mu_assert_string_eq("b.flc", grid.at[1].selected);
+	mu_check(!grid.at[0].finding && !grid.at[1].finding);
+	mu_check(!in_folder(dir, "a.flc"));
+	mu_check(in_folder(dir, "b.flc"));
+	more_teardown();
+}
+
+MU_TEST(rename_and_delete_update_recents)
+{
+	Input_step steps[38];
+	Shelf_store* st = calloc(1, sizeof(*st));
+	char a[PATH_SIZE], b[PATH_SIZE], c[PATH_SIZE], z[PATH_SIZE];
+	const char* dir;
+	int n = 0;
+
+	/* in the store: a recent and a pin follow a rename */
+	shelf_store_add_recent(st, "/x/old.flc");
+	shelf_store_add_recent(st, "/x/new.flc");
+	shelf_store_add_recent(st, "/x/top.flc");
+	shelf_store_add_pin(st, "/x/old");
+	mu_check(shelf_store_rename_path(st, "/x/old.flc", "/x/new.flc"));
+	mu_assert_int_eq(2, st->recent_count);
+	mu_assert_string_eq("/x/top.flc", st->recent[0]);
+	mu_assert_string_eq("/x/new.flc", st->recent[1]);
+	mu_check(shelf_store_rename_path(st, "/x/old", "/x/older"));
+	mu_assert_string_eq("/x/older", st->pin[0]);
+	mu_check(!shelf_store_rename_path(st, "/x/none.flc", "/x/other.flc"));
+
+	mu_check(undo_fixture_init(1) >= Success);
+	more_setup();
+	dir = new_folder("recents");
+	write_file(dir, "a.flc", 64, 40, 2, false, false, 1);
+	write_file(dir, "b.flc", 64, 40, 2, false, false, 2);
+	write_file(dir, "c.flc", 64, 40, 2, false, false, 3);
+	snprintf(a, sizeof(a), "%s/a.flc", dir);
+	snprintf(b, sizeof(b), "%s/b.flc", dir);
+	snprintf(c, sizeof(c), "%s/c.flc", dir);
+	snprintf(z, sizeof(z), "%s/z.flc", dir);
+	shelf_store_clear(st);
+	shelf_store_add_recent(st, c);
+	shelf_store_add_recent(st, b);
+	shelf_store_add_recent(st, a);
+	mu_check(shelf_store_save(st, NULL) >= Success);
+
+	/* a is selected: rename it to z, then (b now first) delete b */
+	n = add_step(steps, n, PARK, PARK, 0, NULL, 0);
+	n = rename_to(steps, n, "z");
+	n = add_step(steps, n, PARK, PARK, 0, NULL, HOMEKEY);
+	n = choose_more(steps, n, MORE_DELETE);
+	n = answer(steps, n, 'y');
+	n = add_step(steps, n, PARK, PARK, 0, probe_grid, 0);
+	mu_assert_int_eq(Err_abort, grid_with_steps(dir, steps, n, NULL));
+	mu_assert_int_eq(1, grid.n);
+	mu_assert_int_eq(2, grid.at[0].count);
+	mu_assert_int_eq(1, more.trashed);
+	mu_assert_string_eq(b, more.trash_path[0]);
+
+	mu_check(shelf_store_load(st, NULL) >= Success);
+	mu_assert_int_eq(2, st->recent_count);
+	mu_assert_string_eq(z, st->recent[0]);
+	mu_assert_string_eq(c, st->recent[1]);
+	free(st);
+	more_teardown();
+}
+
 MU_TEST_SUITE(shelf_suite)
 {
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
@@ -2752,6 +3163,12 @@ MU_TEST_SUITE(shelf_suite)
 	MU_RUN_TEST(cel_preview_does_not_animate);
 	MU_RUN_TEST(full_screen_play_returns_and_restores_palette);
 	MU_RUN_TEST(selected_tile_animates_with_preview);
+	MU_RUN_TEST(as_cel_loads_flic_as_cel);
+	MU_RUN_TEST(reveal_builds_file_url);
+	MU_RUN_TEST(rename_refuses_existing_and_keeps_suffix);
+	MU_RUN_TEST(delete_confirms_then_trashes);
+	MU_RUN_TEST(delete_without_trash_asks_again_before_deleting);
+	MU_RUN_TEST(rename_and_delete_update_recents);
 }
 
 int main(void)

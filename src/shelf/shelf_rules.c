@@ -1,5 +1,6 @@
 /* shelf_rules.c - the Media Shelf's ordering, filtering and labelling
- * rules: sort keys, the FIND filter, tile labels and the PLACES path lines.
+ * rules: sort keys, the FIND filter, tile labels, the PLACES path lines,
+ * and the URL and names MORE's Reveal and Rename use.
  * Plain functions on entries and strings; no drawing.
  */
 
@@ -448,5 +449,100 @@ Errcode shelf_path_line_text(char* dst, size_t dst_size, const Shelf_path_line* 
 	}
 	memset(dst, ' ', depth);
 	memcpy(dst + depth, line->label, label_len + 1);
+	return Success;
+}
+
+/*--------------------------------------------------------------*/
+/* MORE: Reveal and Rename.                                     */
+/*--------------------------------------------------------------*/
+
+static bool url_plain(unsigned char c)
+{
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || is_digit(c) || c == '-' ||
+		   c == '.' || c == '_' || c == '~' || c == '/';
+}
+
+Errcode shelf_folder_url(char* dst, size_t dst_size, const char* folder)
+{
+	static const char hex[] = "0123456789ABCDEF";
+	const char* s = folder;
+	size_t n;
+	unsigned char c;
+
+	if (dst == NULL || dst_size == 0) {
+		return Err_too_big;
+	}
+	dst[0] = '\0';
+	if (folder == NULL) {
+		return Err_bad_input;
+	}
+	n = (size_t)snprintf(dst, dst_size, "file://");
+#ifdef _WIN32
+	if (is_sep(s[0]) && is_sep(s[1])) {
+		s += 2; /* \\server\share: the server is the URL's host */
+	} else if (((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z')) && s[1] == ':') {
+		if (n + 4 >= dst_size) {
+			dst[0] = '\0';
+			return Err_too_big;
+		}
+		dst[n++] = '/';
+		dst[n++] = s[0];
+		dst[n++] = ':';
+		s += 2;
+	}
+#endif
+	for (; *s != '\0'; s++) {
+		c = (unsigned char)*s;
+		if (is_sep((char)c)) {
+			c = '/';
+		}
+		if (n + (url_plain(c) ? 1 : 3) >= dst_size) {
+			dst[0] = '\0';
+			return Err_too_big;
+		}
+		if (url_plain(c)) {
+			dst[n++] = (char)c;
+		} else {
+			dst[n++] = '%';
+			dst[n++] = hex[c >> 4];
+			dst[n++] = hex[c & 15];
+		}
+	}
+	dst[n] = '\0';
+	return Success;
+}
+
+Errcode shelf_rename_name(char* dst, size_t dst_size, const char* old_name, const char* typed)
+{
+	const char* s;
+	const char* suffix = "";
+	bool blank = true;
+
+	if (dst == NULL || dst_size == 0) {
+		return Err_too_big;
+	}
+	dst[0] = '\0';
+	for (s = typed; *s != '\0'; s++) {
+		if (*s == '/' || *s == '\\') {
+			return Err_file_name_err;
+		}
+#ifdef _WIN32
+		if (*s == ':') {
+			return Err_file_name_err;
+		}
+#endif
+		blank &= *s == ' ';
+	}
+	if (blank) {
+		return Err_bad_input;
+	}
+	if (!shelf_is_browsable_name(typed, NULL) && old_name != NULL &&
+		(s = strrchr(old_name, '.')) != NULL && s != old_name) {
+		suffix = s;
+	}
+	if ((size_t)snprintf(dst, dst_size, "%s%s", typed, suffix) >= dst_size) {
+		dst[0] = '\0';
+		return Err_too_big;
+	}
 	return Success;
 }

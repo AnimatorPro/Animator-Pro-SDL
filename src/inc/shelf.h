@@ -154,4 +154,23 @@ void shelf_path_lines_free(Shelf_path_line* lines);
  * left "") when it does not fit. */
 Errcode shelf_path_line_text(char* dst, size_t dst_size, const Shelf_path_line* line);
 
+/*--------------------------------------------------------------*/
+/* MORE: Reveal and Rename.                                     */
+/*--------------------------------------------------------------*/
+
+/* The file:// URL of folder into dst: every byte other than a letter, a
+ * digit, '-', '.', '_', '~' and '/' percent-encoded (UTF-8 bytes too).  On
+ * Windows '\\' becomes '/', a drive keeps its ':' ("file:///C:/x") and a
+ * UNC path names its server ("file://server/share").  Err_too_big (dst
+ * left "") when it does not fit. */
+Errcode shelf_folder_url(char* dst, size_t dst_size, const char* folder);
+
+/* The new name RENAME gives a file called old_name when typed is typed:
+ * typed itself, or typed with old_name's suffix added when typed is not a
+ * flic or cel name (shelf_is_browsable_name).  Err_bad_input for a name
+ * that is empty or all spaces, Err_file_name_err for one holding '/' or
+ * '\\' (or ':' on Windows), Err_too_big when it does not fit; dst is ""
+ * then. */
+Errcode shelf_rename_name(char* dst, size_t dst_size, const char* old_name, const char* typed);
+
 #endif

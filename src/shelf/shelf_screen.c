@@ -20,8 +20,10 @@
 #include "input.h"
 #include "jfile.h"
 #include "menus.h"
+#include "pj_sdl.h"
 #include "rastcurs.h"
 #include "rastext.h"
+#include "reqlib.h"
 #include "shelf.h"
 #include "shelf_play.h"
 #include "shelf_screen.h"
@@ -30,6 +32,8 @@
 #include "tagrast.h"
 #include "wndo.h"
 #include "zoom.h"
+
+#include <SDL3/SDL_misc.h>
 
 /* The 320x200 layout. */
 #define TOP_H 14       /* top bar: y 0-13 */
@@ -79,6 +83,11 @@
 #define PLACE_TEXT_X 5
 #define PLACES_MAX 24 /* rows and separators: 200 pixels hold no more */
 
+/* The MORE pull-down opens upward from MORE. */
+#define MORE_X 151
+#define MORE_Y 187
+#define MORE_W 48
+
 enum shelf_button {
 	B_BACK,
 	B_UP,
@@ -121,6 +130,7 @@ typedef struct shelf_screen {
 	char current_label[SHELF_NAME_SIZE];
 	char* chosen;
 	size_t chosen_size;
+	bool as_cel; /* closed by AS CEL */
 	/* the last click on a tile, for double-clicks */
 	int last_click_ix;
 	long last_click_time;
@@ -153,12 +163,13 @@ typedef enum place_kind {
 	PLACE_HEADING,
 	PLACE_PIN_TOGGLE,
 	PLACE_SORT_KEY, /* a SORT row */
+	PLACE_ACTION,   /* a MORE row */
 } Place_kind;
 
 typedef struct place {
 	Place_kind kind;
 	int depth;    /* indent, in characters */
-	int key;      /* PLACE_SORT_KEY: the Shelf_sort */
+	int key;      /* PLACE_SORT_KEY: the Shelf_sort; PLACE_ACTION: the More_action */
 	bool current; /* the folder shown, or the sort in use: drawn red */
 	char label[SHELF_NAME_SIZE + 2];
 	char path[PATH_SIZE];
@@ -172,6 +183,8 @@ typedef struct places {
 } Places;
 
 static Shelf_screen* ss; /* the open shelf */
+static Shelf_trash_fn trash_fn;
+static Shelf_open_url_fn open_url_fn;
 static int64_t clock_override;
 static bool millis_fixed;
 static long fixed_millis;
@@ -1688,6 +1701,224 @@ static bool find_key(Menuwndo* mw, SHORT key)
 	return true;
 }
 
+/*--------------------------------------------------------------*/
+/* AS CEL and MORE.                                             */
+/*--------------------------------------------------------------*/
+
+typedef enum more_action { MORE_REVEAL, MORE_RENAME, MORE_DELETE } More_action;
+
+static const char* const more_labels[] = {"REVEAL", "RENAME", "DELETE"};
+
+void shelf_screen_set_trash_fn(Shelf_trash_fn fn)
+{
+	trash_fn = fn;
+}
+
+void shelf_screen_set_open_url_fn(Shelf_open_url_fn fn)
+{
+	open_url_fn = fn;
+}
+
+/* The selected entry when it is a file, else NULL. */
+static const Shelf_entry* selected_file(void)
+{
+	const Shelf_entry* e = selected_entry();
+
+	return (e != NULL && !e->is_folder) ? e : NULL;
+}
+
+/* AS CEL: choose the selected file to load as the cel, and close. */
+static void feel_as_cel(Button* b)
+{
+	const Shelf_entry* e = selected_file();
+
+	if (e == NULL || strlen(e->path) >= ss->chosen_size) {
+		return;
+	}
+	strcpy(ss->chosen, e->path);
+	ss->as_cel = true;
+	mb_close_ok(b);
+}
+
+/* The MORE pull-down, opening upward from MORE. */
+static void build_more(Places* p)
+{
+	Place* it;
+	int k, n = (int)(sizeof(more_labels) / sizeof(more_labels[0]));
+
+	memset(p, 0, sizeof(*p));
+	p->x = MORE_X;
+	p->w = MORE_W;
+	p->h = PLACE_PAD_TOP + n * PLACE_ROW_H + PLACE_PAD_BOTTOM;
+	p->y = MORE_Y - 1 - p->h;
+	for (k = 0; k < n; k++) {
+		it = add_place(p, PLACE_ACTION, more_labels[k], "");
+		it->key = k;
+		it->y = p->y + PLACE_PAD_TOP + k * PLACE_ROW_H;
+	}
+}
+
+/* List what is shown again, keeping the FIND text and the scroll, with the
+ * entry at path selected; failing that the grid position pos (clamped). */
+static void relist(Menuwndo* mw, const char* path, int pos)
+{
+	char keep[PATH_SIZE];
+	int i, ix = -1, top = ss->top_row, row;
+
+	snprintf(keep, sizeof(keep), "%s", path != NULL ? path : "");
+	if (ss->in_recent) {
+		list_recent();
+	} else {
+		list_folder(ss->shelf.folder);
+	}
+	shelf_sort(ss->shelf.entries, ss->shelf.count, ss->sort);
+	for (i = 0; keep[0] != '\0' && i < ss->shelf.count; i++) {
+		if (strcmp(ss->shelf.entries[i].path, keep) == 0) {
+			ix = i;
+			break;
+		}
+	}
+	filter_view(ix);
+	if ((ix < 0 || ss->selected < 0 || ss->view[ss->selected] != ix) && pos >= 0) {
+		ss->selected = ss->view_count == 0 ? -1 : (pos < ss->view_count ? pos : ss->view_count - 1);
+	}
+	ss->top_row = top < last_top_row() ? top : last_top_row();
+	if (ss->selected >= 0) {
+		row = ss->selected / COLS;
+		if (row < ss->top_row) {
+			ss->top_row = row;
+		} else if (row >= ss->top_row + ROWS) {
+			ss->top_row = row - ROWS + 1;
+		}
+	}
+	reset_preview();
+	redraw_all(mw);
+}
+
+/* REVEAL: the folder holding e in Finder or Explorer; the shelf stays. */
+static void reveal(const Shelf_entry* e)
+{
+	char folder[PATH_SIZE], url[PATH_SIZE * 3 + 16];
+
+	shelf_path_parent(folder, sizeof(folder), e->path);
+	if (shelf_folder_url(url, sizeof(url), folder) < Success) {
+		return;
+	}
+	if (open_url_fn != NULL) {
+		open_url_fn(url);
+	} else {
+		SDL_OpenURL(url);
+	}
+}
+
+/* RENAME: ask for the new name, check it, rename, and show the file again
+ * under it. */
+static void rename_file(Menuwndo* mw, const Shelf_entry* e)
+{
+	char old_path[PATH_SIZE], folder[PATH_SIZE], old_name[SHELF_NAME_SIZE];
+	char typed[SHELF_NAME_SIZE], name[SHELF_NAME_SIZE], path[PATH_SIZE];
+	Errcode err;
+
+	snprintf(old_path, sizeof(old_path), "%s", e->path);
+	shelf_path_parent(folder, sizeof(folder), old_path);
+	if (shelf_path_last(old_name, sizeof(old_name), old_path) < Success) {
+		return;
+	}
+	strcpy(typed, old_name);
+	if (!soft_qreq_string(typed, sizeof(typed) - 1, "!%s", "shelf_rename", old_name)) {
+		return;
+	}
+	err = shelf_rename_name(name, sizeof(name), old_name, typed);
+	if (err == Err_bad_input) {
+		soft_continu_box("shelf_name_empty");
+		return;
+	}
+	if (err == Err_file_name_err) {
+		soft_continu_box("!%s", "shelf_name_sep", typed);
+		return;
+	}
+	if (err < Success || shelf_path_join(path, sizeof(path), folder, name) < Success) {
+		softerr(Err_too_big, "!%s", "shelf_cant_rename", old_name);
+		return;
+	}
+	if (strcmp(name, old_name) == 0) {
+		return;
+	}
+	/* a change of case only is the same file on a disk that ignores case */
+	if (SDL_strcasecmp(name, old_name) != 0 && pj_exists(path)) {
+		soft_continu_box("!%s", "shelf_name_exists", name);
+		return;
+	}
+	if (softerr(pj_rename(old_path, path), "!%s", "shelf_cant_rename", old_name) < Success) {
+		return;
+	}
+	shelf_store_note_rename(old_path, path);
+	relist(mw, path, ss->selected);
+}
+
+/* DELETE: confirm, then move the file to the Trash; where there is none,
+ * confirm again and delete it for good.  The grid is listed again with
+ * the next file in its place. */
+static void delete_file(Menuwndo* mw, const Shelf_entry* e)
+{
+	char path[PATH_SIZE], name[SHELF_NAME_SIZE];
+	Errcode err;
+
+	snprintf(path, sizeof(path), "%s", e->path);
+	if (shelf_path_last(name, sizeof(name), path) < Success) {
+		return;
+	}
+	if (!soft_yes_no_box("!%s", "shelf_trash", name)) {
+		return;
+	}
+	err = trash_fn != NULL ? trash_fn(path) : pj_trash_file(path);
+	if (err == Err_no_trash) {
+		if (!soft_yes_no_box("!%s", "shelf_no_trash", name)) {
+			return;
+		}
+		err = pj_delete(path);
+	}
+	if (softerr(err, "!%s", "cant_delete", name) < Success) {
+		return;
+	}
+	shelf_store_note_delete(path);
+	relist(mw, NULL, ss->selected);
+}
+
+/* MORE: Reveal, Rename or Delete the selected file. */
+static void feel_more(Button* b)
+{
+	Menuwndo* mw = b->root;
+	Places* p = &places;
+	const Shelf_entry* e = selected_file();
+	int pick;
+
+	if (e == NULL) {
+		return;
+	}
+	build_more(p);
+	pick = run_pulldown(b, p);
+	redraw_all(mw);
+	if (pick < 0) {
+		return;
+	}
+	/* the preview stays still while a requester is up */
+	disable_wtasks();
+	switch ((More_action)p->item[pick].key) {
+		case MORE_REVEAL:
+			reveal(e);
+			break;
+		case MORE_RENAME:
+			rename_file(mw, e);
+			break;
+		case MORE_DELETE:
+			delete_file(mw, e);
+			break;
+	}
+	enable_wtasks();
+	redraw_all(mw);
+}
+
 const Shelf* shelf_screen_shelf(void)
 {
 	return ss != NULL ? &ss->shelf : NULL;
@@ -1970,8 +2201,13 @@ static void layout(void)
 	button(B_SCRUB, STRIP_TEXT_X, 179, STRIP_TEXT_W, 6, NULL, see_scrub, feel_scrub, false);
 	button(B_PLAY, 73, 187, 30, 11, "PLAY", ccorner_text, feel_play, ss->playing);
 	ss->buttons[B_PLAY].optme = (void*)feel_full_play;
-	button(B_AS_CEL, 106, 187, 42, 11, "AS CEL", ccorner_text, NULL, false);
-	button(B_MORE, 151, 187, 36, 11, "MORE", ccorner_text, NULL, false);
+	if (ss->kind == SHELF_KIND_CEL) {
+		/* LOAD already loads the cel */
+		button(B_AS_CEL, 106, 187, 0, 0, NULL, NULL, NULL, false);
+	} else {
+		button(B_AS_CEL, 106, 187, 42, 11, "AS CEL", ccorner_text, feel_as_cel, false);
+	}
+	button(B_MORE, MORE_X, MORE_Y, 36, 11, "MORE", ccorner_text, feel_more, false);
 	button(B_CANCEL, 236, 187, 44, 11, "CANCEL", ccorner_text, feel_cancel, false);
 	button(B_LOAD, 283, 187, 35, 11, "LOAD", ccorner_text, feel_load, true);
 	ss->buttons[B_LOAD].key_equiv = '\r';
@@ -2099,7 +2335,10 @@ static Errcode run_shelf(const char* folder, const char* select_name, Shelf_kind
 	shelf_free(&ss->shelf);
 	free(ss->view);
 	ss = NULL;
-	return err >= Success ? Success : (Errcode)err;
+	if (err < Success) {
+		return (Errcode)err;
+	}
+	return screen.as_cel ? SHELF_AS_CEL : Success;
 }
 
 Errcode shelf_open(const char* folder, Shelf_kind kind, char* chosen, size_t size)

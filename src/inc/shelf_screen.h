@@ -55,7 +55,18 @@
  * it.  A click or drag on the scrub bar sets the frame and pauses, and then
  * Left and Right step a frame (until the grid is used again).  A click on
  * the preview, or the right button on PLAY, plays the file full screen
- * until a click or key (shelf_play_full). */
+ * until a click or key (shelf_play_full).
+ *
+ * AS CEL chooses the selected file to load as the cel and returns
+ * SHELF_AS_CEL rather than Success; the cel shelf has no AS CEL, as LOAD
+ * loads the cel there.  MORE opens a pull-down of REVEAL (the file's folder
+ * in Finder or Explorer, the shelf staying open), RENAME (a string
+ * requester; an empty name, one with a separator or one already taken is
+ * refused with a message, and a name without a flic or cel suffix keeps
+ * the old one) and DELETE (confirmed, then to the Trash; where there is no
+ * Trash, confirmed again and deleted for good).  The recents follow a
+ * rename and lose a deleted file, and the grid is listed again. */
+#define SHELF_AS_CEL 1
 Errcode shelf_open(const char* folder, Shelf_kind kind, char* chosen, size_t size);
 
 /* The folder the shelf starts in for a stored path (a Vset_path's path):
@@ -66,7 +77,7 @@ Errcode shelf_start_folder(char* dst, size_t dst_size, const char* stored);
 /* The shelf as the Browse items open it: at shelf_start_folder(stored),
  * with the stored file selected when it is listed, and the grid scrolled to
  * *top_row (a row number), which is written back on closing.  Otherwise as
- * shelf_open. */
+ * shelf_open, SHELF_AS_CEL included. */
 Errcode shelf_browse(const char* stored, Shelf_kind kind, char* chosen, size_t size,
 					 SHORT* top_row);
 
@@ -108,6 +119,16 @@ const Shelf_entry* shelf_screen_shown(int pos);
 const Shelf_entry* shelf_screen_selected(void);
 bool shelf_screen_finding(void);
 const char* shelf_screen_sort_label(void);
+
+/* What DELETE moves a file to the Trash with: pj_trash_file, or fn when it
+ * is not NULL (tests). */
+typedef Errcode (*Shelf_trash_fn)(const char* path);
+void shelf_screen_set_trash_fn(Shelf_trash_fn fn);
+
+/* What REVEAL hands its file:// URL to: SDL_OpenURL, or fn when it is not
+ * NULL (tests). */
+typedef bool (*Shelf_open_url_fn)(const char* url);
+void shelf_screen_set_open_url_fn(Shelf_open_url_fn fn);
 
 /* For tests: the time the strip compares modification times with (0: the
  * clock). */
