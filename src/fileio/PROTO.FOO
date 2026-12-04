@@ -144,9 +144,6 @@ void remove_path_name(char *path)
 
 void pj_set_path_name(char *path, char *name)
 
-Errcode split_copy_path(char *file_name, char *path_side, char *file_side)
-/* split file path into file name and path sides */
-
 Errcode split_path(char *p1, char *device, char *dir)
 /* split a device:dir combination into device and dir */
 

@@ -19,11 +19,6 @@ void seebg_white(Menuwndo* m)
 	mw_setmc(m, MC_WHITE);
 	draw_quad((Raster*)m, m->w.W_screen->SGREY, 0, 0, m->w.width, m->w.height);
 }
-void seebg_bblack(Menuwndo* m)
-/* default menu background drawer black box */
-{
-	mw_setmc(m, MC_BLACK);
-}
 void seebg_ulwhite(Menuwndo* m)
 /* menu background with white box and grey underline */
 {
@@ -213,11 +208,6 @@ void white_block(Button* b)
 void black_block(Button* b)
 {
 	mc_block(b, MC_BLACK);
-}
-
-void grey_block(Button* b)
-{
-	mc_block(b, MC_GREY);
 }
 
 /* seeme functions */

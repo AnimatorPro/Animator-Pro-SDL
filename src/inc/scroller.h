@@ -88,16 +88,9 @@ void scroll_incup(Button* b);
 void see_scrollbar(Button* b);
 void feel_scrollbar(Button* b, bool realtime);
 void rt_feel_scrollbar(Button* b);   /* realtime == TRUE */
-void slow_feel_scrollbar(Button* b); /* realtime == FALSE */
-void redraw_scroller(Name_scroller* scr);
 
 /* This function will call the feel_1_cel() and hiliters */
 void feel_scroll_cels(Button* b);
-
-/* will get root window relative x and y for a scroller cel given index
- * of cel relative to top name */
-
-void get_scroll_cel_pos(Name_scroller* s, int ix, Short_xy* ppos);
 
 /* stuff specific to a simple name list scroller */
 

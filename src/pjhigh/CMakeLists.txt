@@ -13,7 +13,6 @@ set(PJHIGH_SRC_FILES
 	cpack.c
 	cursxlat.c
 	defltcur.c
-	devsels.c
 	drivermu.c
 	errcfind.c
 	errcload.c

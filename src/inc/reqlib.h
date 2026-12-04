@@ -88,11 +88,5 @@ bool varg_qreq_string(char* strbuf, int bufsize, char* formats, char* text, va_l
 int qchoicef(USHORT* qc_flags, char* fmt, ...);
 int soft_qchoice(USHORT* qc_flags, char* key, ...);
 
-/**** device button allocator *****/
-
-extern Errcode alloc_dev_sels(Button* hanger, Rectangle* size320x200, int numcols, int numrows,
-							  char* drawer, Errcode (*on_newdrawer)(void* data), void* data);
-
-extern void cleanup_dev_sels(Button* hanger);
 
 #endif /* REQLIB_H */

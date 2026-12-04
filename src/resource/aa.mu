@@ -577,23 +577,6 @@ Text vdriver_info
 "Storage bytes available ![9]"
 }
 
-Text browse_info
-{
-"![1]\n"
-"![2] frames in ![3] bytes\n"
-"Average frame size ![4]\n"
-"Speed ![5] jiffies/frame\n"
-"Resolution ![6] x ![7]",
-}
-
-Text browse_cel_info
-{
-"![1]\n"
-"(Animator 1.0 uncompressed cel)\n"
-"1 frame in ![2] bytes\n"
-"Resolution ![3] x ![4]",
-}
-
 Text about
 {
 "Animator Pro\n"
@@ -925,23 +908,6 @@ fullsz "Fullsize"
 scale "SCALE"
 // texts, first char is 'T'
 Tzwin_title "![1] times ZOOM"
-}
-
-NameString browse_panel
-{
-cel_title "Browse Cels" "\nq"
-fli_title "Browse Flics" "\nq"
-load "Load" "\nl"
-dir "Dir"
-drive "Drive"
-ok "Ok" "\n\r"
-cancel "Cancel"
-del "Delete" "\nd"
-info "Info" "\ni"
-play "Play" "\np"
-
-// Texts Note first char is 'T'
-Tcant_read "Can't Read!"
 }
 
 NameString cel_panel
@@ -1801,10 +1767,6 @@ alt_alloc "Can't allocate Swap screen."
 auto_apply "Auto apply failure."
 auto_tflx "Error reading temporary file \"![1]\"."
 auto_tflx2 "Error in temporary file \"![1]\"."
-bro_info "Can't get info for flic \"![1]\"."
-bro_menu "Error in browse menu."
-bro_stamp "Can't make postage stamp for flic:\n   ![1]"
-bro_view "Can't view flic \"![1]\"."
 cant_cpack "Can't Squeeze colors"
 cant_create "Can't create \"![1]\"."
 cant_delete "Can't delete \"![1]\"."

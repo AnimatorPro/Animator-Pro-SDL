@@ -27,7 +27,6 @@ set(FPARSE_SRC_FILES
 	fppfxlen.c
 	fpremnam.c
 	fpsetnam.c
-	fpspltcp.c
 	fpspltpa.c
 	fpsuffin.c
 	fpsuffix.c

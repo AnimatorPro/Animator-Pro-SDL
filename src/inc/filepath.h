@@ -173,7 +173,6 @@ sample usage:
 	Errcode fnsplit(char* path, char* device, char* dir, char* file, char* suffix);
 	Errcode split_path(char* p1, char* device, char* dir);
 	Errcode dice_file_name(char* path, char* device, char* dir, char* file, char* suffix);
-	Errcode split_copy_path(char* path, char* drawer, char* name);
 	int pj_inc_filename(char* path);
 
 	extern int _fp_get_path_devlen(const char* path);

@@ -10,17 +10,6 @@
 
 static int clip_scroll(Name_scroller* scroll, int newtop);
 
-void get_scroll_cel_pos(Name_scroller* s, int ix, Short_xy* pos)
-
-/* returns pixel position of scroller cel relative to the window scroller
- * is drawn on */
-{
-	Button* b = s->list_sel;
-
-	pos->x = GET_CEL_X(s, ix) + b->x + s->xoset;
-	pos->y = GET_CEL_Y(s, ix) + b->y + s->yoset;
-}
-
 static void scroll_make_clip(Name_scroller* scroll, Clipbox* cbox)
 
 /* make clipbos to represent scroller list_sel button drawing area */
@@ -563,17 +552,6 @@ void feel_scrollbar(Button* b, bool realtime)
 void rt_feel_scrollbar(Button* b)
 {
 	feel_scrollbar(b, true);
-}
-
-void slow_feel_scrollbar(Button* b)
-{
-	feel_scrollbar(b, false);
-}
-
-void redraw_scroller(Name_scroller* scr)
-{
-	draw_buttontop(scr->list_sel);
-	draw_buttontop(scr->scroll_sel);
 }
 
 /******* stuff for name scroller where entries are strings ******/

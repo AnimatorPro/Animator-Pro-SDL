@@ -18,7 +18,6 @@
 +fpnmerge.obj
 +fparsdev.obj
 +fparsdir.obj
-+fpspltcp.obj
 +fpnsplit.obj
 +fpspltpa.obj
 +fpincnam.obj

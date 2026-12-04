@@ -1225,3 +1225,8 @@ if (TARGET vpcore)
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(test_shelf_rules PROPERTIES TIMEOUT 60)
 endif()
+
+# The old browse screen is gone; nothing under src/ may name its symbols.
+add_test(NAME no_reference_to_removed_browser_symbols
+	COMMAND ${CMAKE_COMMAND} -DSRC_DIR=${CMAKE_SOURCE_DIR}/src
+		-P ${CMAKE_CURRENT_SOURCE_DIR}/no_removed_browser_symbols.cmake)
