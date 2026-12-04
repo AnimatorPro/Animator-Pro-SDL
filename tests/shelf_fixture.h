@@ -1,6 +1,6 @@
 /* shelf_fixture.h - a folder tree of real flics and cels for shelf tests.
  *
- * shelf_fixture_make() builds <undo_fixture_dir()>/shelf after
+ * shelf_fixture_make() builds <undo_fixture_dir()>/media/shelf after
  * undo_fixture_init(): small flics of several frames at a few sizes, Animator
  * cels, a hidden flic, a text file, and subfolders, with names that are long,
  * have spaces and brackets, or are UTF-8.  shelf_fixture_remove() deletes the
@@ -27,6 +27,10 @@
 #include <stdbool.h>
 
 #include "jimk.h"
+
+/* The folder holding the tree, so a screen showing the folder above the
+ * root shows the same name in every run. */
+#define SHELF_FIXTURE_PARENT "media"
 
 /* Relative path (two folders, more than 66 characters) of the deep folder. */
 #define SHELF_FIXTURE_LONG_DIR                                                                   \

@@ -192,7 +192,12 @@ Errcode shelf_fixture_make(void)
 	if (undo_fixture_dir()[0] == '\0') {
 		return Err_bad_input;
 	}
-	snprintf(root, sizeof(root), "%s/shelf", undo_fixture_dir());
+	snprintf(root, sizeof(root), "%s/" SHELF_FIXTURE_PARENT, undo_fixture_dir());
+	if (!pj_folder_exists(root) && pj_make_dir(root) < Success) {
+		root[0] = '\0';
+		return Err_create;
+	}
+	snprintf(root, sizeof(root), "%s/" SHELF_FIXTURE_PARENT "/shelf", undo_fixture_dir());
 	if (pj_make_dir(root) < Success) {
 		root[0] = '\0';
 		return Err_create;
@@ -250,5 +255,8 @@ void shelf_fixture_remove(void)
 		remove_entries(root);
 		rmdir(root);
 	}
+	/* and the folder holding it */
+	*strrchr(root, '/') = '\0';
+	rmdir(root);
 	root[0] = '\0';
 }

@@ -1,0 +1,59 @@
+/* shelf_screen.h - the Media Shelf screen: a modal full-screen browser of
+ * one folder's subfolders, flics and cels.
+ *
+ * The screen is laid out at 320x200 (the mockup's coordinates) and scaled
+ * by a whole-screen scale to the screen size, built from Buttons and shown
+ * through the menu window machinery.  While it is open the UI table holds
+ * the 6x6x6 colour cube and the shelf's own colours (mc_set_ui_base); the
+ * picture palette and the picture are never touched.
+ */
+#ifndef SHELF_SCREEN_H
+#define SHELF_SCREEN_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "shelf.h"
+
+/* UI table entries the shelf draws with, besides the cube (0-215) and the
+ * menu colours. */
+#define SHELF_C_TILE 216  /* tile and preview background */
+#define SHELF_C_FOLDER 217 /* folder icon */
+#define SHELF_C_FOLDER_LINE 218
+
+/* Open the shelf at folder, browsing for kind (SHELF_KIND_FLIC or
+ * SHELF_KIND_CEL).  Returns Success with the chosen file's full path in
+ * chosen (size bytes), or Err_abort (chosen untouched) when the user
+ * cancels.  A folder that cannot be read shows a message in the grid. */
+Errcode shelf_open(const char* folder, Shelf_kind kind, char* chosen, size_t size);
+
+/* The UI table the shelf presents entries 0-249 from: the 6x6x6 cube in
+ * 0-215 (red major, levels 0, 42, 85, 128, 170, 213), the shelf colours,
+ * black elsewhere.  XRGB. */
+void shelf_ui_base(uint32_t out[256]);
+
+/* A file size as the strip shows it: "512B", "12KB", "1.2MB", "3.4GB". */
+void shelf_format_size(char* dst, size_t dst_size, int64_t size);
+
+/* A modification time as the strip shows it, against now (both seconds
+ * since 1970, shown in local time): "TODAY 09:41", "YESTERDAY 18:02", or
+ * "3 NOV 2026".  "" for a time of 0. */
+void shelf_format_time(char* dst, size_t dst_size, int64_t mtime, int64_t now);
+
+/* The two detail lines under the full name for entry e:
+ *   "24 FRAMES  640X400  70MS"  (no speed for a still; "FOLDER", "CAN'T READ")
+ *   "1.2MB  MODIFIED TODAY 09:41" */
+void shelf_detail_lines(const Shelf_entry* e, int64_t now, char* line1, char* line2,
+						size_t size);
+
+/* Text as the shelf draws it: the menu fonts are 8-bit with no UTF-8, so
+ * each UTF-8 character becomes one character, an accented Latin letter its
+ * base letter ("caf\xC3\xA9" -> "cafe") and anything else '?'.  dst may be
+ * src. */
+void shelf_display_text(char* dst, size_t dst_size, const char* src);
+
+/* For tests: the time the strip compares modification times with (0: the
+ * clock). */
+void shelf_screen_set_clock(int64_t now);
+
+#endif
