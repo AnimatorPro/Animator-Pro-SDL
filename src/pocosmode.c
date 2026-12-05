@@ -375,8 +375,8 @@ static int po_mode_paint_refused(void)
 /*****************************************************************************
  * Boolean Qsize(int *width, int *height, int min, int max, char *title)
  *	A width and height, each min .. max, from a panel like the flic format
- *	menu (number fields with sliders, 256, 512 and 1024 square presets that
- *	fall within min .. max, OK and Cancel).  *width and *height are the
+ *	menu (256, 512 and 1024 square presets that fall within min .. max,
+ *	number fields with sliders, Set Size and Cancel).  *width and *height are the
  *	starting values and receive the answer.  FALSE if cancelled.
  ****************************************************************************/
 static int po_qsize(int* width, int* height, int min, int max, char* title)

@@ -1,6 +1,6 @@
 /* test_qsize_menu.c - the width and height panel behind Qsize
  * (src/qsizemenu.c), driven through its real input loop with scripted mouse
- * clicks (script_input.h): the presets, OK, Cancel, the min .. max range,
+ * clicks (script_input.h): the presets, Set Size, Cancel, the min .. max range,
  * and the flic format menu it is modelled on still working on its own. */
 
 #include <stdio.h>
@@ -18,16 +18,20 @@
 
 /* Centres of the panel's buttons, which sits at the top of the 320 x 200
  * screen (qsizemenu.c). */
-#define SMALL_X 276
+#define SMALL_X 43
 #define SMALL_Y 19
-#define MEDIUM_X 276
+#define MEDIUM_X 43
 #define MEDIUM_Y 32
-#define LARGE_X 162
+#define LARGE_X 43
 #define LARGE_Y 48
-#define OK_X 46
+#define OK_X 143
 #define OK_Y 48
-#define CANCEL_X 276
+#define CANCEL_X 258
 #define CANCEL_Y 48
+
+/* The flic format menu's Cancel. */
+#define FLIC_CANCEL_X 276
+#define FLIC_CANCEL_Y 48
 
 /* A left click at x,y: move there, press, hold, release, rest. */
 #define CLICK(x, y)                                                                         \
@@ -105,8 +109,7 @@ MU_TEST(the_size_is_held_to_min_and_max)
 
 MU_TEST(the_flic_format_menu_still_works)
 {
-	/* its Cancel is where the qsize panel's is */
-	static const Input_step steps[] = {CLICK(CANCEL_X, CANCEL_Y)};
+	static const Input_step steps[] = {CLICK(FLIC_CANCEL_X, FLIC_CANCEL_Y)};
 	Rectangle r;
 
 	mu_check(undo_fixture_init_size(1, 320, 200) >= Success);

@@ -595,9 +595,9 @@ int     ModePaintRefused(void);
  *      mode_click. */
 Boolean Qsize(int *width, int *height, int min, int max, char *title);
 /*  Qsize asks for a width and a height, each min .. max (1 .. 32767), on a
- *  panel like the flic format menu: Width and Height number fields with
- *  sliders, 256 X 256, 512 X 512 and 1024 X 1024 presets (those that fall
- *  within min .. max), OK and Cancel.  title replaces the panel's title
+ *  panel like the flic format menu: 256 X 256, 512 X 512 and 1024 X 1024
+ *  presets stacked on the left (those that fall within min .. max), Width
+ *  and Height number fields with sliders, Set Size and Cancel.  title replaces the panel's title
  *  when not empty.  *width and *height are the starting values, clamped
  *  to min .. max, and receive the answer.  FALSE if cancelled, leaving
  *  them as they were. */

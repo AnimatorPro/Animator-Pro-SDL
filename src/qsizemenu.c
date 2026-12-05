@@ -1,6 +1,6 @@
 /* qsizemenu.c - a width and height requester in the style of the flic
- * format menu: number fields with sliders, three preset sizes, OK and
- * Cancel.  Scripts reach it as Qsize (pocosmode.c). */
+ * format menu: three preset sizes stacked on the left, number fields with
+ * sliders beside them, Set Size and Cancel.  Scripts reach it as Qsize (pocosmode.c). */
 
 #include "jimk.h"
 #include "errcodes.h"
@@ -56,20 +56,20 @@ static void set_preset(Button* b)
 
 static Button qs_wslider_sel, qs_hslider_sel;
 
-static Button qs_ok_sel = MB_INIT1(NONEXT, NOCHILD, 82, 11, 5, 43, /* w,h,x,y */
-								   NODATA,                         /* "OK" */
+static Button qs_ok_sel = MB_INIT1(NONEXT, NOCHILD, 113, 11, 87, 43, /* w,h,x,y */
+								   NODATA,                           /* "Set Size" */
 								   dcorner_text, mb_gclose_ok, NOOPT, NOGROUP, 0, NOKEY, 0);
-static Button qs_large_sel = MB_INIT1(&qs_ok_sel, NOCHILD, 143, 11, 91, 43, /* w,h,x,y */
-									  NODATA,                               /* "![1] X ![2]" */
+static Button qs_large_sel = MB_INIT1(&qs_ok_sel, NOCHILD, 77, 11, 5, 43, /* w,h,x,y */
+									  NODATA,                             /* "![1] X ![2]" */
 									  see_preset, set_preset, NOOPT, NOGROUP, 1024, NOKEY, 0);
-static Button qs_cancel_sel = MB_INIT1(&qs_large_sel, NOCHILD, 77, 11, 238, 43, /* w,h,x,y */
-									   NODATA,                                  /* "Cancel" */
+static Button qs_cancel_sel = MB_INIT1(&qs_large_sel, NOCHILD, 113, 11, 202, 43, /* w,h,x,y */
+									   NODATA,                                   /* "Cancel" */
 									   dcorner_text, mb_gclose_cancel, NOOPT, NOGROUP, 0, NOKEY, 0);
-static Button qs_medium_sel = MB_INIT1(&qs_cancel_sel, NOCHILD, 77, 11, 238, 27, /* w,h,x,y */
-									   NODATA,                                   /* "![1] X ![2]" */
+static Button qs_medium_sel = MB_INIT1(&qs_cancel_sel, NOCHILD, 77, 11, 5, 27, /* w,h,x,y */
+									   NODATA,                                 /* "![1] X ![2]" */
 									   see_preset, set_preset, NOOPT, NOGROUP, 512, NOKEY, 0);
-static Button qs_small_sel = MB_INIT1(&qs_medium_sel, NOCHILD, 77, 11, 238, 14, /* w,h,x,y */
-									  NODATA,                                   /* "![1] X ![2]" */
+static Button qs_small_sel = MB_INIT1(&qs_medium_sel, NOCHILD, 77, 11, 5, 14, /* w,h,x,y */
+									  NODATA,                                 /* "![1] X ![2]" */
 									  see_preset, set_preset, NOOPT, NOGROUP, 256, NOKEY, 0);
 
 static void update_slgroup(void* dat, Button* b)
@@ -100,23 +100,23 @@ static void feel_numq_dim(Button* b)
 static Numq qs_wnumq = NUMQ_INIT(&qsize.width);
 static Numq qs_hnumq = NUMQ_INIT(&qsize.height);
 
-static Button qs_height_lab = MB_INIT1(NONEXT, NOCHILD, 42, 11, 3, 27, /* w,h,x,y */
-									   NODATA,                         /* "Height" */
+static Button qs_height_lab = MB_INIT1(NONEXT, NOCHILD, 42, 11, 87, 27, /* w,h,x,y */
+									   NODATA,                          /* "Height" */
 									   black_label, NOFEEL, NOOPT, &qs_hslider_sel, 0, NOKEY, 0);
 static Button qs_height_sel =
-	MB_INIT1(&qs_small_sel, &qs_height_lab, 42, 11, 45, 27, /* w,h,x,y */
+	MB_INIT1(&qs_small_sel, &qs_height_lab, 42, 11, 129, 27, /* w,h,x,y */
 			 &qs_hnumq, see_numq, feel_numq_dim, NOOPT, NOGROUP, 0, NOKEY, 0);
 static Button qs_hslider_sel =
-	MB_INIT1(&qs_height_sel, NOCHILD, 143, 11, 91, 27, /* w,h,x,y */
+	MB_INIT1(&qs_height_sel, NOCHILD, 140, 11, 175, 27, /* w,h,x,y */
 			 &qs_hslider, see_qslider, feel_qslider, NOOPT, &qs_height_sel, 0, NOKEY, 0);
-static Button qs_width_lab = MB_INIT1(NONEXT, NOCHILD, 42, 11, 3, 14, /* w,h,x,y */
-									  NODATA,                         /* "Width" */
+static Button qs_width_lab = MB_INIT1(NONEXT, NOCHILD, 42, 11, 87, 14, /* w,h,x,y */
+									  NODATA,                          /* "Width" */
 									  black_label, NOFEEL, NOOPT, &qs_wslider_sel, 0, NOKEY, 0);
 static Button qs_width_sel =
-	MB_INIT1(&qs_hslider_sel, &qs_width_lab, 42, 11, 45, 14, /* w,h,x,y */
+	MB_INIT1(&qs_hslider_sel, &qs_width_lab, 42, 11, 129, 14, /* w,h,x,y */
 			 &qs_wnumq, see_numq, feel_numq_dim, NOOPT, &qs_height_sel, 0, '\t', 0);
 static Button qs_wslider_sel =
-	MB_INIT1(&qs_width_sel, NOCHILD, 143, 11, 91, 14, /* w,h,x,y */
+	MB_INIT1(&qs_width_sel, NOCHILD, 140, 11, 175, 14, /* w,h,x,y */
 			 &qs_wslider, see_qslider, feel_qslider, NOOPT, &qs_width_sel, 0, NOKEY, 0);
 static Button qs_title_sel =
 	MB_INIT1(&qs_wslider_sel, NOCHILD, 320, 10, 0, 0, /* w,h,x,y */

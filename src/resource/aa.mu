@@ -1008,7 +1008,7 @@ wid "Width"
 NameString qsize_panel
 {
 title "Size"
-ok "OK\n\r"
+ok "Set Size\n\r"
 cancel "Cancel"
 small "![1] X ![2]"
 medium "![1] X ![2]"
