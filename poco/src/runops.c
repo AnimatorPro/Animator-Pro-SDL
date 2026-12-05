@@ -1603,8 +1603,11 @@ PO_STEP_HANDLER po_step_ptr_math(PoRunState* st, int op)
 			st->acc->ret.ppt.pt = st->stack->ppt.pt;
 			st->stack = OPTR(st->stack, sizeof(st->stack->ppt));
 			st->acc->ret.l = (char*)st->stack->ppt.pt - (char*)st->acc->ret.ppt.pt;
-			st->stack = OPTR(st->stack, sizeof(st->stack->ppt) - sizeof(long));
-			st->stack->l = st->acc->ret.l / st->ip->inty; /* scale result */
+			/* The compiler types the difference as int: leave an int on the
+			 * stack, not a long, or a following pointer add reads it from the
+			 * wrong slot. */
+			st->stack = OPTR(st->stack, sizeof(st->stack->ppt) - sizeof(st->stack->inty));
+			st->stack->inty = (int)(st->acc->ret.l / st->ip->inty); /* scale result */
 			st->ip = OPTR(st->ip, sizeof(st->ip->inty));
 			return PO_STEP_NEXT;
 	}

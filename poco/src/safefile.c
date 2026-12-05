@@ -344,7 +344,7 @@ static int* po_get_errno_pointer(void)
  * memory functions...
  ****************************************************************************/
 typedef struct mem_node {
-	RNODE_FIELDS;
+	RNODE_FIELDS
 	long size;
 } Mem_node;
 

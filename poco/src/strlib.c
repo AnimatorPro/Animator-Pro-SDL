@@ -22,7 +22,7 @@
 #define builtin_err (*poco_vm_builtin_error(vm))
 
 /*****************************************************************************/
-static char* strlwr(char* s)
+static char* lower_string(char* s)
 {
 	for (char* p = s; *p; p++) {
 		*p = tolower(*p);
@@ -30,7 +30,7 @@ static char* strlwr(char* s)
 	return s;
 }
 
-static char* strupr(char* s)
+static char* upper_string(char* s)
 {
 	for (char* p = s; *p; p++) {
 		*p = toupper(*p);
@@ -347,7 +347,7 @@ static char* po_strlwr(char* d, PocoVm* vm)
 	if (d == NULL) {
 		builtin_err = Err_null_ref;
 	} else {
-		strlwr(d);
+		lower_string(d);
 	}
 	return (d);
 }
@@ -360,7 +360,7 @@ static char* po_strupr(char* d, PocoVm* vm)
 	if (d == NULL) {
 		builtin_err = Err_null_ref;
 	} else {
-		strupr(d);
+		upper_string(d);
 	}
 	return (d);
 }

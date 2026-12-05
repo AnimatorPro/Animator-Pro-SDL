@@ -43,6 +43,8 @@ if(NOT debug_result EQUAL 0)
         "stdout:\n${debug_output}\nstderr:\n${debug_error}")
 endif()
 set(debug_combined "${debug_output}\n${debug_error}")
+# Windows prints its paths with backslashes.
+string(REPLACE "\\" "/" debug_combined "${debug_combined}")
 foreach(expected IN ITEMS
         "Stopped at ${main_copy}:"
         "Stopped at ${library_copy}:"
@@ -69,6 +71,8 @@ if(mismatch_result EQUAL 0)
     message(FATAL_ERROR "modified second source was accepted by the debugger")
 endif()
 set(mismatch_combined "${mismatch_output}\n${mismatch_error}")
+# Windows prints its paths with backslashes.
+string(REPLACE "\\" "/" mismatch_combined "${mismatch_combined}")
 string(FIND "${mismatch_combined}" "source hash mismatch" mismatch_found)
 string(FIND "${mismatch_combined}" "${library_copy}" library_found)
 if(mismatch_found EQUAL -1 OR library_found EQUAL -1)

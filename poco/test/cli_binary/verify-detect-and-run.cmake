@@ -88,8 +88,8 @@ endif()
 
 # A complete magic match is authoritative even when the rest of the image is
 # absent.  This must be diagnosed as a truncated binary, not compiled as text.
-set(magic "POCOBC\r\n")
-file(WRITE "${truncated}" "${magic}")
+# Not file(WRITE): on Windows it writes "\r\n" as "\r\r\n".
+file(CONFIGURE OUTPUT "${truncated}" CONTENT "POCOBC\n" NEWLINE_STYLE CRLF)
 execute_process(
     COMMAND "${POCO_EXECUTABLE}" "${truncated}"
     RESULT_VARIABLE truncated_result
@@ -122,7 +122,7 @@ endif()
 # Validation checks the strict format version immediately after the complete
 # magic and fixed header extent, before interpreting the remaining layout.
 string(REPEAT "X" 112 version_tail)
-file(WRITE "${version_mismatch}" "${magic}${version_tail}")
+file(CONFIGURE OUTPUT "${version_mismatch}" CONTENT "POCOBC\n${version_tail}" NEWLINE_STYLE CRLF)
 execute_process(
     COMMAND "${POCO_EXECUTABLE}" "${version_mismatch}"
     RESULT_VARIABLE version_result

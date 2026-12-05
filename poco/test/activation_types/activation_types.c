@@ -3,8 +3,15 @@
 /* C99-compatible compile-time assertions.  The Poco target deliberately uses
  * GNU extensions, so typeof gives this structural check the exact declared
  * field type instead of accepting C's mutable-to-const pointer conversion. */
+#if defined(__GNUC__) || defined(__clang__)
 #define POCO_TYPE_IS(expression, expected_type) \
 	__builtin_types_compatible_p(__typeof__(expression), expected_type)
+#else
+/* MSVC has neither; C11's _Generic tells the same types apart here (no field
+ * checked is an array, and a field's own qualifiers are not what is tested). */
+#define POCO_TYPE_IS(expression, expected_type) \
+	_Generic((expression), expected_type: 1, default: 0)
+#endif
 #define POCO_STATIC_ASSERT(name, condition) \
 	typedef char poco_static_assert_##name[(condition) ? 1 : -1]
 

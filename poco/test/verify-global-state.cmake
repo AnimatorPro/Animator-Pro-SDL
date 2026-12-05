@@ -19,9 +19,13 @@ if(NOT EXISTS "${POCO_CORE_LIBRARY}")
     message(FATAL_ERROR "Missing poco core library: ${POCO_CORE_LIBRARY}")
 endif()
 
-find_program(NM_EXECUTABLE nm)
-if(NOT NM_EXECUTABLE)
-    message(FATAL_ERROR "nm not found; it is required to audit poco's mutable globals")
+if(APPLE)
+    find_program(SYMBOL_TOOL nm)
+else()
+    find_program(SYMBOL_TOOL objdump)
+endif()
+if(NOT SYMBOL_TOOL)
+    message(FATAL_ERROR "nm (macOS) or objdump (elsewhere) is required to audit poco's mutable globals")
 endif()
 
 # Documented residual mutable globals.  Each entry is explained in
@@ -50,25 +54,37 @@ if(APPLE)
     # const table holding pointers (__DATA,__const - read-only after the
     # dynamic linker finishes) from real mutable data (__DATA,__data).  Plain
     # 'nm' reports both as 'S'/'D'.
-    set(NM_ARGS -m)
-    set(WRITABLE_PATTERN "^\\(__DATA,__(data|bss|common)\\) [^ ]+ (.+)$")
+    set(SYMBOL_ARGS -m)
+    set(WRITABLE_PATTERN "^[0-9a-fA-F]+ \\(__DATA,__(data|bss|common)\\) [^ ]+ (.+)$")
     set(SYMBOL_MATCH_INDEX 2)
 else()
-    # GNU nm: d/D .data, b/B .bss, c/C common.  Read-only data is r/R, so it
-    # is excluded without needing section names.
-    set(NM_ARGS "")
-    set(WRITABLE_PATTERN "^[dDbBcC] (.+)$")
-    set(SYMBOL_MATCH_INDEX 1)
+    # ELF, from 'objdump -t': GNU nm shows a const table of pointers
+    # (.data.rel.ro) as 'd', like real data, so the section names are read
+    # instead.  .data, .data.rel, .data.rel.local, .bss and common are
+    # writable; .rodata, .data.rel.ro and the thread-local .tdata/.tbss are
+    # not counted, as on macOS.
+    set(SYMBOL_ARGS -t)
+    set(WRITABLE_PATTERN
+        "^[0-9a-fA-F]+ ......O (\\.data|\\.data\\.rel|\\.data\\.rel\\.local|\\.bss|\\*COM\\*)\t[0-9a-fA-F]+ +(.+)$")
+    set(SYMBOL_MATCH_INDEX 2)
+    # GCC names a function's static 'name.N', not clang's 'function.name',
+    # so the documented residue is matched by the static's own name, each
+    # entry standing for one symbol.
+    set(KNOWN_BY_NAME "")
+    foreach(KNOWN IN LISTS POCO_KNOWN_MUTABLE)
+        string(REGEX REPLACE "^.*\\." "" KNOWN_NAME "${KNOWN}")
+        list(APPEND KNOWN_BY_NAME "${KNOWN_NAME}")
+    endforeach()
 endif()
 
 execute_process(
-    COMMAND "${NM_EXECUTABLE}" ${NM_ARGS} "${POCO_CORE_LIBRARY}"
+    COMMAND "${SYMBOL_TOOL}" ${SYMBOL_ARGS} "${POCO_CORE_LIBRARY}"
     OUTPUT_VARIABLE NM_OUTPUT
     ERROR_VARIABLE NM_ERROR
     RESULT_VARIABLE NM_RESULT
 )
 if(NOT NM_RESULT EQUAL 0)
-    message(FATAL_ERROR "nm ${POCO_CORE_LIBRARY} failed (${NM_RESULT}): ${NM_ERROR}")
+    message(FATAL_ERROR "${SYMBOL_TOOL} ${POCO_CORE_LIBRARY} failed (${NM_RESULT}): ${NM_ERROR}")
 endif()
 
 string(REPLACE "\n" ";" NM_LINES "${NM_OUTPUT}")
@@ -76,19 +92,18 @@ string(REPLACE "\n" ";" NM_LINES "${NM_OUTPUT}")
 set(WRITABLE_SEEN "")
 set(UNEXPECTED "")
 foreach(NM_LINE IN LISTS NM_LINES)
-    # Drop the address column; undefined symbols have none.
-    string(REGEX REPLACE "^[0-9a-fA-F]+ +" "" NM_LINE "${NM_LINE}")
+    # The address column is part of the pattern: a REGEX REPLACE of it would
+    # strip the hex-digit type letters (d, b, c) after it as well, since CMake
+    # re-anchors ^ at each match.
     if(NOT NM_LINE MATCHES "${WRITABLE_PATTERN}")
         continue()
     endif()
-    if(SYMBOL_MATCH_INDEX EQUAL 2)
-        set(SYMBOL "${CMAKE_MATCH_2}")
-    else()
-        set(SYMBOL "${CMAKE_MATCH_1}")
-    endif()
+    set(SYMBOL "${CMAKE_MATCH_${SYMBOL_MATCH_INDEX}}")
     string(STRIP "${SYMBOL}" SYMBOL)
     # Mach-O prefixes C identifiers with an underscore; ELF does not.
-    string(REGEX REPLACE "^_" "" SYMBOL "${SYMBOL}")
+    if(APPLE)
+        string(REGEX REPLACE "^_" "" SYMBOL "${SYMBOL}")
+    endif()
     # Assembler-local labels, not program objects.
     if(SYMBOL MATCHES "^ltmp[0-9]+$")
         continue()
@@ -105,7 +120,13 @@ foreach(NM_LINE IN LISTS NM_LINES)
             "compiler supports it).")
     endif()
     list(APPEND WRITABLE_SEEN "${SYMBOL}")
-    if(SYMBOL IN_LIST POCO_KNOWN_MUTABLE)
+    if(APPLE)
+        if(SYMBOL IN_LIST POCO_KNOWN_MUTABLE)
+            continue()
+        endif()
+    elseif(SYMBOL MATCHES "^(.+)\\.[0-9]+$" AND CMAKE_MATCH_1 IN_LIST KNOWN_BY_NAME)
+        list(FIND KNOWN_BY_NAME "${CMAKE_MATCH_1}" KNOWN_AT)
+        list(REMOVE_AT KNOWN_BY_NAME ${KNOWN_AT})
         continue()
     endif()
     list(APPEND UNEXPECTED "${SYMBOL}")
@@ -114,7 +135,7 @@ endforeach()
 if(NOT WRITABLE_SEEN)
     message(FATAL_ERROR
         "The symbol scan matched nothing at all in ${POCO_CORE_LIBRARY}. "
-        "Either nm's output format changed or the wrong file was passed; "
+        "Either ${SYMBOL_TOOL}'s output format changed or the wrong file was passed; "
         "either way the test is vacuous and must not be reported as passing.")
 endif()
 

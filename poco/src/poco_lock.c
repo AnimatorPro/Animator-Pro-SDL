@@ -8,7 +8,7 @@
 #include <stdlib.h>
 
 #ifdef _WIN32
-#include <windows.h>
+#include "poco_windows.h"
 typedef CRITICAL_SECTION Poco_lock;
 #else
 #include <pthread.h>

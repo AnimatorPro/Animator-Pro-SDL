@@ -6,6 +6,10 @@
  * Split out of poco.c.
  ******************************************************************************/
 
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE /* glibc declares strtod_l only here */
+#endif
+
 #include "poco_internal.h"
 #include "posymbol.h"
 #include "potokface.h"

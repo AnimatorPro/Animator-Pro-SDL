@@ -83,7 +83,8 @@ static void print_instruction(FILE* f, PoCodeIterStatus status, const PoCodeIns*
 			pp_code = (Popot*)code;
 			fprintf(f,
 					//						"\tmin %p max %p pt %p (%llu bytes)",
-					"\tpointer: %p (%lu bytes)", pp_code->pt, pp_code->max - pp_code->min);
+					"\tpointer: %p (%lu bytes)", pp_code->pt,
+					(unsigned long)((char*)pp_code->max - (char*)pp_code->min));
 			break;
 		case OEX_DOUBLE:
 			fprintf(f, "\t%f", ((double*)code)[0]);
