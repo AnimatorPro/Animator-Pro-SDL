@@ -23,11 +23,11 @@
 #define MEDIUM_X 43
 #define MEDIUM_Y 32
 #define LARGE_X 43
-#define LARGE_Y 48
+#define LARGE_Y 45
 #define OK_X 143
-#define OK_Y 48
+#define OK_Y 45
 #define CANCEL_X 258
-#define CANCEL_Y 48
+#define CANCEL_Y 45
 
 /* The flic format menu's Cancel. */
 #define FLIC_CANCEL_X 276

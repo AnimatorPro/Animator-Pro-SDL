@@ -56,13 +56,13 @@ static void set_preset(Button* b)
 
 static Button qs_wslider_sel, qs_hslider_sel;
 
-static Button qs_ok_sel = MB_INIT1(NONEXT, NOCHILD, 113, 11, 87, 43, /* w,h,x,y */
+static Button qs_ok_sel = MB_INIT1(NONEXT, NOCHILD, 113, 11, 87, 40, /* w,h,x,y */
 								   NODATA,                           /* "Set Size" */
 								   dcorner_text, mb_gclose_ok, NOOPT, NOGROUP, 0, NOKEY, 0);
-static Button qs_large_sel = MB_INIT1(&qs_ok_sel, NOCHILD, 77, 11, 5, 43, /* w,h,x,y */
+static Button qs_large_sel = MB_INIT1(&qs_ok_sel, NOCHILD, 77, 11, 5, 40, /* w,h,x,y */
 									  NODATA,                             /* "![1] X ![2]" */
 									  see_preset, set_preset, NOOPT, NOGROUP, 1024, NOKEY, 0);
-static Button qs_cancel_sel = MB_INIT1(&qs_large_sel, NOCHILD, 113, 11, 202, 43, /* w,h,x,y */
+static Button qs_cancel_sel = MB_INIT1(&qs_large_sel, NOCHILD, 113, 11, 202, 40, /* w,h,x,y */
 									   NODATA,                                   /* "Cancel" */
 									   dcorner_text, mb_gclose_cancel, NOOPT, NOGROUP, 0, NOKEY, 0);
 static Button qs_medium_sel = MB_INIT1(&qs_cancel_sel, NOCHILD, 77, 11, 5, 27, /* w,h,x,y */
@@ -124,7 +124,7 @@ static Button qs_title_sel =
 			 see_titlebar, feel_titlebar, NOOPT, &tbg_moveclose, 0, NOKEY, 0);
 
 static Menuhdr qsize_menu = {
-	{320, 60, 0, 0},
+	{320, 57, 0, 0},
 	QSIZE_MUID,                 /* id */
 	PANELMENU,                  /* type */
 	&qs_title_sel,              /* buttons */
