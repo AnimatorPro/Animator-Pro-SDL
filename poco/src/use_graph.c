@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 static PocoStatus poco_api_read_source_file(PocoVm* vm, const char* source_name, char** out_source,
 											size_t* out_source_length)
@@ -90,7 +91,10 @@ char* po_canonical_source_path(const char* path)
 	char resolved[PATH_SIZE];
 
 #ifdef _WIN32
-	if (_fullpath(resolved, path, sizeof(resolved)) == NULL) {
+	struct _stat64 info;
+
+	/* realpath() only names what exists; _fullpath() would name anything. */
+	if (_fullpath(resolved, path, sizeof(resolved)) == NULL || _stat64(resolved, &info) != 0) {
 		return NULL;
 	}
 #else

@@ -971,6 +971,18 @@ hgt "Height"
 wid "Width"
 }
 
+NameString qsize_panel
+{
+title "Size"
+ok "Set Size\n\r"
+cancel "Cancel"
+small "![1] X ![2]"
+medium "![1] X ![2]"
+large "![1] X ![2]"
+hgt "Height"
+wid "Width"
+}
+
 NameString driver_panel
 {
 title "\nq" // key only, text from outside

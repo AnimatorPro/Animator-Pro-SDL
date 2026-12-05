@@ -76,8 +76,8 @@ typedef enum poco_token_t {
 extern int atoi(const char* s);
 extern long atol(const char* s);
 extern double atof(const char* s);
-extern long htol(const char* s);
 #endif
+extern long htol(const char* s);
 
 extern char* po_chop_csym(char* line, char* word, int maxlen, char** wordnext);
 

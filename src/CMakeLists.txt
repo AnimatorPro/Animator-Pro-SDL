@@ -195,6 +195,7 @@ set(PJMAIN_SRC_FILES
 	selbrush.c
 	sep.c
 	shelf_store.c
+	qsizemenu.c
 	sizemenu.c
 	spiral.c
 	spline.c

@@ -88,6 +88,7 @@ enum muids {
 	COMPOS_MUID = 26,   /* composite menu */
 	SMODE_MUID = 27,    /* script mode panel menu */
 	SMODEP_MUID = 28,   /* script mode pulldown */
+	QSIZE_MUID = 29,    /* width and height requester (Qsize) */
 };
 
 /* pic file IO settings */

@@ -39,11 +39,12 @@ set(_lines
     "}"
 )
 # A backslash ending a list element would escape the list's ';'.
-list(JOIN _lines "\r\n" _text)
+list(JOIN _lines "\n" _text)
 string(REPLACE "@BS@" "\\" _text "${_text}")
 file(MAKE_DIRECTORY "${WORK_DIR}")
 set(_script "${WORK_DIR}/crlf_continuation.poc")
-file(WRITE "${_script}" "${_text}\r\n")
+# Not file(WRITE): on Windows it writes "\r\n" as "\r\r\n".
+file(CONFIGURE OUTPUT "${_script}" CONTENT "${_text}\n" @ONLY NEWLINE_STYLE CRLF)
 
 execute_process(
     COMMAND "${POCO_EXECUTABLE}" "${_script}"

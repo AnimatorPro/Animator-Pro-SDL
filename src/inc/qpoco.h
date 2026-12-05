@@ -31,7 +31,9 @@ Errcode quse_poco();
  * cancelled), Qquestion's 1 yes / 0 no, Qfile's, Qstring's and Qnumber's 1 chosen /
  * 0 cancelled, Qmenu's choice (1 up, 0 cancelled), Qlist's item plus 1
  * and Qcolor's colour plus 1 (0 cancelled); for Qtext any answer closes
- * it.  A Qnumber answer outside min .. max is clamped. */
+ * it.  A Qnumber answer outside min .. max is clamped.  PO_REQ_SIZE is
+ * Qsize: number is the width and number2 the height (min .. max each), the
+ * answers go there and are clamped; 1 chosen, 0 cancelled. */
 enum {
 	PO_REQ_TEXT,
 	PO_REQ_CHOICE,
@@ -41,8 +43,10 @@ enum {
 	PO_REQ_LIST,
 	PO_REQ_COLOR,
 	PO_REQ_NUMBER,
-	PO_REQ_STRING
+	PO_REQ_STRING,
+	PO_REQ_SIZE
 };
+
 typedef struct po_request {
 	int kind;
 	const char* text;
@@ -52,9 +56,14 @@ typedef struct po_request {
 	int path_size;
 	int* number;
 	int min, max;
+	int* number2;
 } Po_request;
+
 typedef int (*Po_requester_hook)(const Po_request* req, void* data);
 void po_set_requester_hook(Po_requester_hook hook, void* data);
+/* The hook's answer to req, or -1 when there is no hook or it asks for the
+ * requester as usual. */
+int po_requester_hook_answer(Po_request* req);
 
 /* from qpocoed.c */
 bool qedit_poco(long line, int cpos);

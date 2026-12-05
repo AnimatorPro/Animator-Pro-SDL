@@ -33,7 +33,10 @@ main()
 	check((ineg ? 1 : 2) == 1, "int -1 is true");
 	check((l0 ? 1 : 2) == 2, "long 0 is false");
 	check((lhigh ? 1 : 2) == 1, "long 65536 is true");
-	check((lhigh * lhigh ? 1 : 2) == 1, "long with only high bits is true");
+	/* a long wider than an int: one with nothing in an int's bits (on Windows
+	 * long is 32 bits, and 65536 * 65536 is 0 there, as in C) */
+	if (sizeof(long) > sizeof(int))
+		check((lhigh * lhigh ? 1 : 2) == 1, "long with only high bits is true");
 	check((d0 ? 1 : 2) == 2, "double 0.0 is false");
 	check((dhalf ? 1 : 2) == 1, "double 0.5 is true");
 	check((dneg ? 1 : 2) == 1, "double -0.25 is true");

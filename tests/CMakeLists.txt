@@ -218,6 +218,30 @@ if (TARGET vpcore)
 endif()
 
 ###############################################################################
+# The width and height panel behind Qsize (qsizemenu.c), driven by scripted
+# clicks; the flic format menu beside it.
+###############################################################################
+if (TARGET vpcore)
+	add_executable(test_qsize_menu
+		test_qsize_menu.c
+		script_input.c
+		undo_fixture.c
+	)
+	target_include_directories(test_qsize_menu PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_compile_definitions(test_qsize_menu PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_qsize_menu PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_qsize_menu PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_qsize_menu COMMAND test_qsize_menu
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_qsize_menu PROPERTIES TIMEOUT 60)
+endif()
+
+###############################################################################
 # Tagged screen and window backing store, with class scopes: which class the
 # window library writes, and how classes move with windows.
 ###############################################################################

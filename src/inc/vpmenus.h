@@ -44,6 +44,9 @@ extern Errcode go_quick_menu(void);
 
 /* sizemenu.c */
 extern Errcode go_format_menu(struct rectangle* outsize);
+/* Width and height between min and max, from the qsize panel; title replaces
+ * its title when not empty.  Err_abort if cancelled. */
+extern Errcode go_qsize_menu(SHORT* width, SHORT* height, SHORT min, SHORT max, char* title);
 
 /* vpaint.c */
 extern void qload(void);

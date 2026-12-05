@@ -204,15 +204,17 @@ static bool ends_with(const char* s, const char* tail)
 typedef struct {
 	int kind;
 	int answer;
-	char path[1024]; /* for PO_REQ_FILE and PO_REQ_STRING */
+	char path[1024];   /* for PO_REQ_FILE and PO_REQ_STRING */
+	int width, height; /* for PO_REQ_SIZE */
 } Answer;
 
 static Answer answers[16];
 static int answer_count;
 static int answer_ix;
-static char asked[16384]; /* "<kind>: <text>\n" per request */
-static int asked_n[PO_REQ_STRING + 1]; /* requests of each kind */
-static int unexpected;    /* requests with no answer left, or of another kind */
+static char asked[16384];            /* "<kind>: <text>\n" per request */
+static int asked_n[PO_REQ_SIZE + 1]; /* requests of each kind */
+static int size_asked[4];            /* the last PO_REQ_SIZE: width, height, min, max */
+static int unexpected;               /* requests with no answer left, or of another kind */
 static char choice_buttons[256];
 
 static void expect(int kind, int answer, const char* path)
@@ -228,10 +230,18 @@ static void expect(int kind, int answer, const char* path)
 	snprintf(a->path, sizeof(a->path), "%s", path != NULL ? path : "");
 }
 
+/* A Qsize answer: 1 chosen as width x height, 0 cancelled. */
+static void expect_size(int answer, int width, int height)
+{
+	expect(PO_REQ_SIZE, answer, NULL);
+	answers[answer_count - 1].width = width;
+	answers[answer_count - 1].height = height;
+}
+
 static int hook(const Po_request* req, void* data)
 {
-	static const char* const kinds[] = {"text", "choice", "question", "file", "menu",
-										"list", "color", "number", "string"};
+	static const char* const kinds[] = {"text", "choice", "question", "file",   "menu",
+										"list", "color",  "number",   "string", "size"};
 	size_t n = strlen(asked);
 	int i;
 
@@ -248,6 +258,12 @@ static int hook(const Po_request* req, void* data)
 	if (req->kind == PO_REQ_TEXT) {
 		return 1; /* a message: closed */
 	}
+	if (req->kind == PO_REQ_SIZE) {
+		size_asked[0] = *req->number;
+		size_asked[1] = *req->number2;
+		size_asked[2] = req->min;
+		size_asked[3] = req->max;
+	}
 	if (answer_ix >= answer_count || answers[answer_ix].kind != req->kind) {
 		++unexpected;
 		return 0;
@@ -255,6 +271,10 @@ static int hook(const Po_request* req, void* data)
 	if ((req->kind == PO_REQ_FILE || req->kind == PO_REQ_STRING) &&
 		answers[answer_ix].answer != 0) {
 		snprintf(req->path, (size_t)req->path_size, "%s", answers[answer_ix].path);
+	}
+	if (req->kind == PO_REQ_SIZE && answers[answer_ix].answer != 0) {
+		*req->number = answers[answer_ix].width;
+		*req->number2 = answers[answer_ix].height;
 	}
 	return answers[answer_ix++].answer;
 }
@@ -265,6 +285,7 @@ static void reset_answers(void)
 	answer_ix = 0;
 	asked[0] = '\0';
 	memset(asked_n, 0, sizeof(asked_n));
+	memset(size_asked, 0, sizeof(size_asked));
 	unexpected = 0;
 	choice_buttons[0] = '\0';
 }
@@ -723,11 +744,12 @@ MU_TEST(objpaint_starts_with_no_model_and_asks_nothing)
 }
 
 /* A model with UVs and no material: no texture to paint on. */
-static const char notex_obj[] = "v 0 0 0\nv 1 0 0\nv 1 1 0\n"
-								"vt 0 0\nvt 1 0\nvt 1 1\n"
-								"f 1/1 2/2 3/3\n";
+static const char notex_obj[] =
+	"v 0 0 0\nv 1 0 0\nv 1 1 0\n"
+	"vt 0 0\nvt 1 0\nvt 1 1\n"
+	"f 1/1 2/2 3/3\n";
 
-MU_TEST(objpaint_blank_texture_size_is_one_requester)
+MU_TEST(objpaint_blank_texture_size_is_the_size_panel)
 {
 	FILE* f;
 
@@ -742,15 +764,21 @@ MU_TEST(objpaint_blank_texture_size_is_one_requester)
 	memset(&seen, 0, sizeof(seen));
 	load_first = true;
 	expect(PO_REQ_FILE, 1, at("notex.obj"));
-	expect(PO_REQ_CHOICE, 2, NULL);      /* Blank Texture */
-	expect(PO_REQ_STRING, 1, "40 x 20"); /* width and height together */
-	expect(PO_REQ_QUESTION, 1, NULL);    /* replace the flic */
+	expect(PO_REQ_CHOICE, 2, NULL);   /* Blank Texture */
+	expect_size(1, 40, 20);           /* width and height on one panel */
+	expect(PO_REQ_QUESTION, 1, NULL); /* replace the flic */
 	run_objpaint(body_load);
 	mu_assert_int_eq(0, unexpected);
 	mu_assert_int_eq(4, answer_ix);
-	mu_assert_int_eq(1, asked_n[PO_REQ_STRING]);
+	mu_assert_int_eq(1, asked_n[PO_REQ_SIZE]);
+	mu_assert_int_eq(0, asked_n[PO_REQ_STRING]);
 	mu_assert_int_eq(0, asked_n[PO_REQ_NUMBER]);
-	mu_check(strstr(asked, "string: Blank texture size, width x height") != NULL);
+	mu_check(strstr(asked, "size: New texture size") != NULL);
+	/* it starts at 256 x 256, and takes 1 .. 4096 */
+	mu_assert_int_eq(256, size_asked[0]);
+	mu_assert_int_eq(256, size_asked[1]);
+	mu_assert_int_eq(1, size_asked[2]);
+	mu_assert_int_eq(4096, size_asked[3]);
 	mu_assert_int_eq(Success, seen.begin[0]);
 	mu_assert_int_eq(40, vb.pencel->width);
 	mu_assert_int_eq(20, vb.pencel->height);
@@ -759,23 +787,32 @@ MU_TEST(objpaint_blank_texture_size_is_one_requester)
 	mu_check(vb.pencel->cmap->ctab[0].r == 0 && vb.pencel->cmap->ctab[0].g == 0 &&
 			 vb.pencel->cmap->ctab[0].b == 0);
 
-	/* a size that is not one is asked again */
+	/* an answer past 4096 is held to it */
 	reset_answers();
 	memset(&seen, 0, sizeof(seen));
 	clear_state();
 	load_first = true;
 	expect(PO_REQ_FILE, 1, at("notex.obj"));
 	expect(PO_REQ_CHOICE, 2, NULL);
-	expect(PO_REQ_STRING, 1, "wide");
-	expect(PO_REQ_STRING, 1, "16x5000");
-	expect(PO_REQ_STRING, 1, "16x8");
+	expect_size(1, 16, 5000);
 	expect(PO_REQ_QUESTION, 1, NULL);
 	run_objpaint(body_load);
 	mu_assert_int_eq(0, unexpected);
-	mu_assert_int_eq(3, asked_n[PO_REQ_STRING]);
-	mu_check(strstr(asked, "string: Width x height, each a whole number") != NULL);
 	mu_assert_int_eq(16, vb.pencel->width);
-	mu_assert_int_eq(8, vb.pencel->height);
+	mu_assert_int_eq(4096, vb.pencel->height);
+
+	/* cancelling the size panel cancels the load */
+	reset_answers();
+	memset(&seen, 0, sizeof(seen));
+	clear_state();
+	load_first = true;
+	expect(PO_REQ_FILE, 1, at("notex.obj"));
+	expect(PO_REQ_CHOICE, 2, NULL);
+	expect_size(0, 0, 0);
+	run_objpaint(body_load);
+	mu_assert_int_eq(0, unexpected);
+	mu_assert_int_eq(3, answer_ix);
+	mu_assert_int_eq(0, asked_n[PO_REQ_QUESTION]);
 }
 
 MU_TEST(objpaint_load_keeps_the_users_picture_settings_across_the_reset)
@@ -1345,7 +1382,7 @@ MU_TEST_SUITE(objpaint_2d_suite)
 	MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
 	MU_RUN_TEST(objpaint_main_loads_fixture_model_and_enters_the_mode);
 	MU_RUN_TEST(objpaint_starts_with_no_model_and_asks_nothing);
-	MU_RUN_TEST(objpaint_blank_texture_size_is_one_requester);
+	MU_RUN_TEST(objpaint_blank_texture_size_is_the_size_panel);
 	MU_RUN_TEST(objpaint_load_keeps_the_users_picture_settings_across_the_reset);
 	MU_RUN_TEST(objpaint_crop_warning_is_shown_and_cancel_loads_nothing);
 	MU_RUN_TEST(objpaint_state_is_written_at_exit_and_resume_skips_the_import);

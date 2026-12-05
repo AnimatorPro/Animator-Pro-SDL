@@ -10,6 +10,7 @@
 #include "poco_internal.h"
 #include <stdio.h>
 #include <ctype.h>
+#include <stdlib.h>
 #include "token.h"
 #include "pp.h"
 #include "ppeval.h"
