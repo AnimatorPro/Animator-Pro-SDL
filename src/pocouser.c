@@ -474,6 +474,14 @@ void po_set_requester_hook(Po_requester_hook hook, void* data)
 	requester_hook.data = data;
 }
 
+int po_requester_hook_answer(Po_request* req)
+{
+	if (requester_hook.hook == NULL) {
+		return -1;
+	}
+	return requester_hook.hook(req, requester_hook.data);
+}
+
 /* The hook's answer to a requester of kind with text fmt/args, or -1 to
  * show the requester. */
 static int ask_hook(int kind, char* fmt, va_list args, char** buttons, int count, char* path,

@@ -194,6 +194,7 @@ set(PJMAIN_SRC_FILES
 	saveseg.c
 	selbrush.c
 	sep.c
+	qsizemenu.c
 	sizemenu.c
 	spiral.c
 	spline.c

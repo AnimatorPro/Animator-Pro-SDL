@@ -3,11 +3,17 @@
  * defines a full-screen mode of its own (see smode.h).
  ****************************************************************************/
 
+#include <limits.h>
+#include <string.h>
+
 #include "errcodes.h"
 #include "jimk.h"
 #include "pocolib.h"
+#include "qpoco.h"
+#include "rastcurs.h"
 #include "smode.h"
 #include "tagrast.h"
+#include "vpmenus.h"
 #include "wndo.h"
 
 /* Must follow every header that still declares the old global. */
@@ -366,6 +372,64 @@ static int po_mode_paint_refused(void)
 	return smode_paint_refused();
 }
 
+/*****************************************************************************
+ * Boolean Qsize(int *width, int *height, int min, int max, char *title)
+ *	A width and height, each min .. max, from a panel like the flic format
+ *	menu (number fields with sliders, 256, 512 and 1024 square presets that
+ *	fall within min .. max, OK and Cancel).  *width and *height are the
+ *	starting values and receive the answer.  FALSE if cancelled.
+ ****************************************************************************/
+static int po_qsize(int* width, int* height, int min, int max, char* title)
+{
+	SHORT w, h;
+	Errcode err;
+	bool mouse_was_on;
+
+	if (width == NULL || height == NULL) {
+		return (builtin_err = Err_null_ref);
+	}
+	if (min < 1 || max > SHRT_MAX || min > max) {
+		return (builtin_err = Err_parameter_range);
+	}
+	if (title == NULL) {
+		title = "";
+	}
+	{
+		Po_request req;
+		int answer, aw = *width, ah = *height;
+
+		memset(&req, 0, sizeof(req));
+		req.kind = PO_REQ_SIZE;
+		req.text = title;
+		req.number = &aw;
+		req.number2 = &ah;
+		req.min = min;
+		req.max = max;
+		answer = po_requester_hook_answer(&req);
+		if (answer >= 0) {
+			if (answer == 0) {
+				return false;
+			}
+			*width = aw < min ? min : aw > max ? max : aw;
+			*height = ah < min ? min : ah > max ? max : ah;
+			return true;
+		}
+	}
+	w = (SHORT)(*width < min ? min : *width > max ? max : *width);
+	h = (SHORT)(*height < min ? min : *height > max ? max : *height);
+	mouse_was_on = show_mouse();
+	err = go_qsize_menu(&w, &h, (SHORT)min, (SHORT)max, title);
+	if (!mouse_was_on) {
+		hide_mouse();
+	}
+	if (err < Success) {
+		return false;
+	}
+	*width = w;
+	*height = h;
+	return true;
+}
+
 static const Lib_proto po_smode_protos[] = {
 	{po_enter_mode, "ErrCode EnterMode(char *name, int flags);"},
 	{po_in_mode, "Boolean InMode(void);"},
@@ -393,6 +457,7 @@ static const Lib_proto po_smode_protos[] = {
 	{po_mode_paint_refused, "int     ModePaintRefused(void);"},
 	{po_mode_undo, "void    ModeUndo(void);"},
 	{po_mode_redo, "void    ModeRedo(void);"},
+	{po_qsize, "Boolean Qsize(int *width, int *height, int min, int max, char *title);"},
 };
 
 Poco_lib po_smode_lib = {

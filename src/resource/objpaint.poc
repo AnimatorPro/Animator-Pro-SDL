@@ -507,52 +507,13 @@ void show_warnings(void)
 	Qtext("%s", list);
 }
 
-/* Width and height from s, "W x H" (or W H, W,H): TRUE if both are whole
- * numbers from 1 to 4096. */
-Boolean parse_size(char *s, int *w, int *h)
-{
-	int i = 0;
-	int n = 0;
-	int v[2];
-
-	v[0] = 0;
-	v[1] = 0;
-	for (;;) {
-		while (s[i] == ' ' || s[i] == 'x' || s[i] == 'X' || s[i] == ',' || s[i] == '*')
-			i = i + 1;
-		if (s[i] == 0)
-			break;
-		if (s[i] < '0' || s[i] > '9' || n == 2)
-			return FALSE;
-		while (s[i] >= '0' && s[i] <= '9') {
-			if (v[n] <= 4096)
-				v[n] = v[n] * 10 + (s[i] - '0');
-			i = i + 1;
-		}
-		n = n + 1;
-	}
-	if (n != 2 || v[0] < 1 || v[0] > 4096 || v[1] < 1 || v[1] > 4096)
-		return FALSE;
-	*w = v[0];
-	*h = v[1];
-	return TRUE;
-}
-
-/* The blank texture's size, both in one requester: FALSE if cancelled. */
+/* The blank texture's size, on the size panel: FALSE if cancelled. */
 Boolean ask_texture_size(int *w, int *h)
 {
-	char prompt[TEXT_SIZE];
-	char size[64];
+	char title[TEXT_SIZE];
 
-	sprintf(size, "%dx%d", *w, *h);
-	text("blank_size", prompt);
-	for (;;) {
-		if (!Qstring(size, sizeof(size), prompt))
-			return FALSE;
-		if (parse_size(size, w, h))
-			return TRUE;
-		text("blank_size_bad", prompt);
-	}
+	text("blank_size", title);
+	return Qsize(w, h, 1, 4096, title);
 }
 
 /* A model naming no texture: an image file or a blank texture for all its
