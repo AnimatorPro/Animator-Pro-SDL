@@ -577,23 +577,6 @@ Text vdriver_info
 "Storage bytes available ![9]"
 }
 
-Text browse_info
-{
-"![1]\n"
-"![2] frames in ![3] bytes\n"
-"Average frame size ![4]\n"
-"Speed ![5] jiffies/frame\n"
-"Resolution ![6] x ![7]",
-}
-
-Text browse_cel_info
-{
-"![1]\n"
-"(Animator 1.0 uncompressed cel)\n"
-"1 frame in ![2] bytes\n"
-"Resolution ![3] x ![4]",
-}
-
 Text about
 {
 "Animator Pro\n"
@@ -925,23 +908,6 @@ fullsz "Fullsize"
 scale "SCALE"
 // texts, first char is 'T'
 Tzwin_title "![1] times ZOOM"
-}
-
-NameString browse_panel
-{
-cel_title "Browse Cels" "\nq"
-fli_title "Browse Flics" "\nq"
-load "Load" "\nl"
-dir "Dir"
-drive "Drive"
-ok "Ok" "\n\r"
-cancel "Cancel"
-del "Delete" "\nd"
-info "Info" "\ni"
-play "Play" "\np"
-
-// Texts Note first char is 'T'
-Tcant_read "Can't Read!"
 }
 
 NameString cel_panel
@@ -1756,6 +1722,12 @@ Text poco_abort {"Abort poco program?"}
 
 Text chop_end_ok {"This will chop off ![1] frames at the end ok?"}
 Text really_del {"![1]\nReally delete file permanently?"}
+Text shelf_trash {"![1]\nMove this file to the Trash?"}
+Text shelf_no_trash {"![1]\nThis disk has no Trash.\nDelete the file permanently?"}
+Text shelf_rename {"Rename \"![1]\" to:"}
+Text shelf_name_empty {"A file needs a name."}
+Text shelf_name_sep {"\"![1]\"\nA name can't hold / or \\."}
+Text shelf_name_exists {"\"![1]\" already exists."}
 Text setting_cmap {
 	"There is no palette chunk present.\n"
 	"Load default colors?"
@@ -1807,10 +1779,6 @@ alt_alloc "Can't allocate Swap screen."
 auto_apply "Auto apply failure."
 auto_tflx "Error reading temporary file \"![1]\"."
 auto_tflx2 "Error in temporary file \"![1]\"."
-bro_info "Can't get info for flic \"![1]\"."
-bro_menu "Error in browse menu."
-bro_stamp "Can't make postage stamp for flic:\n   ![1]"
-bro_view "Can't view flic \"![1]\"."
 cant_cpack "Can't Squeeze colors"
 cant_create "Can't create \"![1]\"."
 cant_delete "Can't delete \"![1]\"."
@@ -1901,6 +1869,7 @@ seq_corrupt "Fatal error: sequence corrupted."
 seq_lost "Critical Error: sequence lost"
 seq_term "Error: sequence terminated."
 set_load "Can't read settings from\n\"![1]\"\n, using defaults"
+shelf_cant_rename "Can't rename \"![1]\"."
 smu_choice "Can't load choice menu."
 smu_number "Can't get number."
 smu_string "Can't get string."
@@ -2046,6 +2015,7 @@ NumString errors
 148,"Data record not found"
 149,"End of data record"
 150,"Not enough room for temporary files.\nSee Extra/Configure/Path for Temp Files."
+152,"There is no Trash for this file's disk"
 200,"Invalid raster type for operation"
 201,"Display hardware not found or invalid"
 202,"Blit clipped out entirely"

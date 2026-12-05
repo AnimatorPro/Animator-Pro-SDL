@@ -17,6 +17,7 @@
 #include "picfile.h"
 #include "pjassert.h"
 #include "ptrmacro.h"
+#include "shelf_store.h"
 #include "softmenu.h"
 #include "unchunk.h"
 #include "zoom.h"
@@ -409,6 +410,7 @@ Errcode save_fli(char* name)
 		oix = vs.frame_ix;
 		make_tempflx(name, 0);
 		vs.frame_ix = oix;
+		shelf_store_note_file(name);
 	} else {
 		pj_delete(name);
 	}
@@ -700,6 +702,9 @@ static Errcode save_flx_segment(char* title, SHORT sstart, SHORT send)
 error:
 	pj_delete(title);
 done:
+	if (err >= Success) {
+		shelf_store_note_file(title);
+	}
 	pj_gentle_free(cbuf);
 	pj_fli_close(&flif);
 	fli_abs_tseek(undof, (vs.frame_ix = oframe_ix));

@@ -31,6 +31,7 @@
 #include "rcel.h"
 #include "resource.h"
 #include "vpsubs.h"
+#include "vdevcall.h"
 #include "vsetfile.h"
 
 #include "input.h"
@@ -52,6 +53,10 @@ static void* quiet_screen;
 static bool flic_open;
 static char fixture_dir[PATH_MAX];
 static char prefs_dir[PATH_MAX];
+/* Screen size asked for by undo_fixture_set_screen_size (0 = as booted),
+ * and the size the screen was booted at. */
+static SHORT want_screen_w, want_screen_h;
+static SHORT boot_screen_w, boot_screen_h;
 
 static Errcode init_after_screen(void* data)
 {
@@ -219,8 +224,38 @@ static Errcode boot(void)
 	if ((err = open_pj_startup_screen(init_after_screen, NULL)) < Success) {
 		return err;
 	}
+	boot_screen_w = vb.screen->wndo.width;
+	boot_screen_h = vb.screen->wndo.height;
 	booted = true;
 	return Success;
+}
+
+void undo_fixture_set_screen_size(int width, int height)
+{
+	want_screen_w = (SHORT)width;
+	want_screen_h = (SHORT)height;
+}
+
+/* Reopen the screen at the size undo_fixture_set_screen_size asked for, the
+ * way the app's own screen-size change does, with no flic open. */
+static Errcode apply_screen_size(void)
+{
+	Screen_mode sm;
+	SHORT w = want_screen_w ? want_screen_w : boot_screen_w;
+	SHORT h = want_screen_h ? want_screen_h : boot_screen_h;
+
+	if (vb.screen->wndo.width == w && vb.screen->wndo.height == h) {
+		return Success;
+	}
+	close_downto_screen();
+	free_undof();
+	cleanup_screen();
+	cleanup_brushes();
+	cleanup_cursors();
+	sm = vconfg.smode;
+	sm.width = w;
+	sm.height = h;
+	return init_screen(&sm, &sm, init_after_screen, NULL);
 }
 
 Errcode undo_fixture_init(int frame_count)
@@ -239,6 +274,9 @@ Errcode undo_fixture_init_size(int frame_count, int width, int height)
 		return err;
 	}
 	if ((err = boot()) < Success) {
+		return err;
+	}
+	if ((err = apply_screen_size()) < Success) {
 		return err;
 	}
 

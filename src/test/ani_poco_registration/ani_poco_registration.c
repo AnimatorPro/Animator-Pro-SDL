@@ -59,6 +59,8 @@ int main(int argc, char** argv)
 	int32_t result = -1;
 	const char* stage = "create VM";
 	const char* script_path = FIXTURE_PATH("animator_bindings.poc");
+	/* Animator's resource folder, where bundled scripts find <errcodes.h> */
+	static const char* const include_paths[] = {ANI_POCO_REGISTRATION_RESOURCE_DIR "/"};
 
 	if (argc == 3 && strcmp(argv[1], "--write-inventory") == 0) {
 		status = ani_poco_write_library_inventory(argv[2]);
@@ -76,6 +78,8 @@ int main(int argc, char** argv)
 		script_path = argv[1];
 	}
 
+	options.include_paths = include_paths;
+	options.include_path_count = sizeof(include_paths) / sizeof(include_paths[0]);
 	options.diagnostic_callback = report_diagnostic;
 	/* Optional test scripts may load retained Animator-native POE modules. */
 	ani_poco_configure_legacy_poe(&options);

@@ -24,8 +24,15 @@ static int makedo_qchoice(char* header, char** choices, int ccount, VFUNC* feele
 						  bool hide_on_hit, USHORT* qc_flags)
 {
 	Menuhdr* qc;
-	int ret = build_qchoice(icb.input_screen, &qc, header, choices, ccount, feelers, hide_on_hit,
-							qc_flags);
+	int ret;
+
+	/* No screen to put the menu on (headless runtime, or before the UI is
+	 * up): fail like any other requester error instead of crashing. */
+	if (icb.input_screen == NULL) {
+		return Err_no_display;
+	}
+	ret = build_qchoice(icb.input_screen, &qc, header, choices, ccount, feelers, hide_on_hit,
+						qc_flags);
 	if (ret < 0) {
 		return ret;
 	}

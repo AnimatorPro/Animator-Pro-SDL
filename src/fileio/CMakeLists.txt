@@ -12,8 +12,6 @@ set(JFDEV_SRC_FILES
 set(FPARSE_SRC_FILES
 	filepath.c
 	fpaddsub.c
-	fparsdev.c
-	fparsdir.c
 	fpconcat.c
 	fpdirlen.c
 	fpgetdir.c
@@ -23,12 +21,9 @@ set(FPARSE_SRC_FILES
 	fpissuff.c
 	fpmkfile.c
 	fpnamein.c
-	fpnsplit.c
 	fppfxlen.c
 	fpremnam.c
 	fpsetnam.c
-	fpspltcp.c
-	fpspltpa.c
 	fpsuffin.c
 	fpsuffix.c
 	fpsufget.c

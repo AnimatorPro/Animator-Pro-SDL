@@ -81,6 +81,8 @@ void mc_build_ui_table(const uint32_t pic[256], const Rgb3* ideals, Pixel ccolor
 
 static const Pixel* ui_ccolor;
 static Wscreen* ui_screen; /* the screen whose menu colours are presented */
+static uint32_t ui_base[256]; /* what entries 0-249 show instead of the palette */
+static bool ui_base_set;
 
 void mc_track_ccolor(const Pixel* pccolor)
 {
@@ -91,11 +93,17 @@ void mc_refresh_ui_table(Wscreen* s)
 {
 	const uint32_t* table = pj_present_table();
 	uint32_t ui[256];
+	int i;
 
 	if (s == NULL || s->mc_ideals == NULL) {
 		return;
 	}
 	mc_build_ui_table(table, s->mc_ideals, ui_ccolor != NULL ? *ui_ccolor : CURS_CCOLOR, ui);
+	if (ui_base_set) {
+		for (i = 0; i < CURS_CCOLOR; ++i) {
+			ui[i] = OPAQUE | (ui_base[i] & 0xFFFFFFu);
+		}
+	}
 	if (memcmp(ui, table + 256, sizeof(ui)) != 0) {
 		pj_present_set_ui_table(ui);
 	}
@@ -104,6 +112,15 @@ void mc_refresh_ui_table(Wscreen* s)
 static void refresh_ui_screen(void)
 {
 	mc_refresh_ui_table(ui_screen);
+}
+
+void mc_set_ui_base(const uint32_t base[256])
+{
+	ui_base_set = base != NULL;
+	if (base != NULL) {
+		memcpy(ui_base, base, sizeof(ui_base));
+	}
+	refresh_ui_screen();
 }
 
 void mc_attach_ui_table(Wscreen* s)

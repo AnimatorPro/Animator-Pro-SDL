@@ -146,6 +146,18 @@ void pj_clear_quit(void)
 	quit_requested = false;
 }
 
+static bool wheel_keys;
+
+void pj_set_wheel_keys(bool on)
+{
+	wheel_keys = on;
+}
+
+bool pj_wheel_keys(void)
+{
+	return wheel_keys;
+}
+
 /* The longest a timed wait sleeps between looks at the screen and the
  * wait tasks: about a field. */
 #define TIMED_PACE_MILLIS 15

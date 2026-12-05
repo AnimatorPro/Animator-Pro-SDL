@@ -14,7 +14,6 @@ set(MENU_SRC_FILES
 	qstring.c
 	scroller.c
 	seeme.c
-	seepath.c
 	slider.c
 	stringq.c
 	titlebar.c

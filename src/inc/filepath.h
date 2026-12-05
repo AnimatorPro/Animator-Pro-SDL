@@ -7,12 +7,8 @@
 #include "stdtypes.h"
 #endif
 
-/* Maximum directory name size ms-dos will accept */
 #define DEV_NAME_LEN 2 + 1 /* for ms dos includes null terminator */
 
-#define MAX_DIR_LEN 66
-#define MAX_FILE_NAME_LEN 8
-#define MAX_SUFFIX_NAME_LEN 3
 #define FILE_NAME_SIZE (8 + 1 + 3 + 1)
 
 /* size of a string big enough to hold any path/file name */
@@ -170,15 +166,9 @@ sample usage:
 	Errcode full_file_path(char* drawer, char* name, char* fullpath);
 	Errcode make_good_dir(char* path);
 
-	Errcode fnsplit(char* path, char* device, char* dir, char* file, char* suffix);
-	Errcode split_path(char* p1, char* device, char* dir);
-	Errcode dice_file_name(char* path, char* device, char* dir, char* file, char* suffix);
-	Errcode split_copy_path(char* path, char* drawer, char* name);
 	int pj_inc_filename(char* path);
 
 	extern int _fp_get_path_devlen(const char* path);
-	extern int _fp_parse_device(char** pfn, char* device);
-	extern Errcode _fp_parse_dir(char** pfn, char* dir);
 
 /* PRIVATE_CODE */ \
 #endif

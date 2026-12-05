@@ -36,3 +36,6 @@ thirdparty/sdl3_image/test/saveRwops.*
 
 # libffi ExternalProject build output (source lives in poco/third_party/libffi)
 thirdparty/libffi/
+
+# shelf golden mismatches: the screen a failed comparison saw
+tests/golden/shelf/*.actual.*

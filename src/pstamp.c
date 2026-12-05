@@ -7,6 +7,7 @@
 #include "browse.h"
 #include "errcodes.h"
 #include "fli.h"
+#include "flicel.h"
 #include "rastcomp.h"
 #include "tagrast.h"
 #include "unchunk.h"
@@ -75,17 +76,20 @@ static int shrink_uncompfli(Rcel* f, Chunk_id* chunk, int count, int sw, int sh,
 	return (type);
 }
 
-static Errcode get_fli_pstamp(Rcel* pscel, Flifile* flif, SHORT stampw, SHORT stamph)
+static Errcode get_fli_pstamp(Rcel* pscel, Flifile* flif, SHORT stampw, SHORT stamph, int clear)
 
 /* reads in pstamp or fli first frame and puts inmage into "pscel" at
  * 0,0,stampw,stamph it will use the pscels cmap to read the cmap of the
- * fli into for making a translation table */
+ * fli into for making a translation table.  A stored stamp smaller than
+ * stampw x stamph is not used: the frame is shrunk instead, so the stamp
+ * is as sharp as its size allows.  With clear >= 0 the frame is always
+ * shrunk and its pixels of colour clear become PSTAMP_CLEAR. */
 {
 	Errcode err;
 	UBYTE tctab[256];
 	UBYTE* xlat;
 	LONG size;
-	bool not_a_pstamp;
+	bool has_pstamp, use_frame, own_xlat;
 	int ctype;
 
 	/* first chunck struct for fli frame record */
@@ -110,9 +114,16 @@ static Errcode get_fli_pstamp(Rcel* pscel, Flifile* flif, SHORT stampw, SHORT st
 
 	/* figure out what size to read in */
 
-	not_a_pstamp = frec.ps.type != FLI_PSTAMP;
+	has_pstamp = frec.ps.type == FLI_PSTAMP && clear < 0;
 
-	if (not_a_pstamp || frec.ps.data.type == FPS_XLAT256) {
+	/* the stored stamp, when there is one at least as big as the stamp */
+	use_frame = !(has_pstamp && frec.ps.data.type != FPS_XLAT256 && frec.ps.width >= stampw &&
+				  frec.ps.height >= stamph);
+
+	/* the stored translation table for the frame */
+	own_xlat = !(has_pstamp && frec.ps.data.type == FPS_XLAT256);
+
+	if (use_frame) {
 		size = frec.ff.size;
 	} else {
 		size = sizeof(frec.ff) + frec.ps.size;
@@ -136,15 +147,18 @@ static Errcode get_fli_pstamp(Rcel* pscel, Flifile* flif, SHORT stampw, SHORT st
 	/* if not a pstamp record or just a translation table we need the actual
 	 * first frame chunk */
 
-	if (not_a_pstamp || frec.ps.data.type == FPS_XLAT256) {
+	if (use_frame) {
 		ctype = shrink_uncompfli(pscel, (Chunk_id*)&(psframe->ps), frec.ff.chunks, flif->hdr.width,
-								 flif->hdr.height, stampw, stamph, not_a_pstamp);
+								 flif->hdr.height, stampw, stamph, own_xlat);
 
-		if (not_a_pstamp) /* if we don't have a translation record, make one */
+		if (own_xlat) /* if we don't have a translation record, make one */
 		{
 			/* only one color needed for a one color frame */
 
 			pj_make_pstamp_xlat(pscel->cmap->ctab, tctab, ctype == FLI_COLOR_0 ? 1 : COLORS);
+			if (clear >= 0 && clear < COLORS) {
+				tctab[clear] = PSTAMP_CLEAR;
+			}
 
 			xlat = tctab;
 		} else /* just set the pointer */
@@ -184,7 +198,7 @@ error:
  *  This is here to handle the old obsolete animator 1.0 cel type files.
  */
 static Errcode get_pic_pstamp(Rcel* smallcel, XFILE* xf, Pic_header* pic, SHORT stampw,
-							  SHORT stamph)
+							  SHORT stamph, int clear)
 {
 	Errcode err;
 	Rcel* pcel;
@@ -202,6 +216,9 @@ static Errcode get_pic_pstamp(Rcel* smallcel, XFILE* xf, Pic_header* pic, SHORT 
 	pj_scale_blit(pcel, 0, 0, pic->width, pic->height, smallcel, 0, 0, stampw, stamph, NULL);
 
 	pj_make_pstamp_xlat(pcel->cmap->ctab, xlat, COLORS);
+	if (clear >= 0 && clear < COLORS) {
+		xlat[clear] = PSTAMP_CLEAR;
+	}
 	xlat_rast(smallcel, xlat, 1);
 	err = Success;
 error:
@@ -209,11 +226,30 @@ error:
 	return (err);
 }
 
-Errcode postage_stamp(Raster* r, char* name, SHORT x, SHORT y, USHORT width, USHORT height,
-					  Rectangle* actual)
+/* The colour an Animator Pro cel's flic is clear in: its cel chunk's
+ * tcolor, 0 without one. */
+static int cel_clear_colour(Flifile* flif)
+{
+	Chunkparse_data pd;
+	Celdata cd;
+
+	init_chunkparse(&pd, flif->xf, FCID_PREFIX, sizeof(Fli_head), 0, 0);
+	while (get_next_chunk(&pd)) {
+		if (pd.type == FP_CELDATA && pd.fchunk.size == sizeof(Celdata)) {
+			if (read_parsed_chunk(&pd, &cd, -1) >= Success && cd.tcolor >= 0 &&
+				cd.tcolor < COLORS) {
+				return cd.tcolor;
+			}
+			break;
+		}
+	}
+	return 0;
+}
+
+Errcode make_postage_stamp(const char* name, USHORT width, USHORT height, bool cel, Rcel** stamp)
 {
 	Errcode err;
-	XFILE* xf;
+	XFILE* xf = NULL;
 
 	union picfile {
 		Flifile flif;
@@ -223,12 +259,20 @@ Errcode postage_stamp(Raster* r, char* name, SHORT x, SHORT y, USHORT width, USH
 	bool isafli;
 	SHORT stampw, stamph;
 	Rcel* ramcel = NULL;
+	int clear = -1;
 
-	err = pj_fli_open(name, &pf.flif, XREADONLY);
+	*stamp = NULL;
+	if (width == 0 || height == 0) {
+		return Err_bad_input;
+	}
+	err = pj_fli_open((char*)name, &pf.flif, XREADONLY);
 	if (err >= Success) {
 		isafli = true;
 		stampw = pf.flif.hdr.width;
 		stamph = pf.flif.hdr.height;
+		if (cel) {
+			clear = cel_clear_colour(&pf.flif);
+		}
 	} else {
 		isafli = false;
 
@@ -244,6 +288,9 @@ Errcode postage_stamp(Raster* r, char* name, SHORT x, SHORT y, USHORT width, USH
 
 		stampw = pf.pic.width;
 		stamph = pf.pic.height;
+		if (cel) {
+			clear = 0;
+		}
 	}
 	if (stampw <= 0 || stamph <= 0) {
 		err = Err_corrupted;
@@ -256,27 +303,17 @@ Errcode postage_stamp(Raster* r, char* name, SHORT x, SHORT y, USHORT width, USH
 		goto error;
 	}
 
-	ramcel->x = x + ((width - stampw) >> 1);
-	ramcel->y = y + ((height - stamph) >> 1);
-
 	if (isafli) {
-		err = get_fli_pstamp(ramcel, &pf.flif, stampw, stamph);
+		err = get_fli_pstamp(ramcel, &pf.flif, stampw, stamph, clear);
 	} else {
-		err = get_pic_pstamp(ramcel, xf, &pf.pic, stampw, stamph);
+		err = get_pic_pstamp(ramcel, xf, &pf.pic, stampw, stamph, clear);
 	}
 
 	if (err < Success) {
 		goto error;
 	}
-
-	/* The stamp is picture colours, also when r is a menu. */
-	pj_class_push(PJ_CLASS_PIC);
-	pj_blitrect(ramcel, 0, 0, r, ramcel->x, ramcel->y, stampw, stamph);
-	pj_class_pop();
-
-	if (actual) {
-		copy_rectfields(ramcel, actual);
-	}
+	*stamp = ramcel;
+	ramcel = NULL;
 
 error:
 	if (isafli) {
@@ -287,4 +324,28 @@ error:
 
 	pj_rcel_free(ramcel);
 	return err;
+}
+
+Errcode postage_stamp(Raster* r, char* name, SHORT x, SHORT y, USHORT width, USHORT height,
+					  Rectangle* actual)
+{
+	Errcode err;
+	Rcel* stamp;
+
+	if ((err = make_postage_stamp(name, width, height, false, &stamp)) < Success) {
+		return err;
+	}
+	stamp->x = x + ((width - stamp->width) >> 1);
+	stamp->y = y + ((height - stamp->height) >> 1);
+
+	/* The stamp is picture colours, also when r is a menu. */
+	pj_class_push(PJ_CLASS_PIC);
+	pj_blitrect(stamp, 0, 0, r, stamp->x, stamp->y, stamp->width, stamp->height);
+	pj_class_pop();
+
+	if (actual) {
+		copy_rectfields(stamp, actual);
+	}
+	pj_rcel_free(stamp);
+	return Success;
 }

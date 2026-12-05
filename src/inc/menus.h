@@ -361,7 +361,6 @@ bool cursin_menu(Menuhdr* m); /* is screen cursor in visible menu? */
 /* functions for seebg in menus */
 void seebg_none(Menuwndo* m);
 void seebg_white(Menuwndo* m);
-void seebg_bblack(Menuwndo* m);
 void seebg_ulwhite(Menuwndo* m);
 
 extern void mb_make_clip(Button* b, Clipbox* cb);
@@ -424,7 +423,6 @@ extern void mc_frame(Button* b, int mc_color);
 extern void safe_mc_frame(Button* b, int mc_color);
 extern void white_block(Button* b);
 extern void black_block(Button* b);
-extern void grey_block(Button* b);
 extern void mb_isquare(Button* b, int color);
 extern void mb_dcorner(Button* b, int color);
 extern void mb_dinside(Button* b, int color);
@@ -445,7 +443,6 @@ void ccorner_short(Button* b);
 void gbshortint(Button* b);
 void black_label(Button* b);
 void black_leftlabel(Button* b);
-void black_pathlabel(Button* b);
 
 void mb_centimage(Button* b, int color, Image* image);
 void see_centimage(Button* b);

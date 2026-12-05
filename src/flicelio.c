@@ -9,6 +9,7 @@
 #include "jimk.h"
 #include "picdrive.h"
 #include "picfile.h"
+#include "shelf_store.h"
 #include "pj_sdl.h"
 #include "undo_redo/undo_redo.h"
 #include "unchunk.h"
@@ -714,7 +715,12 @@ Errcode load_the_cel(char* path)
 {
 	/* Also records "no cel" so the load can be undone back to nothing.  A
 	 * load that fails before the old cel is let go records nothing. */
-	return cant_load(cel_replace_undoable(load_the_cel_replace, path), path);
+	Errcode err = cel_replace_undoable(load_the_cel_replace, path);
+
+	if (err >= Success) {
+		shelf_store_note_file(path);
+	}
+	return cant_load(err, path);
 }
 
 Errcode go_load_the_cel(void)
@@ -933,6 +939,9 @@ error:
 done:
 	pj_fli_close(&oflif);
 	pj_fli_close(&thecel->flif);
+	if (err >= Success) {
+		shelf_store_note_file(path);
+	}
 	return err;
 }
 

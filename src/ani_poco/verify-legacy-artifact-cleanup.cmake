@@ -65,10 +65,14 @@ foreach(metadata_file IN LISTS BUILD_METADATA)
     # build metadata.  Without this the glob reaches into a build or scratch
     # tree's copy of the sources and reports a hit against text that copy
     # brought with it.
+    #
+    # .claude/ is skipped for the same reason: agent worktrees live under
+    # .claude/worktrees, each a full checkout of the sources.
     if(relative_metadata_file MATCHES "(^|/)thirdparty/" OR
        relative_metadata_file MATCHES "(^|/)CMakeFiles/" OR
        relative_metadata_file MATCHES "(^|/)_[^/]*/" OR
        relative_metadata_file MATCHES "(^|/)\\.git/" OR
+       relative_metadata_file MATCHES "(^|/)\\.claude/" OR
        metadata_file STREQUAL "${CMAKE_CURRENT_LIST_FILE}")
         continue()
     endif()

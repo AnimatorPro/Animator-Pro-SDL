@@ -86,10 +86,6 @@ Errcode add_subpath(char *drawer, char *subpath, char *outpath)
  * truncated to PATH_SIZE outpath may be a drawer input drawer and output 
  * path may be the same buffer */
 
-int _fp_parse_device(char **pfn, char *device)
-
-Errcode _fp_parse_dir(char **pfn, char *dir)
-
 int get_drawer_len(char *path)
 
 /* returns length of drawer part of path errcode */
@@ -124,17 +120,6 @@ Errcode make_file_path(char *drawer, char *name, char *outpath)
 
 Boolean pj_name_in_path(char *path, char *name)
 
-Errcode fnmerge(char *path, char *device, char *dir, char *file,
-	char *suffix)
-
-static Errcode _fp_parse_suffix(char **pfn, char *suff)
-
-static Errcode _fp_parse_file(char **pfn, char *file)
-
-Errcode fnsplit(char *path, char *device, char *dir, char *file,
-	char *suffix)
-/* split file name into smallest components */
-
 int path_prefix_len(char *path)
 
 /* returns length of path prefix */
@@ -143,12 +128,6 @@ void remove_path_name(char *path)
 /* truncates last name on path, leaves trailing '\' */
 
 void pj_set_path_name(char *path, char *name)
-
-Errcode split_copy_path(char *file_name, char *path_side, char *file_side)
-/* split file path into file name and path sides */
-
-Errcode split_path(char *p1, char *device, char *dir)
-/* split a device:dir combination into device and dir */
 
 Boolean suffix_in(char *path, char *suff)
 

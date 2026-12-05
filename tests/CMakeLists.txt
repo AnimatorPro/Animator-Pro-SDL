@@ -54,16 +54,6 @@ if (WITH_POCO)
 	# Minunit is header-only
 	set(MINUNIT_INCLUDE_DIR "${CMAKE_SOURCE_DIR}/thirdparty/minunit")
 
-	# --- fnsplit tests ---
-	add_executable(test_fnsplit test_fnsplit.c)
-	target_include_directories(test_fnsplit PRIVATE
-		${MINUNIT_INCLUDE_DIR}
-		${CMAKE_SOURCE_DIR}/src/inc
-	)
-	target_link_libraries(test_fnsplit PRIVATE trdfile)
-	add_test(NAME test_fnsplit COMMAND test_fnsplit)
-	set_tests_properties(test_fnsplit PROPERTIES TIMEOUT 30)
-
 	# --- files with UTF-8 names (fileio/u8file.c) ---
 	add_executable(test_u8file test_u8file.c)
 	target_include_directories(test_u8file PRIVATE
@@ -86,6 +76,16 @@ if (WITH_POCO)
 	add_test(NAME test_dialog_filter COMMAND test_dialog_filter)
 	set_tests_properties(test_dialog_filter PROPERTIES TIMEOUT 30)
 
+	# --- fix_suffix / pj_inc_filename tests ---
+	add_executable(test_fix_suffix test_fix_suffix.c)
+	target_include_directories(test_fix_suffix PRIVATE
+		${MINUNIT_INCLUDE_DIR}
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_link_libraries(test_fix_suffix PRIVATE trdfile)
+	add_test(NAME test_fix_suffix COMMAND test_fix_suffix)
+	set_tests_properties(test_fix_suffix PROPERTIES TIMEOUT 30)
+
 	# --- color HLS tests ---
 	add_executable(test_color_hls test_color_hls.c)
 	target_include_directories(test_color_hls PRIVATE
@@ -95,6 +95,23 @@ if (WITH_POCO)
 	target_link_libraries(test_color_hls PRIVATE gfxlib trdutil)
 	add_test(NAME test_color_hls COMMAND test_color_hls)
 	set_tests_properties(test_color_hls PROPERTIES TIMEOUT 30)
+
+	# --- pj_trash_file tests (macOS Trash, freedesktop trash) ---
+	if (NOT WIN32)
+		add_executable(test_trash test_trash.c)
+		target_include_directories(test_trash PRIVATE
+			${MINUNIT_INCLUDE_DIR}
+			${CMAKE_SOURCE_DIR}/src/inc
+			${CMAKE_SOURCE_DIR}/src/pj_sdl
+		)
+		target_link_libraries(test_trash PRIVATE pj_sdl)
+		if (APPLE)
+			# sdl_mac.m also calls into SDL, and needs Foundation
+			target_link_libraries(test_trash PRIVATE SDL3-static "-framework Foundation")
+		endif()
+		add_test(NAME test_trash COMMAND test_trash)
+		set_tests_properties(test_trash PROPERTIES TIMEOUT 30)
+	endif()
 
 	# --- host services offered to generic Poco modules ---
 	add_executable(test_ani_service_registry
@@ -232,6 +249,7 @@ if (TARGET vpcore)
 	add_executable(test_ui_class
 		test_ui_class.c
 		golden_frame.c
+		script_input.c
 		undo_fixture.c
 	)
 	target_include_directories(test_ui_class PRIVATE
@@ -248,6 +266,81 @@ if (TARGET vpcore)
 	add_test(NAME test_ui_class COMMAND test_ui_class
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(test_ui_class PROPERTIES TIMEOUT 60)
+endif()
+
+###############################################################################
+# Media Shelf: the shelf driven headless, with a folder tree of real flics
+# and cels (shelf_fixture), scripted mouse and keys (script_input) and
+# whole-screen goldens in tests/golden/shelf (GOLDEN_UPDATE=1 rewrites).
+###############################################################################
+if (TARGET vpcore)
+	add_executable(test_shelf
+		test_shelf.c
+		golden_frame.c
+		script_input.c
+		shelf_fixture.c
+		shelf_golden.c
+		undo_fixture.c
+	)
+	target_include_directories(test_shelf PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/thirdparty/stb
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_compile_definitions(test_shelf PRIVATE CLIB_MEMORY
+		GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tests/golden"
+		SHELF_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tests/golden/shelf")
+	target_link_libraries(test_shelf PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_shelf PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_shelf COMMAND test_shelf
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_shelf PROPERTIES TIMEOUT 120)
+endif()
+
+# Media Shelf store: recents, pins and user folders (shelf_store.c), with the
+# undo fixture's preferences directory holding the store file.
+if (TARGET vpcore)
+	add_executable(test_shelf_store
+		test_shelf_store.c
+		undo_fixture.c
+	)
+	target_include_directories(test_shelf_store PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_compile_definitions(test_shelf_store PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_shelf_store PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_shelf_store PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_shelf_store COMMAND test_shelf_store
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_shelf_store PROPERTIES TIMEOUT 60)
+endif()
+
+# Media Shelf recents: flic and cel loads and saves (and Poco's SaveFlic)
+# record their files; temp files are left out.
+if (TARGET vpcore)
+	add_executable(test_shelf_recents
+		test_shelf_recents.c
+		undo_fixture.c
+	)
+	target_include_directories(test_shelf_recents PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_shelf_recents PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_shelf_recents PRIVATE vpcore)
+	if (WITH_POCO)
+		target_compile_definitions(test_shelf_recents PRIVATE SHELF_RECENTS_POCO)
+		target_link_libraries(test_shelf_recents PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_shelf_recents COMMAND test_shelf_recents
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_shelf_recents PROPERTIES TIMEOUT 120)
 endif()
 
 if (TARGET vpcore)
@@ -622,6 +715,19 @@ if (TARGET vpcore AND WITH_POCO)
 	add_test(NAME test_poco_ptr_args COMMAND test_poco_ptr_args
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(test_poco_ptr_args PROPERTIES TIMEOUT 120)
+endif()
+
+# Animator's script fnsplit (src/pocodos.c) against standalone Poco's.
+if (TARGET vpcore AND TARGET ani_poco_adapter)
+	add_executable(test_script_fnsplit test_script_fnsplit.c)
+	target_include_directories(test_script_fnsplit PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_compile_definitions(test_script_fnsplit PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_script_fnsplit PRIVATE vpcore ani_poco_adapter)
+	add_test(NAME test_script_fnsplit COMMAND test_script_fnsplit)
+	set_tests_properties(test_script_fnsplit PROPERTIES TIMEOUT 30)
 endif()
 
 if (TARGET vpcore)
@@ -1105,3 +1211,55 @@ if (TARGET ani AND WITH_POCO)
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(cli_poc PROPERTIES TIMEOUT 180)
 endif()
+
+# Media Shelf model: listing folders and the shelf's own path functions.
+if (TARGET vpcore)
+	add_executable(test_shelf_list
+		test_shelf_list.c
+		shelf_fixture.c
+		undo_fixture.c
+	)
+	target_include_directories(test_shelf_list PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_compile_definitions(test_shelf_list PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_shelf_list PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_shelf_list PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_shelf_list COMMAND test_shelf_list
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_shelf_list PROPERTIES TIMEOUT 60)
+endif()
+
+# Media Shelf rules: sort, FIND filter, tile labels and PLACES path lines.
+if (TARGET vpcore)
+	add_executable(test_shelf_rules
+		test_shelf_rules.c
+		undo_fixture.c
+	)
+	target_include_directories(test_shelf_rules PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_compile_definitions(test_shelf_rules PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_shelf_rules PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_shelf_rules PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_shelf_rules COMMAND test_shelf_rules
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_shelf_rules PROPERTIES TIMEOUT 60)
+endif()
+
+# The old browse screen is gone; nothing under src/ may name its symbols.
+add_test(NAME no_reference_to_removed_browser_symbols
+	COMMAND ${CMAKE_COMMAND} -DSRC_DIR=${CMAKE_SOURCE_DIR}/src
+		-P ${CMAKE_CURRENT_SOURCE_DIR}/no_removed_browser_symbols.cmake)
+
+# The C path splitter family (fnsplit, split_path, _fp_parse_dir, ...) is
+# gone; script fnsplit goes through Poco's own split.
+add_test(NAME no_c_path_splitter_left
+	COMMAND ${CMAKE_COMMAND} -DSRC_DIR=${CMAKE_SOURCE_DIR}/src
+		-P ${CMAKE_CURRENT_SOURCE_DIR}/no_c_path_splitter.cmake)

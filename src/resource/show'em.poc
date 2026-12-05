@@ -451,12 +451,18 @@ void file_name_only(char *path, char *file_only)
 /*
  * Extract just the file name from a path.	That is
  *  convert C:\ANI\DUCKY.FLI  to	DUCKY.FLI
+ * The name is kept whole, however long.
  */
 {
-char dev[4], dir[70], file[10], suff[5];  /* FNsplit/merge stuff */
+char *name = path;
+char c;
 
-fnsplit(path,dev,dir,file,suff);
-sprintf(file_only, "%s%s", file, suff);
+while ((c = *path++) != EOS)
+	{
+	if (c == '/' || c == '\\' || c == ':')
+		name = path;
+	}
+strcpy(file_only, name);
 }
 
 void translate_to_rgb(int index, RGB *color)
@@ -1327,16 +1333,23 @@ return FALSE;
 // File naming routines.
 //-------------------------------------------------------------------------
 
-static void batch_to_base_name(char *batch_name, char *base_name)
+static Boolean batch_to_base_name(char *batch_name, char *base_name)
 /*
  * Convert the .bat file name to a base name to use as the start
- * of the names for .scr and .flc files.
+ * of the names for .scr and .flc files.  Tells the user and returns
+ * FALSE if the name can't be split.
  */
 {
-char dev[4], dir[PATH_SIZE], file[10], suff[5];
-fnsplit(batch_name, dev, dir, file, suff);
-file[5] = 0;	/* Leave room for number. */
+char dev[3], dir[67], file[9], suff[5];	/* the sizes fnsplit fills */
+ErrCode err;
+
+if ((err = fnsplit(batch_name, dev, dir, file, suff)) < Success)
+	{
+	Qerror(err, "Can't make file names from %s", batch_name);
+	return FALSE;
+	}
 sprintf(base_name, "%s%s%s", dev, dir, file);
+return TRUE;
 }
 
 static void base_to_script_name(char *base_name, char *script_name
@@ -2394,7 +2407,8 @@ Boolean ok;
 
 if (!paragraph_add_line(out, bat_name))
 	return FALSE;
-batch_to_base_name(bat_name, base_name);
+if (!batch_to_base_name(bat_name, base_name))
+	return FALSE;
 base_to_script_name(base_name, script_name, script_num);
 if (!paragraph_add_line(out, script_name))
 	return FALSE;
@@ -2508,9 +2522,10 @@ Boolean script_empty;
 ok = FALSE;
 	
 /* Figure out base name of numbered flics.  Will convert something
- * like C:\ANI\1STQUARTR.SCR into C:\ANI\1STQ  */
+ * like C:\ANI\1STQUART.SCR into C:\ANI\1STQUART  */
 
-batch_to_base_name(batch_name, base_name);
+if (!batch_to_base_name(batch_name, base_name))
+	return FALSE;
 GetDir(ani_dir);
 GetResourceDir(temp_dir);
 SetDir(temp_dir);
@@ -3302,6 +3317,7 @@ for (;;)
 }
 	
 
+#ifndef SHOWEM_NO_MAIN	/* tests include this file for its functions */
 main()
 {
 	Slide_style style;
@@ -3325,4 +3341,5 @@ main()
 		SwapRelease();
 		}
 }
+#endif /* SHOWEM_NO_MAIN */
 

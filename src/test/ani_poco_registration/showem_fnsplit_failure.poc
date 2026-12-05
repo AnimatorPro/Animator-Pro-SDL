@@ -1,0 +1,46 @@
+/*
+ * Runs show'em.poc's file naming functions headless.  A batch name fnsplit
+ * cannot split (its folder is longer than the 66 characters fnsplit fills)
+ * must be reported to the user and refused, not used with unset buffers.
+ * The verifier also checks the report reached stderr.  main() returns the
+ * number of the first failed check, or 0.
+ */
+#define SHOWEM_NO_MAIN
+#include "../../resource/show'em.poc"
+
+int main()
+{
+	char long_dir[PATH_SIZE];
+	char long_name[PATH_SIZE];
+	char base[PATH_SIZE];
+	char only[PATH_SIZE];
+	int i;
+
+	/* showem_reports_fnsplit_failure */
+	strcpy(long_dir, "/");
+	for (i = 0; i < 6; ++i)
+		strcat(long_dir, "a_long_folder/");
+	sprintf(long_name, "%sshow'em.scr", long_dir);
+	strcpy(base, "unset");
+	if (batch_to_base_name(long_name, base))
+		return 1;
+
+	/* a name fnsplit can split keeps its whole base name: no 8.3 cut */
+	if (!batch_to_base_name("/shows/show'em.scr", base))
+		return 2;
+	if (strcmp(base, "/shows/show'em") != 0)
+		return 3;
+
+	/* file_name_only keeps long names and long suffixes whole */
+	file_name_only("/Library/Fonts/Helvetica Neue.ttf", only);
+	if (strcmp(only, "Helvetica Neue.ttf") != 0)
+		return 4;
+	sprintf(long_name, "%sbackground_image.jpeg", long_dir);
+	file_name_only(long_name, only);
+	if (strcmp(only, "background_image.jpeg") != 0)
+		return 5;
+	file_name_only("C:\\ANI\\DUCKY.FLI", only);
+	if (strcmp(only, "DUCKY.FLI") != 0)
+		return 6;
+	return 0;
+}

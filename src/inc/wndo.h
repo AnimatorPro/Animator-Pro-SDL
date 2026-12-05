@@ -352,6 +352,13 @@ void set_ext_cel(Wscreen* s, Rcel** ext_cel);
 
 extern void set_new_mucolors(Rgb3* new_ideals, Wscreen* s);
 
+/* While base is set, UI table entries 0-249 show base (XRGB) rather than
+ * the picture palette; 250-255 stay the current colour and the menu
+ * colours.  NULL returns them to the palette.  For a screen that draws its
+ * own colours as UI pixels (the Media Shelf's colour cube); the picture
+ * palette is never touched. */
+void mc_set_ui_base(const uint32_t base[256]);
+
 /* wscreen.c: the first screen opened presents its menu colors */
 void mc_attach_ui_table(Wscreen* s);
 void mc_detach_ui_table(Wscreen* s);

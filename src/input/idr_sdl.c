@@ -206,6 +206,18 @@ static Errcode sdl_idr_input(Idriver* idr)
 				}
 				break;
 
+			case SDL_EVENT_MOUSE_WHEEL: {
+				Sint32 ticks = ev.wheel.integer_y;
+
+				if (ev.wheel.direction == SDL_MOUSEWHEEL_FLIPPED) {
+					ticks = -ticks;
+				}
+				if (ticks != 0 && pj_wheel_keys()) {
+					idr->key_code = ticks > 0 ? WHEELUP : WHEELDN;
+				}
+				break;
+			}
+
 			case SDL_EVENT_MOUSE_BUTTON_DOWN:
 			case SDL_EVENT_MOUSE_BUTTON_UP:
 				mb = (ev.button.button == SDL_BUTTON_LEFT)    ? 1
