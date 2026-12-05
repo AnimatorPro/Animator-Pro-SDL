@@ -163,6 +163,8 @@ if(NOT debug_result EQUAL 0)
         "stdout:\n${debug_stdout}\nstderr:\n${debug_stderr}")
 endif()
 set(debug_output "${debug_stdout}\n${debug_stderr}")
+# Windows prints its paths with backslashes.
+string(REPLACE "\\" "/" debug_output "${debug_output}")
 foreach(expected IN ITEMS
 		"Poco debugger: ${good_dir}/hello.poc"
 		"Stopped at ${good_dir}/hello.poc:3"

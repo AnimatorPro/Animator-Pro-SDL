@@ -869,7 +869,10 @@ static void stack_check(const Construct* list, int count, const int* depths)
 
 		job.c = &list[i];
 		job.n = depths[i];
-		/* measured first, so an overflow below still has its size printed */
+#ifndef _WIN32
+		/* measured first, so an overflow below still has its size printed.
+		 * Windows cannot run a thread on a stack it was handed, so there only
+		 * the 512 KB run below checks the depth. */
 		memset(painted, PAINT, PAINTED_SIZE);
 		if (run_thread(&job, PAINTED_SIZE, painted) != 0) {
 			fail("could not run a thread on the painted stack");
@@ -886,6 +889,7 @@ static void stack_check(const Construct* list, int count, const int* depths)
 			fail("%s at %d used %zu bytes of stack, more than 512 KB", job.c->name, job.n, used);
 			continue; /* it would overflow the 512 KB thread */
 		}
+#endif
 
 		if (run_thread(&job, STACK_LIMIT, NULL) != 0) {
 			fail("could not run a thread with a 512 KB stack");

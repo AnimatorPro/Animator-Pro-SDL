@@ -2,6 +2,7 @@
 
 #include "poco_internal.h"
 #include "program_internal.h"
+#include "use_graph.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -171,13 +172,19 @@ int main(void)
 		ok &= check(program->source_count == 2 && program->sources != NULL,
 					"retain one source-identity table entry per unit");
 		if (program->source_count == 2 && program->sources != NULL) {
+			/* As Poco records them: on Windows with backslashes. */
+			char* path0 = po_canonical_source_path(valid_names[0]);
+			char* path1 = po_canonical_source_path(valid_names[1]);
+
 			ok &= check(strcmp(program->sources[0].name, "unit0.poc") == 0 &&
-							strcmp(program->sources[1].name, "unit1.poc") == 0 &&
-							strcmp(program->sources[0].path, valid_names[0]) == 0 &&
-							strcmp(program->sources[1].path, valid_names[1]) == 0 &&
+							strcmp(program->sources[1].name, "unit1.poc") == 0 && path0 != NULL &&
+							path1 != NULL && strcmp(program->sources[0].path, path0) == 0 &&
+							strcmp(program->sources[1].path, path1) == 0 &&
 							memcmp(program->sources[0].hash, program->sources[1].hash,
 								   sizeof(program->sources[0].hash)) != 0,
 						"retain distinct per-file names, paths, and hashes");
+			free(path0);
+			free(path1);
 		}
 		ok &= check(executable->data_size == (long)(2 * sizeof(int)),
 					"allocate non-overlapping global storage");

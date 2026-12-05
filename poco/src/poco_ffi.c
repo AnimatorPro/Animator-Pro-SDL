@@ -33,13 +33,19 @@
 #include <float.h>
 #endif
 
-typedef HASHMAP(void, Po_FFI) _func_hash_map;
-typedef HASHMAP(char, void) _name_hash_map;
-
+/* The untyped hashmap_base API: the typed HASHMAP() macros are built from
+ * GNU typeof and statement expressions, which MSVC does not have. */
 struct po_func_map {
-	_func_hash_map map;
-	_name_hash_map name_map;
+	struct hashmap_base map;      /* function pointer -> Po_FFI* */
+	struct hashmap_base name_map; /* function name -> function pointer */
 };
+
+/* Visit every entry of hb, setting key and data for each. */
+#define PO_HASHMAP_FOREACH(key, data, hb)                                        \
+	for (struct hashmap_entry* po_it_ = hashmap_base_iter((hb), NULL);           \
+		 po_it_ != NULL && ((key) = (void*)hashmap_base_iter_get_key(po_it_),    \
+							(data) = hashmap_base_iter_get_data(po_it_), 1);     \
+		 hashmap_base_iter_next((hb), &po_it_))
 
 struct po_ffi_owned_type {
 	struct po_ffi_owned_type* next;
@@ -1291,8 +1297,9 @@ static Po_FuncMap* po_ffi_funcmap_new()
 		return NULL;
 	}
 
-	hashmap_init(&result->map, po_ffi_funcmap_hash, po_ffi_func_compare);
-	hashmap_init(&result->name_map, hashmap_hash_string_i, strcmp);
+	hashmap_base_init(&result->map, po_ffi_funcmap_hash, po_ffi_func_compare);
+	hashmap_base_init(&result->name_map, (size_t(*)(const void*))hashmap_hash_string_i,
+					  (int (*)(const void*, const void*))strcmp);
 	return result;
 }
 
@@ -1309,14 +1316,14 @@ static void po_ffi_funcmap_delete(Po_FuncMap* func_map)
 		return;
 	}
 
-	hashmap_foreach(key, binding, &func_map->map)
+	PO_HASHMAP_FOREACH(key, binding, &func_map->map)
 	{
 		(void)key;
 		po_ffi_delete(binding);
 	}
 
-	hashmap_cleanup(&func_map->map);
-	hashmap_cleanup(&func_map->name_map);
+	hashmap_base_cleanup(&func_map->map);
+	hashmap_base_cleanup(&func_map->name_map);
 	free(func_map);
 }
 
@@ -1346,7 +1353,7 @@ Po_FFI* po_ffi_find_binding(PocoActivation* env, const void* key)
 		return NULL;
 	}
 
-	Po_FFI* binding = hashmap_get(&((Po_FuncMap*)env->code->ffi_bindings)->map, key);
+	Po_FFI* binding = hashmap_base_get(&((Po_FuncMap*)env->code->ffi_bindings)->map, key);
 	if (!binding) {
 		env->builtin_error = Err_poco_ffi_func_not_found;
 	}
@@ -1365,12 +1372,12 @@ Po_FFI* po_ffi_find_binding_by_name(const Poco_run_env* env, const char* name)
 		return NULL;
 	}
 
-	void* key = (void*)hashmap_get(&env->func_map->name_map, name);
+	void* key = (void*)hashmap_base_get(&env->func_map->name_map, name);
 	if (!key) {
 		return NULL;
 	}
 
-	Po_FFI* binding = (Po_FFI*)hashmap_get(&env->func_map->map, key);
+	Po_FFI* binding = (Po_FFI*)hashmap_base_get(&env->func_map->map, key);
 	return binding;
 }
 
@@ -1429,8 +1436,8 @@ int po_ffi_build_structures(Poco_run_env* env)
 			goto ERROR;
 		}
 		{
-			void* existing_function = hashmap_get(&env->func_map->name_map, binding->name);
-			Po_FFI* existing_binding = hashmap_get(&env->func_map->map, binding->function);
+			void* existing_function = hashmap_base_get(&env->func_map->name_map, binding->name);
+			Po_FFI* existing_binding = hashmap_base_get(&env->func_map->map, binding->function);
 
 			/* Every translation unit parses the registered prototype catalog in
 			 * its own root scope. Collapse those identical native frames when the
@@ -1440,14 +1447,14 @@ int po_ffi_build_structures(Poco_run_env* env)
 				continue;
 			}
 		}
-		if (hashmap_get(&env->func_map->name_map, binding->name) != NULL) {
+		if (hashmap_base_get(&env->func_map->name_map, binding->name) != NULL) {
 			poco_set_error(env != NULL ? env->vm : NULL,
 						   "FFI binding '%s' duplicates an existing function name.", binding->name);
 			po_ffi_delete(binding);
 			err = Err_poco_ffi_invalid_binding;
 			goto ERROR;
 		}
-		if (hashmap_get(&env->func_map->map, binding->function) != NULL) {
+		if (hashmap_base_get(&env->func_map->map, binding->function) != NULL) {
 			poco_set_error(env != NULL ? env->vm : NULL,
 						   "FFI binding '%s' duplicates an existing function address.",
 						   binding->name);
@@ -1456,7 +1463,7 @@ int po_ffi_build_structures(Poco_run_env* env)
 			goto ERROR;
 		}
 
-		put_result = hashmap_put(&env->func_map->name_map, binding->name, binding->function);
+		put_result = hashmap_base_put(&env->func_map->name_map, binding->name, binding->function);
 		if (put_result < 0) {
 			poco_set_error(env != NULL ? env->vm : NULL,
 						   "Unable to add FFI binding '%s' to the name map.", binding->name);
@@ -1464,9 +1471,9 @@ int po_ffi_build_structures(Poco_run_env* env)
 			err = Err_poco_ffi_no_map_insert;
 			goto ERROR;
 		}
-		put_result = hashmap_put(&env->func_map->map, binding->function, binding);
+		put_result = hashmap_base_put(&env->func_map->map, binding->function, binding);
 		if (put_result < 0) {
-			hashmap_remove(&env->func_map->name_map, binding->name);
+			hashmap_base_remove(&env->func_map->name_map, binding->name);
 			poco_set_error(env != NULL ? env->vm : NULL,
 						   "Unable to add FFI binding '%s' to the address map.", binding->name);
 			po_ffi_delete(binding);
@@ -1645,7 +1652,7 @@ Errcode po_ffi_activation_calls_create(PocoActivation* activation)
 	if (func_map == NULL) {
 		return Success;
 	}
-	hashmap_foreach(key, binding, &func_map->map)
+	PO_HASHMAP_FOREACH(key, binding, &func_map->map)
 	{
 		(void)key;
 		if (po_ffi_is_variadic(binding)) {

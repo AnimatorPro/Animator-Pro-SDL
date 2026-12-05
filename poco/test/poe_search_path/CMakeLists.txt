@@ -24,6 +24,9 @@ function(add_poe_search_fixture TARGET OUTPUT_NAME OUTPUT_DIR VALUE)
         OUTPUT_NAME "${OUTPUT_NAME}"
         LIBRARY_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
         RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+        # MSVC also writes an import library per module; same-named modules
+        # would share one and the parallel links collide.
+        ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/implib/${TARGET}"
     )
 endfunction()
 

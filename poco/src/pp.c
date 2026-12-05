@@ -109,12 +109,14 @@
 #include "ppeval.h"
 #include "stdtypes.h"
 #include <ctype.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <unistd.h>
 #ifdef _WIN32
-#include <windows.h>
+#include <direct.h> /* getcwd */
+#include "poco_windows.h"
 #else
+#include <unistd.h>
 #include <limits.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>

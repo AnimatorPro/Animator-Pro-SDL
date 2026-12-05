@@ -2,6 +2,11 @@ cmake_minimum_required(VERSION 3.16 FATAL_ERROR)
 
 find_package(Threads REQUIRED)
 
+# Windows has no <pthread.h>; the threaded tests get a small Win32 one.
+if(WIN32)
+    include_directories("${CMAKE_CURRENT_SOURCE_DIR}/win32_pthread")
+endif()
+
 # Nothing in this suite may read the consumer's source tree.  Animator
 # compatibility audits live in src/ani_poco, where the Animator source is.
 
@@ -1528,13 +1533,17 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang")
     target_compile_options(poco_core PRIVATE -mno-global-merge)
 endif()
 
-add_test(
-    NAME "poco_global_state_inventory"
-    COMMAND "${CMAKE_COMMAND}"
-        "-DPOCO_CORE_LIBRARY=$<TARGET_FILE:poco_core>"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/verify-global-state.cmake"
-)
-set_tests_properties("poco_global_state_inventory" PROPERTIES TIMEOUT 30)
+# The audit reads section names with nm or objdump, which a Windows build
+# does not have; the source it audits is the same everywhere.
+if(NOT WIN32)
+    add_test(
+        NAME "poco_global_state_inventory"
+        COMMAND "${CMAKE_COMMAND}"
+            "-DPOCO_CORE_LIBRARY=$<TARGET_FILE:poco_core>"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/verify-global-state.cmake"
+    )
+    set_tests_properties("poco_global_state_inventory" PROPERTIES TIMEOUT 30)
+endif()
 
 # The String experiment is compiled by no other configuration, so without this
 # it goes back to rotting the moment someone edits the code around it.

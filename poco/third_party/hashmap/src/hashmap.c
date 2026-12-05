@@ -15,6 +15,21 @@
 
 #include "hashmap_base.h"
 
+/* Leading zero bits of a nonzero unsigned long.  MSVC has no
+ * __builtin_clzl; its unsigned long is 32 bits. */
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+static inline int hashmap_clzl(unsigned long x)
+{
+    unsigned long index;
+
+    _BitScanReverse(&index, x);
+    return 31 - (int)index;
+}
+#else
+#define hashmap_clzl(x) __builtin_clzl(x)
+#endif
+
 
 /* Table sizes must be powers of 2 */
 #define HASHMAP_SIZE_MIN                32
@@ -47,7 +62,7 @@ static inline size_t hashmap_calc_table_size(const struct hashmap_base *hb, size
         table_size = hb->table_size_init;
     } else {
         /* Round table size up to nearest power of 2 */
-        table_size = 1 << ((sizeof(unsigned long) << 3) - __builtin_clzl(table_size - 1));
+        table_size = 1 << ((sizeof(unsigned long) << 3) - hashmap_clzl(table_size - 1));
     }
 
     return table_size;

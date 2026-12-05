@@ -21,7 +21,7 @@
 
 #ifdef _WIN32
 #include <io.h>
-#include <windows.h>
+#include "poco_windows.h"
 #else
 #include <unistd.h>
 #ifdef __APPLE__
