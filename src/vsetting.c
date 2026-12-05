@@ -62,9 +62,12 @@ Errcode load_default_settings(Vset_flidef* fdef)
 }
 
 /***** io routines for vsettings chunk ******/
+/* vs as it goes into a settings file: with an attached view, the user's
+ * zoom settings, not the view's. */
 static void load_vschunk(Vsettings* pvs)
 {
 	*pvs = vs;
+	zoom_user_settings(pvs);
 }
 
 /**** io routines for tsettings file with a linear array for path storage ****/
@@ -241,6 +244,9 @@ Errcode reload_tsettings(Vsettings* pvs, Vset_flidef* fdef)
 
 	if (pvs) {
 		*pvs = buf->vs;
+		if (pvs == &vs) {
+			zoom_view_settings_loaded();
+		}
 	}
 	if (fdef) {
 		*fdef = buf->fdef;
@@ -652,6 +658,7 @@ read_chunk:
 	}
 
 	vs = tset->vs;
+	zoom_view_settings_loaded();
 	goto done;
 
 version_error:

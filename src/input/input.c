@@ -8,9 +8,11 @@
 #include "input.h"
 
 #include "errcodes.h"
+#include "idr_sdl.h"
 #include "idriver.h"
 #include "imath.h"
 #include "jimk.h"
+#include "present.h"
 #include "rastcall.h"
 
 Global_icb icb;
@@ -38,6 +40,156 @@ static void mwaits(void)
 #endif /* INPUT_MACROS */
 }
 
+/* How long a loop that found no input waits for some, in milliseconds. */
+#define INPUT_PACE_MILLIS 4
+
+/* Whether the last poll saw anything new: a move, a key, a button going
+ * down or up. */
+static bool input_arrived(void)
+{
+	return (icb.state & (MMOVE | KEYHIT)) != 0 || ((icb.state ^ icb.ostate) & (MBPEN | MBRIGHT)) != 0;
+}
+
+/* Wait a little for input to arrive, unless a macro is supplying it. */
+static void pace_input(void)
+{
+#ifdef INPUT_MACROS
+	if (icb.macro_mode == USE_MACRO) {
+		return;
+	}
+#endif /* INPUT_MACROS */
+	pj_wait_input_event(INPUT_PACE_MILLIS);
+}
+
+/* The sync of a loop waiting for input: present what changed, and when
+ * nothing was presented and no input came, wait a little for some rather
+ * than spin. */
+static void idle_sync(void)
+{
+	bool pending = pj_present_pending();
+
+	mwaits();
+	if (pending && !pj_present_pending()) {
+		return; /* presented */
+	}
+	if (!input_arrived()) {
+		pace_input();
+	}
+}
+
+/* Draw or undraw the cursor where the next present will not count it as
+ * a change: around a poll, it goes back off before anything shows. */
+static void quiet_cursor(bool draw)
+{
+	pj_present_ignore_writes(1);
+	if (draw) {
+		DRAWCURSOR();
+	} else {
+		UNDRAWCURSOR();
+	}
+	pj_present_ignore_writes(0);
+}
+
+void present_changes(void)
+{
+	static Cursorhdr* shown_curs;
+	static SHORT shown_cx, shown_cy;
+	bool presenting;
+
+	if (!icb.mset.on || icb.mcurs_up != 0) {
+		wait_sync();
+		return;
+	}
+	/* a cursor drawn into the screen changes it where it moved to */
+	if (icb.curs != shown_curs || icb.cx != shown_cx || icb.cy != shown_cy) {
+		pj_present_invalidate();
+	}
+	quiet_cursor(true);
+	++icb.mcurs_up;
+	presenting = pj_present_pending();
+	wait_sync();
+	if (presenting && !pj_present_pending()) {
+		shown_curs = icb.curs;
+		shown_cx = icb.cx;
+		shown_cy = icb.cy;
+	}
+	quiet_cursor(false);
+	--icb.mcurs_up;
+}
+
+bool check_input_paced(ULONG flags)
+{
+	bool ret;
+
+	present_changes();
+	ret = check_input(flags);
+	if (!input_arrived()) {
+		pace_input();
+	}
+	return ret;
+}
+
+static bool quit_requested;
+
+void pj_request_quit(void)
+{
+	quit_requested = true;
+}
+
+bool pj_quit_pending(void)
+{
+	return quit_requested;
+}
+
+void pj_clear_quit(void)
+{
+	quit_requested = false;
+}
+
+/* The longest a timed wait sleeps between looks at the screen and the
+ * wait tasks: about a field. */
+#define TIMED_PACE_MILLIS 15
+
+/* Milliseconds from now until clock_1000 (0 if it has passed), at most
+ * TIMED_PACE_MILLIS. */
+static int pace_until(ULONG clock_1000)
+{
+	LONG left = (LONG)(clock_1000 - (ULONG)pj_clock_1000());
+
+	if (left <= 0) {
+		return 0;
+	}
+	return left < TIMED_PACE_MILLIS ? (int)left : TIMED_PACE_MILLIS;
+}
+
+/* The sync of a timed wait that ends at clock_1000: present what changed;
+ * when nothing was presented, wait until then (or a pace) for input to
+ * arrive, or, when input is not read (a macro plays it, or the caller
+ * does not poll), just sleep. */
+static void timed_sync(ULONG clock_1000, bool polling)
+{
+	bool pending = pj_present_pending();
+	int millis;
+
+	mwaits();
+	if (pending && !pj_present_pending()) {
+		return; /* presented */
+	}
+	if ((millis = pace_until(clock_1000)) <= 0) {
+		return;
+	}
+#ifdef INPUT_MACROS
+	if (icb.macro_mode == USE_MACRO) {
+		polling = false;
+	}
+#endif /* INPUT_MACROS */
+	if (polling) {
+		pj_wait_input_event(millis);
+	} else {
+		pj_sleep_millis(millis);
+	}
+}
+
 /* pause for a couple of milliseconds */
 void wait_millis(int millis)
 {
@@ -45,10 +197,10 @@ void wait_millis(int millis)
 
 	l = pj_clock_1000() + millis;
 	for (;;) {
-		if (pj_clock_1000() >= l) {
+		if ((LONG)(pj_clock_1000() - l) >= 0) {
 			break;
 		}
-		mwaits();
+		timed_sync(l, false);
 	}
 }
 
@@ -308,6 +460,46 @@ void reuse_input(void)
 	icb.reuse = 1;
 }
 
+/* One read of the input device for a single key, the input state left
+ * alone: true if the key read is 'key' (low byte, as check_toggle_abort
+ * compares).  Whatever else the read took from the device, other keys,
+ * clicks and moves, is gone.  Not recorded in a macro.  While a macro
+ * plays the device is not read (false): the macro's own abort check reads
+ * it for a right click and must see the button change. */
+bool poll_take_key(SHORT key)
+{
+	Idriver* idr = (Idriver*)icb.idriver;
+	SHORT got;
+
+#ifdef INPUT_MACROS
+	if (icb.macro_mode == USE_MACRO) {
+		return false;
+	}
+#endif /* INPUT_MACROS */
+	(*idr->lib->input)(idr);
+	idr_clip(idr, 0, 1);
+	if (!idr->does_keys) {
+		got = 0;
+		while (pj_key_is()) {
+			got = (SHORT)pj_key_in();
+			if ((UBYTE)got == (UBYTE)key) {
+				break;
+			}
+		}
+	} else {
+		got = (SHORT)idr->key_code;
+	}
+	return got != 0 && (UBYTE)got == (UBYTE)key;
+}
+
+/* Drop what has been typed or clicked and not yet polled.  One device read
+ * takes everything queued (the SDL driver drains its event queue per
+ * read).  Nothing while a macro plays: its input is the macro's. */
+void discard_input(void)
+{
+	(void)poll_take_key(0);
+}
+
 /***** _poll_input() recursion mechanism *******************************
  * if we are a level down we "push" the icb into the push pointer set
  * to the save area of the previous levels stack. and set the new push
@@ -530,10 +722,10 @@ bool check_input(ULONG flags)
 
 	icb.waithit = flags;
 	if (icb.mset.on && (icb.mcurs_up == 0)) {
-		DRAWCURSOR();
+		quiet_cursor(true);
 		++icb.mcurs_up;
 		ret = _poll_input(0);
-		UNDRAWCURSOR();
+		quiet_cursor(false);
 		--icb.mcurs_up;
 	} else {
 		ret = _poll_input(1);
@@ -555,11 +747,13 @@ void wait_input(ULONG waitflags)
 	}
 
 	icb.waithit = waitflags;
+	/* Whatever the caller did before waiting shows at least once. */
+	pj_present_invalidate();
 	for (;;) {
 		if (_poll_input(do_cursor)) {
 			break;
 		}
-		mwaits();
+		idle_sync();
 	}
 	icb.waithit = 0;
 
@@ -578,6 +772,32 @@ void mac_wait_input(ULONG waitflags, ULONG recflags)
 	icb.recflags = ANY_INPUT;
 }
 
+/* One field of a field-counted wait, ending at *field_end: present and
+ * wait as timed_sync does.  True when the field is over (*field_end is
+ * then the next one's end).  While a macro plays, a field is a poll, as
+ * it always was, so the polls stay in step with the recording. */
+static bool field_sync(ULONG* field_end)
+{
+	ULONG now;
+
+#ifdef INPUT_MACROS
+	if (icb.macro_mode == USE_MACRO) {
+		mwaits();
+		return true;
+	}
+#endif /* INPUT_MACROS */
+	timed_sync(*field_end, true);
+	now = (ULONG)pj_clock_1000();
+	if ((LONG)(now - *field_end) < 0) {
+		return false;
+	}
+	*field_end += icb.clocks_per_field;
+	if ((LONG)(now - *field_end) >= 0) {
+		*field_end = now + icb.clocks_per_field; /* fell behind: no catching up */
+	}
+	return true;
+}
+
 /* recflags will force these items to be recorded in the macro even if timed
  * out, flags are what will satisfy the wait without a timeout,
  * if waitflags are statisfied macro will be recorded at least.
@@ -588,6 +808,7 @@ Errcode mac_vsync_wait_input(ULONG waitflags, ULONG recflags, SHORT fields)
 	bool do_cursor;
 	SHORT omposx;
 	SHORT omposy;
+	ULONG field_end;
 
 	omposx = icb.sx;
 	omposy = icb.sy;
@@ -600,9 +821,9 @@ Errcode mac_vsync_wait_input(ULONG waitflags, ULONG recflags, SHORT fields)
 	}
 
 	icb.waithit = waitflags;
+	field_end = (ULONG)pj_clock_1000() + icb.clocks_per_field;
 	for (;;) {
-		mwaits();
-		if (--fields < 1) {
+		if (field_sync(&field_end) && --fields < 1) {
 			/* set mouse position to old mouse mouse position, this
 			 * will force the poller to set the MMOVE flag and record
 			 * a macro if that is in recflags.
@@ -699,14 +920,13 @@ static Errcode _wait_timeout(ULONG timeout_1000)
 		timeout_1000 -= (ULONG)(t - lt);
 		lt = t;
 
-		/* use vsync if time is > one field */
-		if (timeout_1000 > icb.clocks_per_field) {
-			mwaits();
-		} else if (timeout_1000 > 0x0f) {
-			/* busy wait on 62nd of a sec not synced to beam */
-			t &= ~(0x0f);
-			while (t == (~(0xf) & pj_clock_1000()));
-		}
+		/* present, then wait for input (or, between a macro's polls,
+		 * sleep) until the timeout */
+#ifdef INPUT_MACROS
+		timed_sync(t + timeout_1000, !used_one_macro);
+#else
+		timed_sync(t + timeout_1000, true);
+#endif /* INPUT_MACROS */
 	}
 
 	HIDECURSOR();
@@ -786,8 +1006,9 @@ int anim_wait_input(ULONG waitflags, ULONG forceflags, int maxfields, FUNC func,
 	}
 
 
+	pj_present_invalidate(); /* as wait_input() */
 	for (;;) {
-		mwaits(); /* leave cursor up and wait a field */
+		idle_sync(); /* leave cursor up and wait a field */
 
 		if (fcount-- == 0) {
 			/* count used up do function but check input with no mouse */

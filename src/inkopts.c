@@ -357,7 +357,7 @@ static void set_rad_center(void)
 	hide_mp();
 	save_undo();
 	if (marqi_cut_xy() >= 0) {
-		if (get_rub_circle(&vl.rgc, &vl.rgr, vs.ccolor) >= 0) {
+		if (get_rub_circle(&vl.rgc, &vl.rgr, vs.ccolor, PJ_CLASS_PIC) >= 0) {
 			vl.rgr >>= 1;
 			vs.rgcx = scale_vscoor(vl.rgc.x, vb.pencel->width);
 			vs.rgcy = scale_vscoor(vl.rgc.y, vb.pencel->height);

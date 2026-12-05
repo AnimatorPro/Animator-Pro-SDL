@@ -1,0 +1,1709 @@
+/**
+ **
+ **  OBJPAINT.POC - paint the textures of a Wavefront OBJ model.
+ **
+ **  Run it from the Poco menu.  If the flic still holds the textures of the
+ **  model painted last time, it goes straight back to painting it;
+ **  otherwise it opens the OBJ painter with no model, and Model > Load
+ **  Model turns a model's textures into the flic's frames, one frame per
+ **  texture.  The painter is a mode of its own whose menus are in the
+ **  companion file OBJPAINT.MU.
+ **
+ **  The 2D view shows the current frame's texture with the model's UV
+ **  layout over it.  Every tool paints in it.  Alt+Shift drag pans,
+ **  Alt+Ctrl drag left or right zooms, F goes back to scale 1, W turns the
+ **  wireframe on and off.  Texture > Next and Previous step through the
+ **  textures; Model > Export Textures writes them back to their files.
+ **
+ **  The 3D view shows the model.  Alt drag orbits, Alt+Shift drag pans,
+ **  Alt+Ctrl drag left or right dollies; Ctrl+click picks the part under
+ **  the cursor.  Every tool paints on the model, except with Scrape.
+ **  F frames the active part (the whole model if none), Shift+F
+ **  the whole model; [ and ] step through the parts.  View > 3D, 2D and
+ **  Mixed (2D left, 3D right) choose the views.  Over the model the brush
+ **  ring shows what a stroke begun there would paint.
+ **
+ **  Edit > Undo and Redo (or Backspace and Shift+R, as on the Home screen)
+ **  step back and forward through the strokes, 2D and 3D alike.
+ **
+ **  The Paint menu sets how a 3D stroke is limited: to the part, material,
+ **  UV island, the faces within a cone of the first one's normal or near
+ **  its plane (Limit), reached across edges only (Connected Only), faces
+ **  not seen too edge on (Glancing Cutoff), back faces too, a brush that
+ **  covers the same texels at any distance (Texel-Size Brush), and how far
+ **  past a UV edge a stroke may paint (Seam Padding).  A click on a part
+ **  painted on another texture offers to switch to that texture's frame.
+ **
+ **  Between runs the painter keeps its state in the permanent global
+ **  variables $objpaint.*: the model, its textures (one variable each), the
+ **  texture size, the current frame, the layout, the active part, and the
+ **  camera, view and paint options.  The pixels stay in the flic.
+ **
+ **  The objpaint.poe module does the work on the model; this script only
+ **  asks, and moves textures in and out of frames.
+ **
+ **/
+
+#pragma poco library "objpaint.poe"
+
+/* EnterMode()'s undo flags, the dirty bits and the layouts. */
+#include <mode.h>
+
+/* Err_abort, Err_format, Err_wrong_type. */
+#include <errcodes.h>
+
+/* export_plan() and export_textures(). */
+#include "objpaint/export.poc"
+
+/* Menu bar items: the numbers in OBJPAINT.MU. */
+#define ITEM_LOAD 101
+#define ITEM_RELOAD 102
+#define ITEM_EXPORT_ALL 103
+#define ITEM_EXPORT_CURRENT 104
+#define ITEM_SAVE_FLIC 105
+#define ITEM_QUIT 106
+#define ITEM_WIREFRAME 201
+#define ITEM_3D 202
+#define ITEM_2D 203
+#define ITEM_MIXED 204
+#define ITEM_ISOLATE 205
+#define ITEM_BACKFACES 206
+#define ITEM_AFFINE 207
+#define ITEM_UP_Y 208
+#define ITEM_COLOURS 209
+#define ITEM_NEXT 301
+#define ITEM_PREVIOUS 302
+#define ITEM_ALPHA 303
+#define ITEM_PART_SELECT 401
+#define ITEM_PART_NEXT 402
+#define ITEM_PART_PREVIOUS 403
+#define ITEM_FRAME_PART 404
+#define ITEM_FRAME_ALL 405
+#define ITEM_LIMIT_OFF 501 /* to 506: the limit modes in OBJ_LIMIT_* order */
+#define ITEM_LIMIT_PLANE 506
+#define ITEM_CONNECTED 507
+#define ITEM_GLANCING 508
+#define ITEM_PAINT_BACKFACES 509
+#define ITEM_TEXEL_BRUSH 511
+#define ITEM_SEAM_PADDING 512
+#define ITEM_UNDO 601
+#define ITEM_REDO 602
+
+/* Panel buttons. */
+#define BUTTON_PREVIOUS 1
+#define BUTTON_NEXT 2
+#define BUTTON_WIRE 3
+#define BUTTON_3D 4
+#define BUTTON_2D 5
+#define BUTTON_MIXED 6
+#define BUTTON_PART 7
+#define BUTTON_ISOLATE 8
+
+/* The keys the mode handles. */
+#define FIT_KEY 'f'
+#define WIRE_KEY 'w'
+#define NEXT_PART_KEY ']'
+#define PREVIOUS_PART_KEY '['
+
+/* ObjSetOption's options (op_view.h); colours are 0xRRGGBB. */
+#define OBJ_OPT_WIRE 0
+#define OBJ_OPT_WIRE_RGB 1
+#define OBJ_OPT_DOT_RGB 2
+#define OBJ_OPT_SURROUND_RGB 3
+#define OBJ_OPT_BACKFACES 4
+#define OBJ_OPT_AFFINE 5
+#define OBJ_OPT_GRAD_TOP_RGB 6
+#define OBJ_OPT_GRAD_BOTTOM_RGB 7
+#define OBJ_OPT_UP_Y 8
+#define OBJ_OPT_CAMERA_PLACED 9
+#define OBJ_OPT_ISOLATE 10
+#define OBJ_OPT_ACTIVE_WIRE_RGB 11
+#define OBJ_OPT_PAINT_BACKFACES 12
+#define OBJ_OPT_GLANCING_CUTOFF 13 /* degrees, 0 .. 90 */
+#define OBJ_OPT_SEAM_PADDING 14    /* texels, 0 .. 4 */
+#define OBJ_OPT_LIMIT_MODE 15      /* OBJ_LIMIT_* */
+#define OBJ_OPT_LIMIT_CONNECTED 18 /* 1, 0, or -1 for the mode's default */
+#define OBJ_OPT_TEXEL_BRUSH 19
+
+/* The limit modes (op_view.h). */
+#define OBJ_LIMIT_OFF 0
+#define OBJ_LIMIT_CONE 4
+#define OBJ_LIMIT_PLANE 5
+
+/* Part kinds, and the 3D view's navigations (op_model.h, op_camera.h). */
+#define OBJ_PART_GROUP 0
+#define OBJ_PART_MATERIAL 1
+#define OBJ_PICK_TEXTURE 2 /* ObjPick: the texture (frame) a face shows */
+#define OBJ_NAV_ORBIT 0
+#define OBJ_NAV_PAN 1
+#define OBJ_NAV_DOLLY 2
+
+/* The columns of the divider at the left of the 3D view in the split
+ * layout: ObjPick's x starts right of them. */
+#define DIVIDER_WIDTH 2
+
+/* Part > Select's list: All, the groups, then the materials. */
+#define PART_LIST_MAX 128
+#define PART_NAME_SIZE 64
+
+/* What main was asked to do by ModeRestart() from inside the mode, rather
+ * than a model's path.  '|' is in no path a user picks. */
+#define RESTART_SAVE "|save|"
+#define RESTART_RELOAD "|reload|"
+
+/* resume()'s answers. */
+#define RESUMED 1
+#define NO_RESUME 0  /* nothing to resume, or the user said no */
+#define MISMATCH (-1) /* the flic is no longer the saved textures */
+
+/* The texture view's zoom steps, and how far to drag for one step. */
+#define SCALE_COUNT 8
+#define ZOOM_STEP_PIXELS 32
+
+#define PATH_SIZE 1024
+#define TEXT_SIZE 512
+#define LIST_SIZE 8192
+#define STATE_SIZE 512
+
+int scales[SCALE_COUNT] = {1, 2, 3, 4, 6, 8, 12, 16};
+
+char script_path[PATH_SIZE]; /* argv[0] */
+char obj_path[PATH_SIZE];    /* the model being painted */
+char status[TEXT_SIZE];
+
+/* A model is loaded and the flic holds its textures.  Without one the mode
+ * shows the flic's frame in the 2D view and offers only Model > Load Model,
+ * Save Flic and Quit. */
+Boolean have_model = FALSE;
+
+/* main loaded the model afresh: the camera frames it on entering the mode,
+ * whatever camera was saved. */
+Boolean fresh_load = FALSE;
+
+/* The camera is the whole model framed by the script itself, not yet
+ * moved or framed by the user: a layout change frames it again, so it fits
+ * the new view's shape (the Mixed layout's 3D view is half as wide). */
+Boolean auto_framed = FALSE;
+
+/* The active part: its kind and index, index -1 for none (All). */
+int part_kind = OBJ_PART_GROUP;
+int part_ix = -1;
+
+/* Buttons of the requesters, filled from OBJPAINT.MU. */
+char *buttons[3];
+char button_text[3 * 64];
+
+/* The user's settings that ResizeReset puts back to their defaults. */
+Boolean user_write_alpha;
+int user_color;
+char user_ink[64];
+int user_ink_strength;
+Boolean user_dither;
+Boolean user_filled;
+int user_brush_size;
+Boolean user_two_color_on;
+int user_two_color;
+Boolean user_cycle_draw;
+
+/*----------------------------------------------------------------------------
+ * Messages
+ *--------------------------------------------------------------------------*/
+
+/* The text of key in "NameString objpaint_text" of OBJPAINT.MU, read from
+ * the file: ModeString() only works once the mode has started.  Its
+ * length, or -1. */
+int mu_file_text(char *key, char *buf, int size)
+{
+	char path[PATH_SIZE];
+	char line[TEXT_SIZE + 128];
+	FILE *f;
+	int dot, i, start, end, keylen;
+	Boolean in_text = FALSE;
+	int found = -1;
+
+	strcpy(path, script_path);
+	dot = export_ext_at(path);
+	if (dot >= 0)
+		path[dot] = 0;
+	strcat(path, ".mu");
+	f = fopen(path, "r");
+	if (f == NULL)
+		return -1;
+	keylen = strlen(key);
+	while (found < 0 && fgets(line, sizeof(line), f) != NULL) {
+		i = 0;
+		while (line[i] == ' ' || line[i] == '\t')
+			i = i + 1;
+		if (!in_text) {
+			if (strncmp(line + i, "NameString", 10) == 0 &&
+				strstr(line + i, "objpaint_text") != NULL)
+				in_text = TRUE;
+			continue;
+		}
+		if (line[i] == '}')
+			break;
+		if (strncmp(line + i, key, keylen) != 0)
+			continue;
+		if (line[i + keylen] != ' ' && line[i + keylen] != '\t')
+			continue;
+		start = -1;
+		end = -1;
+		for (i = i + keylen; line[i] != 0; i++) {
+			if (line[i] == '"') {
+				if (start < 0)
+					start = i + 1;
+				else
+					end = i;
+			}
+		}
+		if (start < 0 || end < start)
+			continue;
+		if (end - start > size - 1)
+			end = start + size - 1;
+		for (i = start; i < end; i++)
+			buf[i - start] = line[i];
+		buf[end - start] = 0;
+		found = end - start;
+	}
+	fclose(f);
+	return found;
+}
+
+/* The message key in buf (TEXT_SIZE bytes); the key itself if it is
+ * missing. */
+void text(char *key, char *buf)
+{
+	int n;
+
+	if (InMode())
+		n = ModeString(key, buf, TEXT_SIZE);
+	else
+		n = mu_file_text(key, buf, TEXT_SIZE);
+	if (n < 0)
+		strcpy(buf, key);
+}
+
+/* buttons[ix] is message key. */
+void set_button(int ix, char *key)
+{
+	char t[TEXT_SIZE];
+
+	text(key, t);
+	strncpy(button_text + 64 * ix, t, 63);
+	button_text[64 * ix + 63] = 0;
+	buttons[ix] = button_text + 64 * ix;
+}
+
+/* The file name at the end of path. */
+char *base_name(char *path)
+{
+	int i;
+	int start = 0;
+
+	for (i = 0; path[i] != 0; i++) {
+		if (path[i] == '/' || path[i] == '\\')
+			start = i + 1;
+	}
+	return path + start;
+}
+
+/* Report an error with the message key: "...%s...%d..." of path, err. */
+void report(char *key, char *path, int err)
+{
+	char fmt[TEXT_SIZE];
+	char msg[TEXT_SIZE + PATH_SIZE];
+
+	text(key, fmt);
+	sprintf(msg, fmt, path, err);
+	Qtext("%s", msg);
+}
+
+/*----------------------------------------------------------------------------
+ * Saved state: $objpaint.* global variables
+ *--------------------------------------------------------------------------*/
+
+/* The integer variable name, def if it is not set. */
+int get_int_var(char *name, int def)
+{
+	char value[64];
+
+	if (GlobalVarGet(name, value) < 0)
+		return def;
+	return atoi(value);
+}
+
+void set_int_var(char *name, int value)
+{
+	char buf[64];
+
+	sprintf(buf, "%d", value);
+	GlobalVarSet(name, buf);
+}
+
+/* The index just past the n-th space of s (n from 1), -1 if there is none. */
+int after_space(char *s, int n)
+{
+	int i;
+
+	for (i = 0; s[i] != 0; i++) {
+		if (s[i] == ' ') {
+			n = n - 1;
+			if (n == 0)
+				return i + 1;
+		}
+	}
+	return -1;
+}
+
+/* Texture ix's variable, "slot alpha cropped orig_w orig_h path": its
+ * fields, FALSE if it is not there. */
+Boolean get_texture_var(int ix, int *alpha, char *path)
+{
+	char name[64];
+	char value[PATH_SIZE + 64];
+	int at;
+
+	sprintf(name, "$objpaint.tex.%d", ix);
+	if (GlobalVarGet(name, value) < 0)
+		return FALSE;
+	at = after_space(value, 1);
+	if (at < 0)
+		return FALSE;
+	*alpha = atoi(value + at);
+	at = after_space(value, 5);
+	if (at < 0)
+		return FALSE;
+	strcpy(path, value + at);
+	return TRUE;
+}
+
+/* The saved active part, "kind ix", into part_kind and part_ix: none if
+ * it is not there or the model has no such part. */
+void read_part_var(void)
+{
+	char value[64];
+	int at, kind, ix;
+
+	part_kind = OBJ_PART_GROUP;
+	part_ix = -1;
+	if (GlobalVarGet("$objpaint.part", value) < 0)
+		return;
+	at = after_space(value, 1);
+	if (at < 0)
+		return;
+	kind = atoi(value);
+	ix = atoi(value + at);
+	if (kind != OBJ_PART_GROUP && kind != OBJ_PART_MATERIAL)
+		return;
+	if (ix < 0 || ix >= ObjPartCount(kind))
+		return;
+	part_kind = kind;
+	part_ix = ix;
+}
+
+/* Write everything the next run needs to continue. */
+void write_state(void)
+{
+	char name[64];
+	char value[PATH_SIZE + 64];
+	char path[PATH_SIZE];
+	char state[STATE_SIZE];
+	int n = ObjTextureCount();
+	int i, slot, w, h, cropped;
+
+	GlobalVarSet("$objpaint.obj", obj_path);
+	set_int_var("$objpaint.count", n);
+	GetSize(&w, &h);
+	sprintf(value, "%d %d", w, h);
+	GlobalVarSet("$objpaint.size", value);
+	for (i = 0; i < n; i++) {
+		if (ObjTextureInfo(i, path, PATH_SIZE, &slot, &w, &h) < 0)
+			strcpy(path, "");
+		cropped = 0;
+		if (ObjTextureIsCropped(i))
+			cropped = 1;
+		/* the original size is kept for a cropped texture only */
+		if (!cropped) {
+			w = 0;
+			h = 0;
+		}
+		sprintf(name, "$objpaint.tex.%d", i);
+		sprintf(value, "%d %d %d %d %d %s", slot, ObjTextureGetAlpha(i), cropped, w, h, path);
+		GlobalVarSet(name, value);
+	}
+	/* the variables of a model with more textures go */
+	for (;;) {
+		sprintf(name, "$objpaint.tex.%d", i);
+		if (GlobalVarDelete(name) < 0)
+			break;
+		i = i + 1;
+	}
+	set_int_var("$objpaint.frame", GetFrame());
+	if (InMode())
+		set_int_var("$objpaint.layout", ModeGetLayout());
+	sprintf(value, "%d %d", part_kind, part_ix);
+	GlobalVarSet("$objpaint.part", value);
+	if (ObjGetState(state, sizeof(state)) >= 0)
+		GlobalVarSet("$objpaint.state", state);
+}
+
+/*----------------------------------------------------------------------------
+ * The user's settings across ResizeReset
+ *--------------------------------------------------------------------------*/
+
+void save_user_settings(void)
+{
+	user_write_alpha = GetPicWriteAlpha();
+	user_color = GetColor();
+	GetInk(user_ink);
+	user_ink_strength = GetInkStrength();
+	user_dither = GetInkDither();
+	user_filled = GetFilled();
+	user_brush_size = GetBrushSize();
+	user_two_color_on = GetTwoColorOn();
+	user_two_color = GetTwoColor();
+	user_cycle_draw = GetCycleDraw();
+}
+
+void restore_user_settings(void)
+{
+	SetPicWriteAlpha(user_write_alpha);
+	SetColor(user_color);
+	SetInk(user_ink);
+	SetInkStrength(user_ink_strength);
+	SetInkDither(user_dither);
+	SetFilled(user_filled);
+	SetBrushSize(user_brush_size);
+	SetTwoColorOn(user_two_color_on);
+	SetTwoColor(user_two_color);
+	SetCycleDraw(user_cycle_draw);
+}
+
+/*----------------------------------------------------------------------------
+ * Loading
+ *--------------------------------------------------------------------------*/
+
+/* Show the model's load warnings, if there are any. */
+void show_warnings(void)
+{
+	char fmt[TEXT_SIZE];
+	char list[LIST_SIZE];
+	char line[TEXT_SIZE];
+	int n = ObjWarningCount();
+	int i;
+
+	if (n <= 0)
+		return;
+	text("warnings", fmt);
+	sprintf(list, fmt, base_name(obj_path));
+	for (i = 0; i < n; i++) {
+		if (ObjWarning(i, line, sizeof(line)) >= 0) {
+			if (strlen(list) + strlen(line) + 2 >= LIST_SIZE)
+				break;
+			strcat(list, "\n");
+			strcat(list, line);
+		}
+	}
+	Qtext("%s", list);
+}
+
+/* The blank texture's size, on the size panel: FALSE if cancelled. */
+Boolean ask_texture_size(int *w, int *h)
+{
+	char title[TEXT_SIZE];
+
+	text("blank_size", title);
+	return Qsize(w, h, 1, 4096, title);
+}
+
+/* A model naming no texture: an image file or a blank texture for all its
+ * materials.  FALSE if the user cancelled. */
+Boolean add_first_texture(void)
+{
+	char fmt[TEXT_SIZE];
+	char msg[TEXT_SIZE + PATH_SIZE];
+	char prompt[TEXT_SIZE];
+	char path[PATH_SIZE];
+	int w = 256;
+	int h = 256;
+	int choice, err;
+
+	text("no_textures", fmt);
+	sprintf(msg, fmt, base_name(obj_path));
+	set_button(0, "image_file");
+	set_button(1, "blank");
+	set_button(2, "cancel");
+	choice = Qchoice(buttons, 3, "%s", msg);
+	if (choice == 1) {
+		text("pick_image", prompt);
+		set_button(0, "open");
+		if (!Qfile(".*", buttons[0], "", path, FALSE, prompt))
+			return FALSE;
+		err = ObjTextureAddFile(path);
+	} else if (choice == 2) {
+		if (!ask_texture_size(&w, &h))
+			return FALSE;
+		err = ObjTextureAddBlank(w, h);
+	} else {
+		return FALSE;
+	}
+	if (err < 0) {
+		report("load_failed", path, err);
+		return FALSE;
+	}
+	return TRUE;
+}
+
+/* The crop warning, when textures will be cropped to w x h: TRUE to go
+ * on. */
+Boolean crop_ok(int w, int h)
+{
+	char fmt[TEXT_SIZE];
+	char line[TEXT_SIZE + PATH_SIZE];
+	char list[LIST_SIZE];
+	char path[PATH_SIZE];
+	int i, slot, ow, oh;
+
+	text("crop_head", fmt);
+	sprintf(list, fmt, w, h);
+	text("crop_line", fmt);
+	for (i = 0; i < ObjTextureCount(); i++) {
+		if (ObjTextureIsCropped(i) && ObjTextureInfo(i, path, PATH_SIZE, &slot, &ow, &oh) >= 0) {
+			sprintf(line, fmt, base_name(path), ow, oh, w, h);
+			if (strlen(list) + strlen(line) + 2 >= LIST_SIZE - TEXT_SIZE)
+				break;
+			strcat(list, "\n");
+			strcat(list, line);
+		}
+	}
+	text("crop_tail", line);
+	strcat(list, "\n\n");
+	strcat(list, line);
+	set_button(0, "continue");
+	set_button(1, "cancel");
+	return Qchoice(buttons, 2, "%s", list) == 1;
+}
+
+/* Load the model at path, then, unless the user cancels, make the flic its
+ * textures: one frame each, at the texture size.  confirm: ask before
+ * replacing the flic.  0 when the flic holds the textures; Err_abort if the
+ * user cancelled before the flic was touched; another error if the load
+ * failed. */
+int load_model(char *path, Boolean confirm)
+{
+	char fmt[TEXT_SIZE];
+	char msg[TEXT_SIZE + PATH_SIZE];
+	char tex[PATH_SIZE];
+	int cmap[768];
+	int err, n, w, h, i, slot, tw, th;
+	int cropped;
+
+	/* path may be obj_path itself */
+	strcpy(tex, path);
+	strcpy(obj_path, tex);
+	path = obj_path;
+	err = ObjLoad(path);
+	if (err == Err_wrong_type) {
+		report("no_uvs", base_name(path), err);
+		return err;
+	}
+	if (err == Err_format) {
+		report("no_faces", base_name(path), err);
+		return err;
+	}
+	if (err < 0) {
+		report("load_failed", path, err);
+		return err;
+	}
+	show_warnings();
+	if (ObjTextureCount() == 0 && !add_first_texture()) {
+		ObjFree();
+		return Err_abort;
+	}
+	n = ObjTextureCount();
+	cropped = ObjTexturePlanSizes(&w, &h);
+	if (cropped < 0 || w <= 0 || h <= 0) {
+		report("load_failed", path, cropped);
+		ObjFree();
+		return cropped;
+	}
+	if (cropped > 0 && !crop_ok(w, h)) {
+		ObjFree();
+		return Err_abort;
+	}
+	if (confirm) {
+		text("replace", fmt);
+		sprintf(msg, fmt, n, base_name(path), w, h);
+		if (!Qquestion("%s", msg)) {
+			ObjFree();
+			return Err_abort;
+		}
+	}
+
+	/* ResizeReset puts every setting back to its default: keep the user's */
+	save_user_settings();
+	have_model = FALSE;
+	err = ResizeReset(w, h);
+	restore_user_settings();
+	if (err < 0) {
+		report("load_failed", path, err);
+		return err;
+	}
+	err = SetFrameCount(n);
+	if (err < 0) {
+		report("load_failed", path, err);
+		return err;
+	}
+	for (i = 0; i < n; i++) {
+		SetFrame(i);
+		err = ObjTextureImport(i, GetPicScreen(), cmap, 0);
+		if (err < 0) {
+			ObjTextureInfo(i, tex, PATH_SIZE, &slot, &tw, &th);
+			report("import_failed", tex, err);
+		} else {
+			SetScreenColorMap(GetPicScreen(), cmap);
+		}
+		PicDirtied();
+	}
+	SetFrame(0);
+	part_kind = OBJ_PART_GROUP;
+	part_ix = -1;
+	fresh_load = TRUE;
+	have_model = TRUE;
+	write_state();
+	return 0;
+}
+
+/* The saved model, if the flic still holds its textures: load it and fill
+ * the module's copies of the textures from the frames as painted.  RESUMED,
+ * NO_RESUME (nothing saved), or MISMATCH (the flic or the model changed).
+ * The saved model's path is left in obj_path. */
+int resume(void)
+{
+	char size[64];
+	char path[PATH_SIZE];
+	char state[STATE_SIZE];
+	int count, w, h, fw, fh, i, alpha, err, at;
+
+	obj_path[0] = 0;
+	if (GlobalVarGet("$objpaint.obj", obj_path) < 0 || obj_path[0] == 0)
+		return NO_RESUME;
+	if (!ObjFileExists(obj_path))
+		return NO_RESUME;
+	count = get_int_var("$objpaint.count", 0);
+	if (GlobalVarGet("$objpaint.size", size) < 0)
+		return MISMATCH;
+	w = atoi(size);
+	at = after_space(size, 1);
+	if (at < 0)
+		return MISMATCH;
+	h = atoi(size + at);
+	GetSize(&fw, &fh);
+	if (count <= 0 || count != GetFrameCount() || w != fw || h != fh)
+		return MISMATCH;
+	err = ObjLoad(obj_path);
+	if (err < 0)
+		return MISMATCH;
+	/* a model with no maps had its texture picked or made blank */
+	if (ObjTextureCount() == 0 && get_texture_var(0, &alpha, path)) {
+		if (path[0] == 0)
+			ObjTextureAddBlank(w, h);
+		else
+			ObjTextureAddFile(path);
+	}
+	ObjTexturePlanSizes(&fw, &fh);
+	if (ObjTextureCount() != count || fw != w || fh != h)
+		return MISMATCH;
+	for (i = 0; i < count; i++) {
+		if (get_texture_var(i, &alpha, path))
+			ObjTextureSetAlpha(i, alpha);
+		SetFrame(i);
+		err = ObjTextureSync(i, GetPicScreen());
+		if (err < 0)
+			return MISMATCH;
+	}
+	i = get_int_var("$objpaint.frame", 0);
+	if (i < 0 || i >= count)
+		i = 0;
+	SetFrame(i);
+	read_part_var();
+	/* the camera and view options as they were: main writes them back */
+	if (GlobalVarGet("$objpaint.state", state) >= 0)
+		ObjSetState(state);
+	have_model = TRUE;
+	return RESUMED;
+}
+
+/* Save the flic, asked for by Model > Save Flic (the mode cannot). */
+void save_flic(void)
+{
+	char path[PATH_SIZE];
+	int err;
+
+	if (GlobalVarGet("objpaint.save_to", path) < 0)
+		return;
+	GlobalVarDelete("objpaint.save_to");
+	err = SaveFlic(path);
+	if (err < 0)
+		report("save_failed", path, err);
+}
+
+/* Into the mode: with the model the flic holds if there is one (straight
+ * back to painting it), else with none.  A Load Model from inside the mode
+ * comes back here with its path; Save Flic and Reload Textures with theirs. */
+int main(int argc, char **argv)
+{
+	int err;
+
+	strcpy(script_path, argv[0]);
+	status[0] = 0;
+	have_model = FALSE;
+	if (argc == 2 && strcmp(argv[1], RESTART_SAVE) == 0) {
+		save_flic();
+		resume();
+	} else if (argc == 2 && strcmp(argv[1], RESTART_RELOAD) == 0) {
+		if (GlobalVarGet("$objpaint.obj", obj_path) >= 0)
+			load_model(obj_path, FALSE);
+	} else if (argc == 2) {
+		err = load_model(argv[1], TRUE);
+		/* cancelled before the flic changed: back to the model it holds */
+		if (err == Err_abort)
+			resume();
+	} else {
+		resume();
+	}
+	/* with no model the saved state is left alone, for the flic that
+	 * holds its textures */
+	if (have_model)
+		write_state();
+	EnterMode("objpaint", MODE_UNDO_LIVE);
+	return 0;
+}
+
+/*----------------------------------------------------------------------------
+ * The texture view
+ *--------------------------------------------------------------------------*/
+
+/* The source that centres a picture size pixels long in a view view_size
+ * pixels long at scale: 0 when the picture fits. */
+int centred_source(int size, int view_size, int scale)
+{
+	int shown = view_size / scale;
+
+	if (view_size <= 0 || shown >= size)
+		return 0;
+	return (size - shown) / 2;
+}
+
+/* The picture pixel at the middle of the view along one axis. */
+int middle_texel(int source, int size, int view_size, int scale)
+{
+	int shown = view_size / scale;
+
+	if (shown > size)
+		shown = size;
+	return source + shown / 2;
+}
+
+/* Scale 1, the texture centred in the view. */
+void fit_view(void)
+{
+	int vx, vy, vw, vh, width, height;
+
+	ModeGetViewRect(MODE_VIEW_TEXTURE, &vx, &vy, &vw, &vh);
+	GetSize(&width, &height);
+	ModeSetTextureZoom(1, centred_source(width, vw, 1), centred_source(height, vh, 1));
+}
+
+/* Alt+Shift drag: the texture follows the cursor until the pen is up. */
+void pan_drag(int start_x, int start_y)
+{
+	int scale, src_x, src_y, x, y, left, right, key;
+	int last_x = start_x;
+	int last_y = start_y;
+
+	ModeGetTextureZoom(&scale, &src_x, &src_y);
+	for (;;) {
+		PhysicalPollInput(&x, &y, &left, &right, &key);
+		if (!left)
+			break;
+		if (x != last_x || y != last_y) {
+			ModeSetTextureZoom(scale, src_x - (x - start_x) / scale, src_y - (y - start_y) / scale);
+			last_x = x;
+			last_y = y;
+		}
+	}
+}
+
+/* The source that puts picture pixel mid at the middle of a view
+ * view_size pixels long at scale, along one axis of a picture size long.
+ * Where the picture fits, source 0 centres it, so the middle is size / 2
+ * from the source; otherwise view_size / scale / 2. */
+int centre_source(int mid, int size, int view_size, int scale)
+{
+	int shown = view_size / scale;
+
+	if (shown > size)
+		shown = size;
+	return mid - shown / 2;
+}
+
+/* The step of scales[] nearest below scale. */
+int scale_step(int scale)
+{
+	int i = SCALE_COUNT - 1;
+
+	while (i > 0 && scales[i] > scale)
+		i = i - 1;
+	return i;
+}
+
+/* Alt+Ctrl drag: one zoom step per ZOOM_STEP_PIXELS across, right in and
+ * left out, about the view's centre. */
+void zoom_drag(int view, int start_x)
+{
+	int scale, src_x, src_y, x, y, left, right, key;
+	int vx, vy, vw, vh, width, height, mid_x, mid_y, first, step;
+	int last_step;
+
+	ModeGetTextureZoom(&scale, &src_x, &src_y);
+	ModeGetViewRect(view, &vx, &vy, &vw, &vh);
+	GetSize(&width, &height);
+	mid_x = middle_texel(src_x, width, vw, scale);
+	mid_y = middle_texel(src_y, height, vh, scale);
+	first = scale_step(scale);
+	last_step = first;
+	for (;;) {
+		PhysicalPollInput(&x, &y, &left, &right, &key);
+		if (!left)
+			break;
+		step = first + (x - start_x) / ZOOM_STEP_PIXELS;
+		if (step < 0)
+			step = 0;
+		if (step > SCALE_COUNT - 1)
+			step = SCALE_COUNT - 1;
+		if (step != last_step) {
+			scale = scales[step];
+			ModeSetTextureZoom(scale, centre_source(mid_x, width, vw, scale),
+							   centre_source(mid_y, height, vh, scale));
+			last_step = step;
+		}
+	}
+}
+
+/*----------------------------------------------------------------------------
+ * The mode
+ *--------------------------------------------------------------------------*/
+
+/* The active part's name in buf (TEXT_SIZE bytes); FALSE for none. */
+Boolean part_name(char *buf)
+{
+	char name[TEXT_SIZE];
+
+	if (part_ix < 0 || ObjPartName(part_kind, part_ix, name, PART_NAME_SIZE) < 0)
+		return FALSE;
+	strcpy(buf, name);
+	return TRUE;
+}
+
+/* The Texture menu's alpha check mark and the status line, for the
+ * current frame's texture and the active part. */
+void show_texture(void)
+{
+	char fmt[TEXT_SIZE];
+	char path[PATH_SIZE];
+	char name[TEXT_SIZE];
+	char part[TEXT_SIZE];
+	int frame = GetFrame();
+	int slot, w, h;
+
+	if (!have_model) {
+		text("no_model", status);
+		ModeStatus(status);
+		return;
+	}
+	ModeSetChecked(ITEM_ALPHA, ObjTextureGetAlpha(frame));
+	if (ObjTextureInfo(frame, path, PATH_SIZE, &slot, &w, &h) < 0 || path[0] == 0)
+		text("blank_name", name);
+	else
+		strcpy(name, base_name(path));
+	if (part_name(part)) {
+		text("status_part", fmt);
+		sprintf(status, fmt, base_name(obj_path), frame + 1, ObjTextureCount(), name, part);
+	} else {
+		text("status", fmt);
+		sprintf(status, fmt, base_name(obj_path), frame + 1, ObjTextureCount(), name);
+	}
+	ModeStatus(status);
+}
+
+/*----------------------------------------------------------------------------
+ * View options
+ *--------------------------------------------------------------------------*/
+
+Boolean option_on(int option)
+{
+	return ObjGetOption(option) != 0.0;
+}
+
+void show_paint_options(void);
+
+/* The View and Paint menus' and the panel's check marks for the
+ * options. */
+void show_options(void)
+{
+	ModeSetChecked(ITEM_WIREFRAME, option_on(OBJ_OPT_WIRE));
+	ModeSetButton(BUTTON_WIRE, option_on(OBJ_OPT_WIRE));
+	ModeSetChecked(ITEM_ISOLATE, option_on(OBJ_OPT_ISOLATE));
+	ModeSetButton(BUTTON_ISOLATE, option_on(OBJ_OPT_ISOLATE));
+	ModeSetChecked(ITEM_BACKFACES, option_on(OBJ_OPT_BACKFACES));
+	ModeSetChecked(ITEM_AFFINE, option_on(OBJ_OPT_AFFINE));
+	ModeSetChecked(ITEM_UP_Y, option_on(OBJ_OPT_UP_Y));
+	show_paint_options();
+}
+
+/* Turn an on/off option over, and redraw the views. */
+void toggle_option(int option)
+{
+	if (option_on(option))
+		ObjSetOption(option, 0.0);
+	else
+		ObjSetOption(option, 1.0);
+	show_options();
+	ModeInvalidate(MODE_DIRTY_OVERLAY);
+}
+
+void frame_part(int ix);
+
+/* Up Axis Y turns the model: frame the whole of it again, the script's
+ * framing still the script's. */
+void toggle_up_y(void)
+{
+	Boolean was_auto = auto_framed;
+
+	toggle_option(OBJ_OPT_UP_Y);
+	frame_part(-1);
+	auto_framed = was_auto;
+}
+
+/* View > View Colours...: pick an element, then a colour of the palette
+ * for it. */
+void view_colours(void)
+{
+	char head[TEXT_SIZE];
+	char names[6 * 64];
+	char *choices[6];
+	int options[6];
+	char *keys[6];
+	int i, choice, c, r, g, b;
+
+	keys[0] = "colour_grad_top";
+	options[0] = OBJ_OPT_GRAD_TOP_RGB;
+	keys[1] = "colour_grad_bottom";
+	options[1] = OBJ_OPT_GRAD_BOTTOM_RGB;
+	keys[2] = "colour_wire";
+	options[2] = OBJ_OPT_WIRE_RGB;
+	keys[3] = "colour_active_wire";
+	options[3] = OBJ_OPT_ACTIVE_WIRE_RGB;
+	keys[4] = "colour_dot";
+	options[4] = OBJ_OPT_DOT_RGB;
+	keys[5] = "colour_surround";
+	options[5] = OBJ_OPT_SURROUND_RGB;
+	for (i = 0; i < 6; i++) {
+		text(keys[i], head);
+		strncpy(names + 64 * i, head, 63);
+		names[64 * i + 63] = 0;
+		choices[i] = names + 64 * i;
+	}
+	text("view_colours", head);
+	choice = Qmenu(choices, 6, head);
+	if (choice < 1 || choice > 6)
+		return;
+	c = Qcolor();
+	if (c < 0)
+		return;
+	GetColorMap(c, &r, &g, &b);
+	ObjSetOption(options[choice - 1], (double)(r * 65536 + g * 256 + b));
+	ModeInvalidate(MODE_DIRTY_OVERLAY | MODE_DIRTY_INK | MODE_DIRTY_CMAP);
+}
+
+/*----------------------------------------------------------------------------
+ * Paint options
+ *--------------------------------------------------------------------------*/
+
+int limit_mode(void)
+{
+	return (int)ObjGetOption(OBJ_OPT_LIMIT_MODE);
+}
+
+/* Connected Only as it applies now: set either way, or the mode's
+ * default (on for the cone and the plane). */
+Boolean connected_on(void)
+{
+	int c = (int)ObjGetOption(OBJ_OPT_LIMIT_CONNECTED);
+	int mode = limit_mode();
+
+	if (c < 0)
+		return mode == OBJ_LIMIT_CONE || mode == OBJ_LIMIT_PLANE;
+	return c != 0;
+}
+
+/* The Paint menu's check marks: the limit mode's radio items and the
+ * toggles. */
+void show_paint_options(void)
+{
+	int mode = limit_mode();
+	int i;
+
+	for (i = ITEM_LIMIT_OFF; i <= ITEM_LIMIT_PLANE; i++)
+		ModeSetChecked(i, i - ITEM_LIMIT_OFF == mode);
+	ModeSetChecked(ITEM_CONNECTED, connected_on());
+	ModeSetChecked(ITEM_PAINT_BACKFACES, option_on(OBJ_OPT_PAINT_BACKFACES));
+	ModeSetChecked(ITEM_TEXEL_BRUSH, option_on(OBJ_OPT_TEXEL_BRUSH));
+}
+
+/* A paint option changed: the marks, and the brush ring, which shows
+ * what a stroke would paint. */
+void paint_option_set(int option, double value)
+{
+	ObjSetOption(option, value);
+	show_paint_options();
+	ModeInvalidate(MODE_DIRTY_OVERLAY);
+}
+
+void toggle_connected(void)
+{
+	if (connected_on())
+		paint_option_set(OBJ_OPT_LIMIT_CONNECTED, 0.0);
+	else
+		paint_option_set(OBJ_OPT_LIMIT_CONNECTED, 1.0);
+}
+
+/* Ask for a whole number option between min and max, with message key. */
+void ask_paint_number(int option, int min, int max, char *key)
+{
+	char prompt[TEXT_SIZE];
+	int n = (int)(ObjGetOption(option) + 0.5);
+
+	text(key, prompt);
+	if (Qnumber(&n, min, max, prompt))
+		paint_option_set(option, (double)n);
+}
+
+/* A pen-down at (x, y) of the 3D view (mode_click's) that did not paint
+ * because the surface there is not the current texture's: offer to switch
+ * to the frame of the texture it shows. */
+void offer_texture(int x, int y)
+{
+	char fmt[TEXT_SIZE];
+	char msg[TEXT_SIZE + PATH_SIZE];
+	char path[PATH_SIZE];
+	char name[TEXT_SIZE];
+	int frame, slot, w, h;
+
+	if (ModeGetLayout() == MODE_LAYOUT_SPLIT)
+		x = x - DIVIDER_WIDTH;
+	frame = ObjPick(MODE_VIEW_PROXY, x, y, OBJ_PICK_TEXTURE);
+	if (frame < 0 || frame >= ObjTextureCount() || frame == GetFrame())
+		return;
+	if (ObjTextureInfo(frame, path, PATH_SIZE, &slot, &w, &h) < 0 || path[0] == 0)
+		text("blank_name", name);
+	else
+		strcpy(name, base_name(path));
+	text("switch_texture", fmt);
+	sprintf(msg, fmt, frame + 1, name);
+	if (!Qquestion("%s", msg))
+		return;
+	SetFrame(frame);
+	ModeInvalidate(MODE_DIRTY_FRAME);
+	show_texture();
+}
+
+/*----------------------------------------------------------------------------
+ * Layouts and the 3D view's camera
+ *--------------------------------------------------------------------------*/
+
+Boolean proxy_open(void)
+{
+	int layout = ModeGetLayout();
+
+	return layout == MODE_LAYOUT_PROXY || layout == MODE_LAYOUT_SPLIT;
+}
+
+/* The View menu's radio check marks and the panel's layout buttons. */
+void show_layout(void)
+{
+	int layout = ModeGetLayout();
+
+	ModeSetChecked(ITEM_3D, layout == MODE_LAYOUT_PROXY);
+	ModeSetChecked(ITEM_2D, layout == MODE_LAYOUT_TEXTURE);
+	ModeSetChecked(ITEM_MIXED, layout == MODE_LAYOUT_SPLIT);
+	ModeSetButton(BUTTON_3D, layout == MODE_LAYOUT_PROXY);
+	ModeSetButton(BUTTON_2D, layout == MODE_LAYOUT_TEXTURE);
+	ModeSetButton(BUTTON_MIXED, layout == MODE_LAYOUT_SPLIT);
+}
+
+/* Frame the whole model once the 3D view is open, if the camera was never
+ * placed (no saved camera, a new model). */
+void frame_if_unplaced(void)
+{
+	if (proxy_open() && (auto_framed || !option_on(OBJ_OPT_CAMERA_PLACED))) {
+		ObjFrame(MODE_VIEW_PROXY, OBJ_PART_GROUP, -1);
+		ModeRedraw(MODE_VIEW_PROXY);
+		auto_framed = TRUE;
+	}
+}
+
+void set_layout(int layout)
+{
+	if (!have_model)
+		layout = MODE_LAYOUT_TEXTURE;
+	ModeSetLayout(layout);
+	if (ModeGetLayout() == MODE_LAYOUT_TEXTURE || ModeGetLayout() == MODE_LAYOUT_SPLIT)
+		fit_view();
+	frame_if_unplaced();
+	show_layout();
+}
+
+/* Frame part ix of the active kind in the 3D view; -1: the whole model.
+ * The camera is then the user's. */
+void frame_part(int ix)
+{
+	if (!proxy_open())
+		return;
+	ObjFrame(MODE_VIEW_PROXY, part_kind, ix);
+	ModeRedraw(MODE_VIEW_PROXY);
+	auto_framed = FALSE;
+}
+
+/* A navigation drag in the 3D view from screen point (x, y): the camera
+ * follows the cursor until the pen is up. */
+void nav_drag(int nav, int start_x, int start_y)
+{
+	int x, y, left, right, key;
+	int last_x = start_x;
+	int last_y = start_y;
+
+	ObjNavBegin(MODE_VIEW_PROXY, nav, start_x, start_y);
+	auto_framed = FALSE;
+	for (;;) {
+		PhysicalPollInput(&x, &y, &left, &right, &key);
+		if (!left)
+			break;
+		if (x != last_x || y != last_y) {
+			ObjNavDrag(x, y);
+			ModeRedraw(MODE_VIEW_PROXY);
+			last_x = x;
+			last_y = y;
+		}
+	}
+	ObjNavEnd();
+}
+
+/* Wait for the pen to come up: a drag that does nothing. */
+void ignore_drag(void)
+{
+	int x, y, left, right, key;
+
+	for (;;) {
+		PhysicalPollInput(&x, &y, &left, &right, &key);
+		if (!left)
+			break;
+	}
+}
+
+/*----------------------------------------------------------------------------
+ * Parts
+ *--------------------------------------------------------------------------*/
+
+/* Part ix of kind becomes the active one (-1: none). */
+void set_part(int kind, int ix)
+{
+	if (ix < -1 || ix >= ObjPartCount(kind))
+		ix = -1;
+	part_kind = kind;
+	part_ix = ix;
+	ObjSetActivePart(kind, ix);
+	show_texture();
+	ModeInvalidate(MODE_DIRTY_OVERLAY);
+}
+
+/* The next part (by 1) or the previous one (by -1) of the active kind,
+ * through All (none) between the last and the first. */
+void step_part(int by)
+{
+	int n = ObjPartCount(part_kind);
+	int ix;
+
+	if (n <= 0)
+		return;
+	/* All is position n of the n + 1 */
+	ix = part_ix;
+	if (ix < 0)
+		ix = n;
+	ix = (ix + by + n + 1) % (n + 1);
+	if (ix == n)
+		ix = -1;
+	set_part(part_kind, ix);
+}
+
+/* Part > Select...: a list of All, the groups, then the materials. */
+void select_part(void)
+{
+	char head[TEXT_SIZE];
+	char fmt[TEXT_SIZE];
+	char name[TEXT_SIZE];
+	char line[TEXT_SIZE + PART_NAME_SIZE];
+	char item_text[PART_LIST_MAX * PART_NAME_SIZE];
+	char *items[PART_LIST_MAX];
+	int kinds[PART_LIST_MAX];
+	int ixs[PART_LIST_MAX];
+	int n = 0;
+	int pos = 0;
+	int kind, i, count, choice;
+
+	text("all_parts", name);
+	strncpy(item_text, name, PART_NAME_SIZE - 1);
+	item_text[PART_NAME_SIZE - 1] = 0;
+	items[0] = item_text;
+	kinds[0] = OBJ_PART_GROUP;
+	ixs[0] = -1;
+	n = 1;
+	for (kind = OBJ_PART_GROUP; kind <= OBJ_PART_MATERIAL; kind++) {
+		if (kind == OBJ_PART_GROUP)
+			text("list_group", fmt);
+		else
+			text("list_material", fmt);
+		count = ObjPartCount(kind);
+		for (i = 0; i < count && n < PART_LIST_MAX; i++) {
+			if (ObjPartName(kind, i, name, PART_NAME_SIZE) < 0)
+				continue;
+			sprintf(line, fmt, name);
+			strncpy(item_text + PART_NAME_SIZE * n, line, PART_NAME_SIZE - 1);
+			item_text[PART_NAME_SIZE * n + PART_NAME_SIZE - 1] = 0;
+			items[n] = item_text + PART_NAME_SIZE * n;
+			kinds[n] = kind;
+			ixs[n] = i;
+			if (kind == part_kind && i == part_ix)
+				pos = n;
+			n = n + 1;
+		}
+	}
+	text("pick_part", head);
+	choice = pos;
+	if (!Qlist(NULL, &choice, items, n, &pos, head))
+		return;
+	if (choice < 0 || choice >= n)
+		return;
+	set_part(kinds[choice], ixs[choice]);
+}
+
+/* A pen-down in the 3D view with an ink that cannot paint there. */
+void ink_refused(void)
+{
+	char msg[TEXT_SIZE];
+
+	text("ink_3d", msg);
+	Qtext("%s", msg);
+}
+
+/* Ctrl+click at (x, y) of the 3D view (mode_click's): the part under it,
+ * of the active kind, becomes the active one; on the background, none. */
+void pick_part(int x, int y)
+{
+	if (ModeGetLayout() == MODE_LAYOUT_SPLIT)
+		x = x - DIVIDER_WIDTH;
+	set_part(part_kind, ObjPick(MODE_VIEW_PROXY, x, y, part_kind));
+}
+
+/*----------------------------------------------------------------------------
+ * Texture menu and Model menu
+ *--------------------------------------------------------------------------*/
+
+/* Step to the next texture (by 1) or the previous one (by -1). */
+void step_texture(int by)
+{
+	int n = ObjTextureCount();
+
+	if (n <= 0)
+		return;
+	SetFrame((GetFrame() + by + n) % n);
+	ModeInvalidate(MODE_DIRTY_FRAME);
+	show_texture();
+}
+
+void toggle_alpha(void)
+{
+	int frame = GetFrame();
+
+	ObjTextureSetAlpha(frame, !ObjTextureGetAlpha(frame));
+	show_texture();
+	ModeInvalidate(MODE_DIRTY_OVERLAY);
+}
+
+/* Model > Export Textures (only < 0) or Export Current (only the frame). */
+void export_menu(int only)
+{
+	char head[TEXT_SIZE];
+	char fmt[TEXT_SIZE];
+	char cropped_note[TEXT_SIZE];
+	char replaced_note[TEXT_SIZE];
+	char dir[PATH_SIZE];
+	char path[PATH_SIZE];
+	char list[LIST_SIZE];
+	int choice, err, i, cut;
+
+	text("export_to", head);
+	set_button(0, "originals");
+	set_button(1, "folder");
+	set_button(2, "cancel");
+	choice = Qchoice(buttons, 3, "%s", head);
+	if (choice == 1) {
+		dir[0] = 0;
+	} else if (choice == 2) {
+		text("pick_folder", head);
+		set_button(0, "save_here");
+		if (!Qfile(".*", buttons[0], "", path, FALSE, head))
+			return;
+		/* the folder of the name chosen */
+		cut = 0;
+		for (i = 0; path[i] != 0; i++) {
+			if (path[i] == '/' || path[i] == '\\')
+				cut = i;
+		}
+		strcpy(dir, path);
+		dir[cut] = 0;
+	} else {
+		return;
+	}
+	text("cropped_note", cropped_note);
+	text("replaced_note", replaced_note);
+	err = export_plan(dir, only, cropped_note, replaced_note, list, sizeof(list));
+	if (err < 0) {
+		text("export_failed", fmt);
+		sprintf(head, fmt, err);
+		Qtext("%s", head);
+		return;
+	}
+	text("export_head", head);
+	if (!Qquestion("%s\n\n%s", head, list))
+		return;
+	err = export_textures(dir, only);
+	if (err < 0) {
+		text("export_failed", fmt);
+		sprintf(head, fmt, err);
+		Qtext("%s", head);
+		return;
+	}
+	write_state();
+	text("exported", fmt);
+	i = 1;
+	if (only < 0)
+		i = ObjTextureCount();
+	sprintf(status, fmt, i);
+	ModeStatus(status);
+}
+
+void load_other_model(void)
+{
+	char prompt[TEXT_SIZE];
+	char path[PATH_SIZE];
+
+	text("pick_model", prompt);
+	set_button(0, "open");
+	if (Qfile(".obj", buttons[0], obj_path, path, FALSE, prompt))
+		ModeRestart(path);
+}
+
+void reload_textures(void)
+{
+	char msg[TEXT_SIZE];
+
+	text("reload", msg);
+	if (Qquestion("%s", msg))
+		ModeRestart(RESTART_RELOAD);
+}
+
+void ask_save_flic(void)
+{
+	char prompt[TEXT_SIZE];
+	char path[PATH_SIZE];
+
+	text("save_flic", prompt);
+	set_button(0, "save");
+	if (Qfile(".flc", buttons[0], "", path, TRUE, prompt)) {
+		GlobalVarSet("objpaint.save_to", path);
+		ModeRestart(RESTART_SAVE);
+	}
+}
+
+/* Menu items and panel buttons that need a model: off without one. */
+int model_items[] = {
+	ITEM_RELOAD, ITEM_EXPORT_ALL, ITEM_EXPORT_CURRENT, ITEM_WIREFRAME, ITEM_3D, ITEM_MIXED,
+	ITEM_ISOLATE, ITEM_BACKFACES, ITEM_AFFINE, ITEM_UP_Y, ITEM_COLOURS, ITEM_NEXT,
+	ITEM_PREVIOUS, ITEM_ALPHA, ITEM_PART_SELECT, ITEM_PART_NEXT, ITEM_PART_PREVIOUS,
+	ITEM_FRAME_PART, ITEM_FRAME_ALL, 501, 502, 503, 504, 505, ITEM_LIMIT_PLANE,
+	ITEM_CONNECTED, ITEM_GLANCING, ITEM_PAINT_BACKFACES, ITEM_TEXEL_BRUSH, ITEM_SEAM_PADDING};
+int model_buttons[] = {BUTTON_PREVIOUS, BUTTON_NEXT, BUTTON_WIRE, BUTTON_3D, BUTTON_MIXED,
+					   BUTTON_PART, BUTTON_ISOLATE};
+
+void show_model_items(void)
+{
+	int i;
+
+	for (i = 0; i < sizeof(model_items) / sizeof(model_items[0]); i++)
+		ModeSetDisabled(model_items[i], !have_model);
+	for (i = 0; i < sizeof(model_buttons) / sizeof(model_buttons[0]); i++)
+		ModeSetButtonDisabled(model_buttons[i], !have_model);
+}
+
+/* The mode with no model: the flic's frame in the 2D view, as the zoom
+ * window shows it, and nothing of the module's. */
+void enter_without_model(void)
+{
+	ModeSetPaint(MODE_VIEW_PROXY, FALSE);
+	ModeSetLayout(MODE_LAYOUT_TEXTURE);
+	fit_view();
+	show_model_items();
+	show_layout();
+	show_texture();
+	ModeInvalidate(MODE_DIRTY_ALL);
+}
+
+void mode_enter(void)
+{
+	char state[STATE_SIZE];
+	int layout = get_int_var("$objpaint.layout", MODE_LAYOUT_TEXTURE);
+
+	if (!have_model) {
+		enter_without_model();
+		return;
+	}
+	ObjViewAttach();
+	/* the tools paint in the 3D view too */
+	ModeSetPaint(MODE_VIEW_PROXY, TRUE);
+	if (GlobalVarGet("$objpaint.state", state) >= 0)
+		ObjSetState(state);
+	if (layout < MODE_LAYOUT_NONE || layout > MODE_LAYOUT_SPLIT)
+		layout = MODE_LAYOUT_TEXTURE;
+	ObjSetActivePart(part_kind, part_ix);
+	ModeSetLayout(layout);
+	if (layout == MODE_LAYOUT_TEXTURE || layout == MODE_LAYOUT_SPLIT)
+		fit_view();
+	if (fresh_load && proxy_open()) {
+		ObjFrame(MODE_VIEW_PROXY, OBJ_PART_GROUP, -1);
+		ModeRedraw(MODE_VIEW_PROXY);
+		auto_framed = TRUE;
+	}
+	fresh_load = FALSE;
+	frame_if_unplaced();
+	show_model_items();
+	show_layout();
+	show_options();
+	show_texture();
+	ModeInvalidate(MODE_DIRTY_ALL);
+}
+
+void mode_exit(void)
+{
+	if (have_model)
+		write_state();
+}
+
+/* Model > Load Model, Save Flic and Quit, and the 2D layout, are all there
+ * is without a model. */
+Boolean needs_model(int id)
+{
+	return id != ITEM_LOAD && id != ITEM_SAVE_FLIC && id != ITEM_QUIT && id != ITEM_2D &&
+		   id != ITEM_UNDO && id != ITEM_REDO;
+}
+
+void mode_menu(int id)
+{
+	if (!have_model && needs_model(id))
+		return;
+	if (id == ITEM_UNDO)
+		ModeUndo();
+	else if (id == ITEM_REDO)
+		ModeRedo();
+	else if (id == ITEM_LOAD)
+		load_other_model();
+	else if (id == ITEM_RELOAD)
+		reload_textures();
+	else if (id == ITEM_EXPORT_ALL)
+		export_menu(-1);
+	else if (id == ITEM_EXPORT_CURRENT)
+		export_menu(GetFrame());
+	else if (id == ITEM_SAVE_FLIC)
+		ask_save_flic();
+	else if (id == ITEM_QUIT)
+		ExitMode(0);
+	else if (id == ITEM_3D)
+		set_layout(MODE_LAYOUT_PROXY);
+	else if (id == ITEM_2D)
+		set_layout(MODE_LAYOUT_TEXTURE);
+	else if (id == ITEM_MIXED)
+		set_layout(MODE_LAYOUT_SPLIT);
+	else if (id == ITEM_WIREFRAME)
+		toggle_option(OBJ_OPT_WIRE);
+	else if (id == ITEM_ISOLATE)
+		toggle_option(OBJ_OPT_ISOLATE);
+	else if (id == ITEM_BACKFACES)
+		toggle_option(OBJ_OPT_BACKFACES);
+	else if (id == ITEM_AFFINE)
+		toggle_option(OBJ_OPT_AFFINE);
+	else if (id == ITEM_UP_Y)
+		toggle_up_y();
+	else if (id == ITEM_COLOURS)
+		view_colours();
+	else if (id == ITEM_PART_SELECT)
+		select_part();
+	else if (id == ITEM_PART_NEXT)
+		step_part(1);
+	else if (id == ITEM_PART_PREVIOUS)
+		step_part(-1);
+	else if (id == ITEM_FRAME_PART)
+		frame_part(part_ix);
+	else if (id == ITEM_FRAME_ALL)
+		frame_part(-1);
+	else if (id == ITEM_NEXT)
+		step_texture(1);
+	else if (id == ITEM_PREVIOUS)
+		step_texture(-1);
+	else if (id == ITEM_ALPHA)
+		toggle_alpha();
+	else if (id >= ITEM_LIMIT_OFF && id <= ITEM_LIMIT_PLANE)
+		paint_option_set(OBJ_OPT_LIMIT_MODE, (double)(id - ITEM_LIMIT_OFF));
+	else if (id == ITEM_CONNECTED)
+		toggle_connected();
+	else if (id == ITEM_GLANCING)
+		ask_paint_number(OBJ_OPT_GLANCING_CUTOFF, 0, 90, "glancing");
+	else if (id == ITEM_PAINT_BACKFACES)
+		toggle_option(OBJ_OPT_PAINT_BACKFACES);
+	else if (id == ITEM_TEXEL_BRUSH)
+		toggle_option(OBJ_OPT_TEXEL_BRUSH);
+	else if (id == ITEM_SEAM_PADDING)
+		ask_paint_number(OBJ_OPT_SEAM_PADDING, 0, 4, "seam_padding");
+}
+
+void mode_button(int id)
+{
+	if (!have_model && id != BUTTON_2D)
+		return;
+	if (id == BUTTON_PREVIOUS)
+		step_texture(-1);
+	else if (id == BUTTON_NEXT)
+		step_texture(1);
+	else if (id == BUTTON_WIRE)
+		toggle_option(OBJ_OPT_WIRE);
+	else if (id == BUTTON_3D)
+		set_layout(MODE_LAYOUT_PROXY);
+	else if (id == BUTTON_2D)
+		set_layout(MODE_LAYOUT_TEXTURE);
+	else if (id == BUTTON_MIXED)
+		set_layout(MODE_LAYOUT_SPLIT);
+	else if (id == BUTTON_PART)
+		select_part();
+	else if (id == BUTTON_ISOLATE)
+		toggle_option(OBJ_OPT_ISOLATE);
+}
+
+/* F: the view under the cursor.  In the 2D view, back to scale 1; in the
+ * 3D view (or with no view under the cursor and the 3D view open), frame
+ * the active part, or the whole model if there is none. */
+void fit_key(void)
+{
+	int x, y;
+	int view;
+
+	ModeGetCursor(&x, &y);
+	view = ModeViewAt(x, y);
+	if (view == MODE_VIEW_TEXTURE || (view < 0 && !proxy_open()))
+		fit_view();
+	else
+		frame_part(part_ix);
+}
+
+Boolean mode_key(int key, int mods)
+{
+	int c = key & 0xff;
+
+	if (!have_model) {
+		/* F still fits the 2D view */
+		if (c == FIT_KEY || c == FIT_KEY - 'a' + 'A') {
+			fit_view();
+			return 1;
+		}
+		return 0;
+	}
+	if (c == FIT_KEY - 'a' + 'A' || (c == FIT_KEY && (mods & MODE_SHIFT) != 0)) {
+		frame_part(-1);
+		return 1;
+	}
+	if (c == FIT_KEY) {
+		fit_key();
+		return 1;
+	}
+	if (c == WIRE_KEY || c == WIRE_KEY - 'a' + 'A') {
+		toggle_option(OBJ_OPT_WIRE);
+		return 1;
+	}
+	if (c == NEXT_PART_KEY) {
+		step_part(1);
+		return 1;
+	}
+	if (c == PREVIOUS_PART_KEY) {
+		step_part(-1);
+		return 1;
+	}
+	return 0;
+}
+
+/* A pen-down in a view that the tool does not take.  3D view: Alt orbits,
+ * Alt+Shift pans, Alt+Ctrl dollies (Ctrl+Alt first, then Shift+Alt, then
+ * Alt, as Boomer has them); Ctrl picks a part; a pen-down the ink cannot
+ * paint with says why, one on another texture's surface offers its frame.
+ * 2D view: Alt+Shift pans, Alt+Ctrl zooms, plain Alt does nothing. */
+Boolean mode_click(int view, int x, int y, int buttons_down, int mods)
+{
+	int vx, vy, vw, vh;
+	Boolean alt = (mods & MODE_ALT) != 0;
+	Boolean ctrl = (mods & MODE_CTRL) != 0;
+	Boolean shift = (mods & MODE_SHIFT) != 0;
+
+	if ((buttons_down & MODE_BUTTON_PEN) == 0)
+		return 0;
+	ModeGetViewRect(view, &vx, &vy, &vw, &vh);
+	if (view == MODE_VIEW_PROXY) {
+		if (alt && ctrl)
+			nav_drag(OBJ_NAV_DOLLY, vx + x, vy + y);
+		else if (alt && shift)
+			nav_drag(OBJ_NAV_PAN, vx + x, vy + y);
+		else if (alt)
+			nav_drag(OBJ_NAV_ORBIT, vx + x, vy + y);
+		else if (ctrl)
+			pick_part(x, y);
+		else if (ModePaintRefused() == MODE_REFUSED_INK)
+			ink_refused();
+		else if (ModePaintRefused() == MODE_REFUSED_SURFACE)
+			offer_texture(x, y);
+		else
+			return 0;
+		return 1;
+	}
+	if (view != MODE_VIEW_TEXTURE || !alt)
+		return 0;
+	if (ctrl)
+		zoom_drag(view, vx + x);
+	else if (shift)
+		pan_drag(vx + x, vy + y);
+	else
+		ignore_drag();
+	return 1;
+}
+
+void mode_refresh(int dirty)
+{
+	if ((dirty & MODE_DIRTY_FRAME) != 0)
+		show_texture();
+}

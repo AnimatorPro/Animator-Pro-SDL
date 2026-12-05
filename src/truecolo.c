@@ -131,9 +131,6 @@ int compromise_cmap(Cmap* s1, Cmap* s2, Cmap* d)
 	pj_cmap_copy(s1, ccmap); /* just in case... */
 	ccount = shuffle_cmap(s1, s2, ccmap);
 	pack_ctable(ccmap->ctab, ccount, d->ctab, COLORS);
-	if (ccount < COLORS) {
-		fold_in_mucolors(d, ccount, vb.screen);
-	}
 	pj_cmap_free(ccmap);
 	return (1);
 }

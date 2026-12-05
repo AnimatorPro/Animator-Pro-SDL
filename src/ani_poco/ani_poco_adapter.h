@@ -10,6 +10,8 @@
 
 #include <poco/poco.h>
 
+#include "ani_poco_services.h"
+
 /* Install every Animator-owned binding category into an otherwise empty VM. */
 PocoStatus ani_poco_register_libraries(PocoVm* vm);
 
@@ -19,7 +21,9 @@ PocoStatus ani_poco_write_library_list(const char* filename);
 /* Write the ordered Animator library categories used for baseline audits. */
 PocoStatus ani_poco_write_library_inventory(const char* filename);
 
-/* Enable the Animator-only fallback needed by retained native POE modules. */
+/* Enable the Animator-only fallback needed by retained native POE modules.
+ * The same hooks answer generic modules' service requests from the registry
+ * in ani_poco_services.h. */
 void ani_poco_configure_legacy_poe(PocoVmOptions* options);
 
 #endif /* ANI_POCO_ADAPTER_H */

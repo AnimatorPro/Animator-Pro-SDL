@@ -118,7 +118,6 @@ static void see_browse_bg(Menuwndo* mw)
 {
 	make_browse_cmap();
 	see_cmap();
-	find_colors();
 	seebg_bblack(mw); /* seebg */
 }
 
@@ -233,7 +232,7 @@ static void text_1_browse(Raster* rast, Vfont* font, Names* el, Pixel color, int
 	}
 
 	gftext(rast, font, el->name, textx, y + brw_cpi_sel.height + 1 + vb.screen->is_hires, color,
-		   TM_MASK1);
+		   TM_MASK1, 0);
 }
 
 static void hilite_1_browse(Button* b, Raster* rast, int x, int y, Names* entry, bool hilit)
@@ -264,7 +263,7 @@ static void draw_1_browse(Button* b, Raster* rast, int x, int y, Names* el)
 									 brw_cpi_sel.height - 2, &psize)) < Success) {
 				gftext(rast, font, cant_read_str,
 					   psize.x + font_xcent_oset(font, cant_read_str, psize.width),
-					   psize.y + font_ycent_oset(font, psize.height), sred, TM_MASK1);
+					   psize.y + font_ycent_oset(font, psize.height), sred, TM_MASK1, 0);
 			} else {
 				psize.x -= 1;
 				psize.y -= 1;
@@ -504,7 +503,6 @@ static void save_view_anim(bool loop)
 	} else {
 		err = view_anim(CPI_NAME, vb.cel_a, loop);
 		make_browse_cmap();
-		find_colors();
 		draw_menu(&bro_menu);
 	}
 	see_cmap();

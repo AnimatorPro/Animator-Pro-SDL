@@ -216,8 +216,6 @@ Errcode init_screen(Screen_mode* smode, Screen_mode* altmode,
 		goto error;
 	}
 
-	init_wrefresh(vb.screen);
-
 	/* save actual operational setting in config file */
 
 	if (memcmp(&sm, &vconfg.smode, sizeof(sm))) {

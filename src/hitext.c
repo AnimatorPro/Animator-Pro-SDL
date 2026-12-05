@@ -198,7 +198,8 @@ static Errcode open_edit_win(Wndo** win)
 	clear_mem(&wi, sizeof(wi));
 	copy_rectfields(vb.pencel, &wi);
 	wi.screen = vb.screen;
-	wi.flags = (WNDO_BACKDROP);
+	/* Text is edited in menu colours over a blank screen. */
+	wi.flags = (WNDO_BACKDROP | WNDO_UICLASS);
 
 	if ((err = open_wndo(win, &wi)) < 0) {
 		goto error;

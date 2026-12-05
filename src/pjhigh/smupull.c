@@ -12,21 +12,18 @@ void scale_pull(Menuhdr* mh, int subspace)
 	pullfmt(mh, subspace, crect.width, crect.height, (Rectangle*)(&vb.screen->wndo.RECTSTART));
 }
 
-/* Load pulldown from default soft-menu file.  Scale it to screen size.
+/* Load pulldown from the soft-menu file sm.  Scale it to screen size.
  * Attatch it to main screen. */
-Errcode load_soft_pull(Menuhdr* mh,  /* where to load pull */
-					   int subspace, /* # of spaces to indent first leaf */
-					   char* name,   /* symbolic name of pulldown */
-					   int muid,     /* Peter's menu id (???) */
-					   void (*selit)(Menuhdr* mh, SHORT menuhit), /* selection function */
-					   int (*enableit)(Menuhdr* mh)) /* Function to grey out items and do
-													  * asterisk setting etc.  Called when
-													  * cursor goes into menu bar.
-													  * May be NULL.  If present function should
-													  * finish by returning menu_dopull(mh) */
+Errcode load_soft_pull_from(Softmenu* sm, /* the soft-menu file to read */
+							Menuhdr* mh,  /* where to load pull */
+							int subspace, /* # of spaces to indent first leaf */
+							char* name,   /* symbolic name of pulldown */
+							int muid,     /* Peter's menu id (???) */
+							void (*selit)(Menuhdr* mh, SHORT menuhit), /* selection function */
+							int (*enableit)(Menuhdr* mh))              /* see load_soft_pull */
 {
 	/* load in the pull */
-	Errcode err = smu_load_pull(&smu_sm, name, mh);
+	Errcode err = smu_load_pull(sm, name, mh);
 
 	if (err == Success) {
 		/* scale it to current screen size */
@@ -44,4 +41,20 @@ Errcode load_soft_pull(Menuhdr* mh,  /* where to load pull */
 	}
 
 	return softerr(err, "!%s", "pull_load", name);
+}
+
+/* Load pulldown from default soft-menu file.  Scale it to screen size.
+ * Attatch it to main screen. */
+Errcode load_soft_pull(Menuhdr* mh,  /* where to load pull */
+					   int subspace, /* # of spaces to indent first leaf */
+					   char* name,   /* symbolic name of pulldown */
+					   int muid,     /* Peter's menu id (???) */
+					   void (*selit)(Menuhdr* mh, SHORT menuhit), /* selection function */
+					   int (*enableit)(Menuhdr* mh)) /* Function to grey out items and do
+													  * asterisk setting etc.  Called when
+													  * cursor goes into menu bar.
+													  * May be NULL.  If present function should
+													  * finish by returning menu_dopull(mh) */
+{
+	return load_soft_pull_from(&smu_sm, mh, subspace, name, muid, selit, enableit);
 }

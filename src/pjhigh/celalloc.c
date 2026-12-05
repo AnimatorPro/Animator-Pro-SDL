@@ -1,9 +1,13 @@
+#include "errcodes.h"
 #include "pjbasics.h"
 
 Errcode valloc_bytemap(Raster** pr, SHORT w, SHORT h)
 {
 	Rasthdr spec;
 
+	if (vb.cel_a == NULL) { /* no display (headless): no screen to match */
+		return (Err_no_display);
+	}
 	copy_rasthdr(vb.cel_a, &spec);
 	spec.width = w;
 	spec.height = h;
@@ -16,6 +20,9 @@ Errcode valloc_ramcel(Rcel** pcel, SHORT w, USHORT h)
 {
 	Rasthdr rastspec;
 
+	if (vb.cel_a == NULL) { /* no display (headless): no screen to match */
+		return (Err_no_display);
+	}
 	copy_rasthdr(vb.cel_a, &rastspec);
 	rastspec.width = w;
 	rastspec.height = h;
@@ -64,6 +71,9 @@ Errcode valloc_anycel(Rcel** pcel, SHORT w, USHORT h)
 	Rcel* cel;
 	Rasthdr spec;
 
+	if (vb.cel_a == NULL) { /* no display (headless): no screen to match */
+		return (Err_no_display);
+	}
 	spec = *(Rasthdr*)vb.cel_a;
 	spec.width = w;
 	spec.height = h;

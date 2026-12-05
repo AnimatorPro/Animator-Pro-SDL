@@ -9,6 +9,7 @@
 #include "pentools.h"
 #include "rastcurs.h"
 #include "softmenu.h"
+#include "tagrast.h"
 #include "timemenu.h"
 #include "zoom.h"
 
@@ -91,7 +92,9 @@ static void see_inkwell(Button* b)
 	SHORT color;
 
 	color = vs.inks[b->identity];
+	pj_class_push(PJ_CLASS_PIC);
 	mb_dinside(b, color);
+	pj_class_pop();
 	if (vs.inks[b->identity] == vs.ccolor) {
 		color = mc_red(b);
 	} else {

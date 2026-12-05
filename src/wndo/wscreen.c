@@ -29,6 +29,7 @@ void close_wscreen(Wscreen* s)
 	}
 
 	cleanup_wait_wndo(s);
+	mc_detach_ui_table(s);
 	while ((w = (Wndo*)get_head(&s->wilist)) != NULL) {
 		_close_wndo(TOSTRUCT(Wndo, W_node, w));
 	}
@@ -65,7 +66,7 @@ Errcode open_wscreen(Wscreen** ps, WscrInit* si)
 		goto nomem_error;
 	}
 
-	s->flags = si->flags & ~(WS_MUCOLORS_UP);
+	s->flags = si->flags;
 
 	init_list(&s->wilist);
 
@@ -118,7 +119,7 @@ Errcode open_wscreen(Wscreen** ps, WscrInit* si)
 	s->mc_ideals = default_mc_ideals;
 	copy_mem(s->mc_ideals, s->mc_lastrgbs, sizeof(s->mc_lastrgbs));
 	copy_mem(default_mc_colors, s->mc_colors, sizeof(s->mc_colors));
-	s->mc_lastalt = 0xFF; /* this will force menucolors to be found */
+	mc_attach_ui_table(s);
 
 	{
 		s->mufont = get_sys_font();

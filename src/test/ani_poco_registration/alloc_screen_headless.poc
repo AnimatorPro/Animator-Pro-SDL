@@ -1,0 +1,20 @@
+/*
+ * The registration harness runs the Animator runtime without a display.
+ * AllocScreen has no screen to match there: it must return an error and
+ * leave the pointer NULL, not crash reading the missing screen.  (No
+ * printf: Animator's printf draws on the screen.)
+ */
+int main()
+{
+	Screen *s = NULL;
+	ErrCode err;
+
+	err = AllocScreen(&s, 16, 16);
+	if (err >= 0) {
+		return 1; /* succeeded without a display */
+	}
+	if (s != NULL) {
+		return 2; /* failed but set the screen */
+	}
+	return 0;
+}

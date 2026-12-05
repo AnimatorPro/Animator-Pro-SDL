@@ -312,9 +312,9 @@ void build_all_clips(Wscreen* ws, USHORT full_update)
 	Cliprect clipped;
 	SHORT* vchanges;
 	int root_obscured = 0;
-	USHORT inflags;
 	Wndo* root;
 
+	(void)full_update;
 	root = &ws->wndo;
 	cw.freeclips = &(root->free_ydots);
 	cw.rect = *((Cliprect*)&(root->x));
@@ -327,7 +327,6 @@ void build_all_clips(Wscreen* ws, USHORT full_update)
 	vchanges = root->vchanges;
 	pj_stuff_words(root->behind.height, vchanges, root->behind.height);
 	vchanges -= root->y; /* adjust for root offset */
-	inflags = root->flags;
 
 	w = (Wndo*)see_head(&(root->W_screen->wilist));
 
@@ -353,8 +352,6 @@ void build_all_clips(Wscreen* ws, USHORT full_update)
 				merge_crect_ydots(&cw, &clipped, w->W_rastid);
 				root_obscured = 1;
 			}
-
-			inflags |= w->flags;
 
 			if ((NEXTX(w->ydots[0]) == w->behind.width) && (w->vchanges[0] == w->behind.height)) {
 				w->onerast = *(w->ydots[0]);
@@ -383,18 +380,6 @@ void build_all_clips(Wscreen* ws, USHORT full_update)
 		root->lib = get_window_lib();
 	} else {
 		root->lib = get_wndo_r1lib(); /* root never offset onerast always 0 */
-	}
-
-	if (full_update) {
-		if (inflags & WNDO_MUCOLORS & ws->flags) {
-			if (!(ws->flags & WS_MUCOLORS_UP) || lastmuc_changed(ws)) {
-				find_mucolors(ws);
-			}
-		} else {
-			if (ws->flags & WS_MUCOLORS_UP) {
-				uncheck_mucmap(ws);
-			}
-		}
 	}
 	return;
 }

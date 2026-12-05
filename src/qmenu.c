@@ -10,7 +10,9 @@
 #include "rastext.h"
 #include "scroller.h"
 #include "softmenu.h"
+#include "tagrast.h"
 #include <string.h>
+#include "smode.h"
 
 static Pixel cgr_result;
 
@@ -23,6 +25,7 @@ static void cgr_inner_colors(struct menuwndo* r, Coor x, Coor y, Ucoor width, Uc
 	int color = 0;
 	int divx2 = divx / 2, divy2 = divy / 2;
 
+	pj_class_push(PJ_CLASS_PIC);
 	jstart = y;
 	for (j = 1; j <= divy; j++) {
 		jend = y + (height * j + divy2) / divy;
@@ -36,9 +39,10 @@ static void cgr_inner_colors(struct menuwndo* r, Coor x, Coor y, Ucoor width, Uc
 		}
 		jstart = jend;
 	}
+	pj_class_pop();
 }
 
-static void cgr_see_palette(Button* b)
+void cgr_see_palette(Button* b)
 {
 	mc_frame(b, MC_GREY); /* draw border frame */
 	cgr_inner_colors(b->root, b->x + 1, b->y + 1, b->width - 2, b->height - 2, 16, 16);
@@ -80,7 +84,14 @@ static int ab_get_color(Wndo* w)
 		return (check_pen_abort());
 	}
 	if (JSTHIT(MBPEN)) {
-		cgr_result = pj_get_dot(vb.screen->viscel, icb.sx, icb.sy);
+		Pixel pick = vs.ccolor;
+
+		/* a script mode's 3D view: the module's texel, not the screen */
+		if (smode_view_pick(icb.sx, icb.sy, &pick)) {
+			cgr_result = pick;
+		} else {
+			cgr_result = pj_get_dot(vb.screen->viscel, icb.sx, icb.sy);
+		}
 	}
 	close_menu(&cgr_menu);
 	return (true);

@@ -527,7 +527,7 @@ static void qmirror_cel(void)
 	if (!tti_input()) {
 		goto done;
 	}
-	if ((get_rub_axis(axis, swhite, sblack)) < 0) {
+	if ((get_rub_axis(axis, swhite, sblack, PJ_CLASS_UI)) < 0) {
 		goto done;
 	}
 	make_mirror_celpos(thecel, &pos, axis);

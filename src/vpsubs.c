@@ -116,6 +116,13 @@ bool check_toggle_menu(void)
 /* returns 0 if input unused 1 if used */
 bool check_toggle_abort(void)
 {
+	if (pj_quit_pending()) {
+		/* Asked to quit: close this editor as Escape would, and give the
+		 * same input to the loop below, on the way to Home's question. */
+		reuse_input();
+		close_group_code((Mugroup*)see_head(&vb.screen->gstack), Err_abort);
+		return 1;
+	}
 	if (JSTHIT(KEYHIT) && (UBYTE)icb.inkey == ESCKEY) {
 		close_group_code((Mugroup*)see_head(&vb.screen->gstack), Err_abort);
 		return 1;
@@ -134,10 +141,13 @@ UBYTE* cluster_bundle(void)
 	return vs.buns[vs.use_bun].bundle;
 }
 
+/* Load the screen's colour map, then show it.  (DOS waited for the
+ * vertical blank first; here the sync presents, so it has to come after
+ * the load or a frame shows the new picture in the old colours.) */
 void see_cmap(void)
 {
-	wait_sync();
 	pj_cmap_load(vb.screen, vb.screen->wndo.cmap);
+	wait_sync();
 }
 
 /* functions to scale and unscale resolution independent variables

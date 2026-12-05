@@ -1,0 +1,101 @@
+/* objpaint_smoke.poc - textures into frames, as objpaint.poc does it before
+ * EnterMode (no session): load a model with two textures, size the flic to
+ * the texture size, give it one frame per texture, import each texture into
+ * its frame, then go back over the frames as a resume would and sync each.
+ *
+ * test_objpaint_smoke runs this in the headless Animator fixture with
+ * SMOKE_DIR defined in front of it (the directory holding quad.obj, its MTL,
+ * a.tga 8x7 and b.bmp 6x9, and objpaint.poe).  It writes "errors N" to
+ * SMOKE_DIR/smoke.out, with a FAIL line before it for each failed check. */
+
+#pragma poco library "objpaint.poe"
+
+#ifndef SMOKE_DIR
+#define SMOKE_DIR "."
+#endif
+
+int errors = 0;
+FILE *report;
+
+void check(int ok, char *what)
+{
+	if (!ok) {
+		errors += 1;
+		if (report != NULL) {
+			fprintf(report, "FAIL %s\n", what);
+		}
+	}
+}
+
+/* A checksum of the current frame's pixels and palette. */
+int frame_sum(int w, int h)
+{
+	Screen *s = GetPicScreen();
+	int cmap[768];
+	int x, y, i;
+	int sum = 1;
+
+	for (y = 0; y < h; y++) {
+		for (x = 0; x < w; x++) {
+			sum = (sum * 31 + GetPixel(s, x, y) + 1) % 1000003;
+		}
+	}
+	GetScreenColorMap(s, cmap);
+	for (i = 0; i < 768; i++) {
+		sum = (sum * 31 + cmap[i]) % 1000003;
+	}
+	return sum;
+}
+
+int main()
+{
+	char path[600];
+	int cmap[768];
+	int sums[2];
+	int n, w, h, fw, fh, i;
+
+	sprintf(path, "%s/smoke.out", SMOKE_DIR);
+	report = fopen(path, "w");
+
+	sprintf(path, "%s/quad.obj", SMOKE_DIR);
+	check(ObjLoad(path) == 0, "ObjLoad");
+	n = ObjTextureCount();
+	check(n == 2, "two textures");
+	if (n != 2) {
+		n = 0;
+	}
+	check(ObjTexturePlanSizes(&w, &h) == 2, "both textures are cropped");
+	check(w == 6 && h == 7, "texture size 6 x 7");
+	check(ObjTextureIsCropped(0) && ObjTextureIsCropped(1), "cropped flags");
+
+	/* replace the flic: one frame per texture, the texture size */
+	check(ResizeReset(w, h) == 0, "ResizeReset");
+	check(SetFrameCount(n) == 0, "SetFrameCount");
+	for (i = 0; i < n; i++) {
+		SetFrame(i);
+		check(ObjTextureImport(i, GetPicScreen(), cmap, 0) == 0, "ObjTextureImport");
+		SetScreenColorMap(GetPicScreen(), cmap);
+		PicDirtied();
+		sums[i] = frame_sum(w, h);
+	}
+	check(GetFrameCount() == n, "frame count");
+	GetSize(&fw, &fh);
+	check(fw == w && fh == h, "frame size");
+	check(n == 2 && sums[0] != sums[1], "the frames differ");
+
+	/* resume: the frames come back from the flic as imported, and the
+	 * shadow copies are refilled from them */
+	for (i = n - 1; i >= 0; i--) {
+		SetFrame(i);
+		check(frame_sum(w, h) == sums[i], "frame checksum after a round trip");
+		check(ObjTextureSync(i, GetPicScreen()) == 0, "ObjTextureSync");
+		check(frame_sum(w, h) == sums[i], "sync leaves the frame alone");
+	}
+	SetFrame(0);
+
+	if (report != NULL) {
+		fprintf(report, "errors %d\n", errors);
+		fclose(report);
+	}
+	return errors;
+}

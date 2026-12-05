@@ -8,6 +8,7 @@
 #include "imath.h"
 #include "memory.h"
 #include "rastrans.h"
+#include "tagrast.h"
 #include "undo_redo/undo_redo.h"
 #include "util.h"
 
@@ -98,7 +99,7 @@ static Errcode copy_fcel(Flicel* cel, Rcel* screen, Celcfit* cfit, int clearc)
 
 	if (cel->flags & FCEL_XFORMED) {
 		pld.dest = screen;
-		err = raster_transform(rc, screen, &cel->xf, putxlat_line, &pld, 0);
+		err = raster_transform(rc, screen, &cel->xf, putxlat_line, &pld, 0, NULL, NULL, NULL);
 	} else {
 		if (pld.xlat) {
 			xlatblit(rc, 0, 0, screen, rc->x, rc->y, rc->width, rc->height, pld.xlat);
@@ -418,7 +419,8 @@ static Errcode mask_move_cels(Pframedat* pfd)
 	pfd->dline = pfd->aline + width;
 
 	if (ccb.fcelb->flags & FCEL_XFORMED) {
-		err = raster_transform(ccb.fcelb->rc, pfd->dest, &ccb.fcelb->xf, put_celsline, pfd, 0);
+		err = raster_transform(ccb.fcelb->rc, pfd->dest, &ccb.fcelb->xf, put_celsline, pfd, 0, NULL,
+							   NULL, NULL);
 		goto OUT;
 	}
 
@@ -1024,7 +1026,10 @@ Errcode draw_slatmask(void* data, SHORT size)
 
 	clear_struct(&pfd);
 	pfd.dest = vb.pencel;
+	/* A preview in menu colours over the picture, erased by the caller. */
+	pj_class_push(PJ_CLASS_UI);
 	make_blind_mask(SCALE_ONE / 2, &pfd, *pvertical, sgrey, swhite, size);
+	pj_class_pop();
 	return (Success);
 }
 
@@ -1101,6 +1106,13 @@ void zoom_boxil_mask(Raster* boxil_mask, Raster* dest, Coor hsize, Coor vsize)
 	} else {
 		pj_blitrect(boxil_mask, 0, 0, dest, 0, 0, width, height);
 	}
+}
+
+void draw_boxil_preview(Raster* boxil_mask, Coor hsize, Coor vsize)
+{
+	pj_class_push(PJ_CLASS_UI);
+	zoom_boxil_mask(boxil_mask, (Raster*)vb.pencel, hsize, vsize);
+	pj_class_pop();
 }
 
 static Errcode get_boxil_mask(int tscale0, int tscale1, Pframedat* pfd)

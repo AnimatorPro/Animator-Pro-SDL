@@ -154,7 +154,11 @@ MU_TEST(macro_with_r_key_replays_repeat)
 
 /* Home table letters as typed on a keyboard: Caps Lock or Shift give the
  * uppercase character; only the Shift modifier may pick a different entry. */
+#ifdef WITH_POCO
 static const char home_letters[] = "xbgmlnqudok";
+#else
+static const char home_letters[] = "xbgmlnqdok"; /* no 'u': Use Poco */
+#endif
 
 MU_TEST(home_keys_work_with_caps_lock)
 {

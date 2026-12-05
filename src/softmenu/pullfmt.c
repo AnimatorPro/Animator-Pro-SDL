@@ -86,15 +86,32 @@ static void calc_leaf_positions(Pullf_cb* sp)
 	}
 }
 
+/* spaces: characters before the first top level menu; below 0 the titles
+ * are centred on the screen, closer together if three spaces between them
+ * would not fit. */
 static void calc_root_positions(Pullf_cb* sp, int spaces)
 {
 #define MSPC 3 /* characters between top level menus */
-	int x, w;
+	int x, w, gap = MSPC;
 	Pull* p = sp->root;
 
+	if (spaces < 0) {
+		int chars = 0, n = 0, room = sp->charw > 0 ? sp->srect->width / sp->charw : 0;
+
+		for (p = sp->root; p != NULL; p = p->next) {
+			chars += (int)strlen(p->data);
+			n++;
+		}
+		while (gap > 1 && chars + gap * (n - 1) > room) {
+			gap--;
+		}
+		chars += gap * (n > 0 ? n - 1 : 0);
+		spaces = chars < room ? (room - chars) / 2 : 0;
+		p = sp->root;
+	}
 	x = sp->charw * spaces;
 	while (p != NULL) {
-		w = (MSPC + strlen(p->data)) * sp->charw;
+		w = (gap + (int)strlen(p->data)) * sp->charw;
 		p->x = x;
 		p->y = 0;
 		p->width = w;

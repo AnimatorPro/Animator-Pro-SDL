@@ -64,6 +64,16 @@ if (WITH_POCO)
 	add_test(NAME test_fnsplit COMMAND test_fnsplit)
 	set_tests_properties(test_fnsplit PROPERTIES TIMEOUT 30)
 
+	# --- files with UTF-8 names (fileio/u8file.c) ---
+	add_executable(test_u8file test_u8file.c)
+	target_include_directories(test_u8file PRIVATE
+		${MINUNIT_INCLUDE_DIR}
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_link_libraries(test_u8file PRIVATE trdfile)
+	add_test(NAME test_u8file COMMAND test_u8file)
+	set_tests_properties(test_u8file PROPERTIES TIMEOUT 30)
+
 	# --- native dialog filter tests ---
 	add_executable(test_dialog_filter
 		test_dialog_filter.c
@@ -85,6 +95,32 @@ if (WITH_POCO)
 	target_link_libraries(test_color_hls PRIVATE gfxlib trdutil)
 	add_test(NAME test_color_hls COMMAND test_color_hls)
 	set_tests_properties(test_color_hls PROPERTIES TIMEOUT 30)
+
+	# --- host services offered to generic Poco modules ---
+	add_executable(test_ani_service_registry
+		test_ani_service_registry.c
+		${CMAKE_SOURCE_DIR}/src/ani_poco/service_registry.c
+	)
+	target_include_directories(test_ani_service_registry PRIVATE
+		${MINUNIT_INCLUDE_DIR}
+		${CMAKE_SOURCE_DIR}/src/ani_poco
+	)
+	add_test(NAME test_ani_service_registry COMMAND test_ani_service_registry)
+	set_tests_properties(test_ani_service_registry PROPERTIES TIMEOUT 30)
+endif()
+
+###############################################################################
+# Tagged bytemap raster type: plain raster-library unit tests, no fixture.
+###############################################################################
+if (TARGET raster AND TARGET trdutil)
+	add_executable(test_tagrast test_tagrast.c)
+	target_include_directories(test_tagrast PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_link_libraries(test_tagrast PRIVATE raster trdutil)
+	add_test(NAME test_tagrast COMMAND test_tagrast)
+	set_tests_properties(test_tagrast PROPERTIES TIMEOUT 30)
 endif()
 
 ###############################################################################
@@ -99,6 +135,7 @@ if (TARGET vpcore)
 	target_include_directories(test_undo_fixture PRIVATE
 		${CMAKE_SOURCE_DIR}/thirdparty/minunit
 		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
 	)
 	target_compile_definitions(test_undo_fixture PRIVATE CLIB_MEMORY)
 	target_link_libraries(test_undo_fixture PRIVATE vpcore)
@@ -109,6 +146,108 @@ if (TARGET vpcore)
 	add_test(NAME test_undo_fixture COMMAND test_undo_fixture
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(test_undo_fixture PROPERTIES TIMEOUT 60)
+endif()
+
+###############################################################################
+# Golden-frame harness: capture the presented frame as RGB and compare it
+# byte for byte with tests/golden/<name>.gfr (GOLDEN_UPDATE=1 rewrites).
+###############################################################################
+if (TARGET vpcore)
+	add_executable(test_golden_frame
+		test_golden_frame.c
+		golden_frame.c
+		undo_fixture.c
+	)
+	target_include_directories(test_golden_frame PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/thirdparty/stb
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_compile_definitions(test_golden_frame PRIVATE CLIB_MEMORY
+		GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tests/golden")
+	target_link_libraries(test_golden_frame PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_golden_frame PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_golden_frame COMMAND test_golden_frame
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_golden_frame PROPERTIES TIMEOUT 60)
+endif()
+
+###############################################################################
+# Presentation loop: table[class][index] on synthetic buffers, and the
+# palette and golden capture on the headless core.
+###############################################################################
+if (TARGET vpcore)
+	add_executable(test_present
+		test_present.c
+		golden_frame.c
+		undo_fixture.c
+	)
+	target_include_directories(test_present PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/thirdparty/stb
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_compile_definitions(test_present PRIVATE CLIB_MEMORY
+		GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tests/golden")
+	target_link_libraries(test_present PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_present PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_present COMMAND test_present
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_present PROPERTIES TIMEOUT 60)
+endif()
+
+###############################################################################
+# The width and height panel behind Qsize (qsizemenu.c), driven by scripted
+# clicks; the flic format menu beside it.
+###############################################################################
+if (TARGET vpcore)
+	add_executable(test_qsize_menu
+		test_qsize_menu.c
+		script_input.c
+		undo_fixture.c
+	)
+	target_include_directories(test_qsize_menu PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_compile_definitions(test_qsize_menu PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_qsize_menu PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_qsize_menu PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_qsize_menu COMMAND test_qsize_menu
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_qsize_menu PROPERTIES TIMEOUT 60)
+endif()
+
+###############################################################################
+# Tagged screen and window backing store, with class scopes: which class the
+# window library writes, and how classes move with windows.
+###############################################################################
+if (TARGET vpcore)
+	add_executable(test_ui_class
+		test_ui_class.c
+		golden_frame.c
+		undo_fixture.c
+	)
+	target_include_directories(test_ui_class PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/thirdparty/stb
+		${CMAKE_SOURCE_DIR}/src/inc
+	)
+	target_compile_definitions(test_ui_class PRIVATE CLIB_MEMORY
+		GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tests/golden")
+	target_link_libraries(test_ui_class PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_ui_class PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_ui_class COMMAND test_ui_class
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_ui_class PROPERTIES TIMEOUT 60)
 endif()
 
 if (TARGET vpcore)
@@ -128,6 +267,27 @@ if (TARGET vpcore)
 	add_test(NAME test_undo_bugs COMMAND test_undo_bugs
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(test_undo_bugs PROPERTIES TIMEOUT 120)
+endif()
+
+if (TARGET vpcore)
+	add_executable(test_input_events
+		test_input_events.c
+		undo_fixture.c
+	)
+	target_include_directories(test_input_events PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src/input
+		${CMAKE_SOURCE_DIR}/src/pj_sdl
+	)
+	target_compile_definitions(test_input_events PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_input_events PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_input_events PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_input_events COMMAND test_input_events
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_input_events PROPERTIES TIMEOUT 60)
 endif()
 
 if (TARGET vpcore)
@@ -482,4 +642,466 @@ if (TARGET vpcore)
 	add_test(NAME test_undo_fileio COMMAND test_undo_fileio
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
 	set_tests_properties(test_undo_fileio PROPERTIES TIMEOUT 120)
+endif()
+
+if (TARGET vpcore AND WITH_POCO)
+	add_executable(test_globalvar
+		test_globalvar.c
+		undo_fixture.c
+	)
+	target_include_directories(test_globalvar PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_globalvar PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_globalvar PRIVATE vpcore ani_poco_adapter)
+	add_test(NAME test_globalvar COMMAND test_globalvar
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_globalvar PROPERTIES TIMEOUT 60)
+endif()
+
+if (TARGET vpcore)
+	add_executable(test_zoom_scale
+		test_zoom_scale.c
+		undo_fixture.c
+	)
+	target_include_directories(test_zoom_scale PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_zoom_scale PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_zoom_scale PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_zoom_scale PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_zoom_scale COMMAND test_zoom_scale
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_zoom_scale PROPERTIES TIMEOUT 120)
+endif()
+
+if (TARGET vpcore)
+	add_executable(test_zoom_attach
+		test_zoom_attach.c
+		undo_fixture.c
+	)
+	target_include_directories(test_zoom_attach PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_zoom_attach PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_zoom_attach PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_zoom_attach PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_zoom_attach COMMAND test_zoom_attach
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_zoom_attach PROPERTIES TIMEOUT 120)
+endif()
+
+if (TARGET vpcore)
+	add_executable(test_pencel_swap
+		test_pencel_swap.c
+		undo_fixture.c
+	)
+	target_include_directories(test_pencel_swap PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_pencel_swap PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_pencel_swap PRIVATE vpcore)
+	if (WITH_POCO)
+		target_link_libraries(test_pencel_swap PRIVATE ani_poco_adapter)
+	endif()
+	add_test(NAME test_pencel_swap COMMAND test_pencel_swap
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_pencel_swap PROPERTIES TIMEOUT 120)
+endif()
+
+###############################################################################
+# Legacy Poco scripts: presented frame and read-back text against goldens
+# captured before the direct-colour work (tests/golden/README.md).
+###############################################################################
+if (TARGET vpcore AND WITH_POCO AND TARGET colorutl)
+	add_executable(test_ui_legacy_scripts
+		test_ui_legacy_scripts.c
+		golden_frame.c
+		undo_fixture.c
+	)
+	target_include_directories(test_ui_legacy_scripts PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/thirdparty/stb
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_ui_legacy_scripts PRIVATE CLIB_MEMORY
+		GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tests/golden"
+		LEGACY_SCRIPTS_DIR="${CMAKE_SOURCE_DIR}/tests/legacy_scripts"
+		COLTEST_POC="${CMAKE_SOURCE_DIR}/src/poekit/colorutl/COLTEST.POC"
+		COLORUTL_POE="$<TARGET_FILE:colorutl>")
+	target_link_libraries(test_ui_legacy_scripts PRIVATE vpcore ani_poco_adapter)
+	add_dependencies(test_ui_legacy_scripts colorutl)
+	add_test(NAME test_ui_legacy_scripts COMMAND test_ui_legacy_scripts
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_ui_legacy_scripts PROPERTIES TIMEOUT 120)
+endif()
+
+###############################################################################
+# Script mode: the interactive run path keeps the activation alive for a
+# session started by EnterMode(), and restarts main for ModeRestart().
+###############################################################################
+if (TARGET vpcore AND WITH_POCO)
+	add_executable(test_smode_session
+		test_smode_session.c
+		undo_fixture.c
+	)
+	target_include_directories(test_smode_session PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_smode_session PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_smode_session PRIVATE vpcore ani_poco_adapter)
+	add_test(NAME test_smode_session COMMAND test_smode_session
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_smode_session PROPERTIES TIMEOUT 60)
+endif()
+
+###############################################################################
+# Script mode: the menu bar from the script's companion .mu, the stock panel
+# with the script's buttons, and the session's key routing.
+###############################################################################
+if (TARGET vpcore AND WITH_POCO)
+	add_executable(test_smode_menu
+		test_smode_menu.c
+		undo_fixture.c
+	)
+	target_include_directories(test_smode_menu PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_smode_menu PRIVATE CLIB_MEMORY
+		SMODE_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/smode")
+	target_link_libraries(test_smode_menu PRIVATE vpcore ani_poco_adapter)
+	add_test(NAME test_smode_menu COMMAND test_smode_menu
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_smode_menu PROPERTIES TIMEOUT 60)
+endif()
+
+###############################################################################
+# Script mode: builtins that would restructure the flic, run another program
+# or open an editor are refused inside a session; the host's editors stay
+# shut; frame stepping and the palette and tool requesters still work.
+###############################################################################
+if (TARGET vpcore AND WITH_POCO)
+	add_executable(test_smode_guards
+		test_smode_guards.c
+		undo_fixture.c
+	)
+	target_include_directories(test_smode_guards PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_smode_guards PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_smode_guards PRIVATE vpcore ani_poco_adapter)
+	add_test(NAME test_smode_guards COMMAND test_smode_guards
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_smode_guards PROPERTIES TIMEOUT 120)
+endif()
+
+###############################################################################
+# Script mode: the session and live undo policies, ModeUndoStep(), and the
+# undo and redo keys inside a live session.
+###############################################################################
+if (TARGET vpcore AND WITH_POCO)
+	add_executable(test_smode_undo
+		test_smode_undo.c
+		undo_fixture.c
+	)
+	target_include_directories(test_smode_undo PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_smode_undo PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_smode_undo PRIVATE vpcore ani_poco_adapter)
+	add_test(NAME test_smode_undo COMMAND test_smode_undo
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_smode_undo PROPERTIES TIMEOUT 120)
+endif()
+
+###############################################################################
+# Script mode: modedemo end to end, and the one test that replays a recorded
+# macro through the session's real menu loop.
+###############################################################################
+if (TARGET vpcore AND WITH_POCO)
+	add_executable(test_smode_fullloop
+		test_smode_fullloop.c
+		golden_frame.c
+		undo_fixture.c
+	)
+	target_include_directories(test_smode_fullloop PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/thirdparty/stb
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_smode_fullloop PRIVATE CLIB_MEMORY
+		MODEDEMO_DIR="${CMAKE_SOURCE_DIR}/src/resource")
+	target_link_libraries(test_smode_fullloop PRIVATE vpcore ani_poco_adapter)
+	add_test(NAME test_smode_fullloop COMMAND test_smode_fullloop
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_smode_fullloop PROPERTIES TIMEOUT 120)
+endif()
+
+###############################################################################
+# Script mode: views.  The texture view covers the screen below the menus,
+# shows the pencel through the zoom machinery and runs the pen tool or
+# mode_click on a pen-down; the session closes it and gives the zoom back.
+###############################################################################
+if (TARGET vpcore AND WITH_POCO)
+	add_executable(test_smode_view
+		test_smode_view.c
+		golden_frame.c
+		undo_fixture.c
+	)
+	target_include_directories(test_smode_view PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/thirdparty/stb
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_smode_view PRIVATE CLIB_MEMORY
+		MODEDEMO_DIR="${CMAKE_SOURCE_DIR}/src/resource")
+	target_link_libraries(test_smode_view PRIVATE vpcore ani_poco_adapter)
+	# objpaint.poe on the view service: the test copies the built module
+	# beside its fixture script.
+	if (TARGET objpaint)
+		target_compile_definitions(test_smode_view PRIVATE
+			OBJPAINT_POE="$<TARGET_FILE:objpaint>")
+		add_dependencies(test_smode_view objpaint)
+	endif()
+	add_test(NAME test_smode_view COMMAND test_smode_view
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_smode_view PROPERTIES TIMEOUT 120)
+endif()
+
+###############################################################################
+# Painting in a script mode's proxy view (design 4.12.3): the pencel swap,
+# the stroke hooks in tti_input and the bake, against a fake ops table.
+###############################################################################
+if (TARGET vpcore AND WITH_POCO)
+	add_executable(test_smode_paint
+		test_smode_paint.c
+		undo_fixture.c
+	)
+	target_include_directories(test_smode_paint PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_smode_paint PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_smode_paint PRIVATE vpcore ani_poco_adapter)
+	add_test(NAME test_smode_paint COMMAND test_smode_paint
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_smode_paint PROPERTIES TIMEOUT 120)
+endif()
+
+###############################################################################
+# objpaint.poe: objpaint_smoke.poc turns a fixture model's two textures into
+# the flic's frames in the headless fixture, before any session.
+###############################################################################
+if (TARGET vpcore AND WITH_POCO AND TARGET objpaint)
+	add_executable(test_objpaint_smoke
+		test_objpaint_smoke.c
+		undo_fixture.c
+	)
+	target_include_directories(test_objpaint_smoke PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+		${CMAKE_SOURCE_DIR}/src/poekit/objpaint/test
+	)
+	target_compile_definitions(test_objpaint_smoke PRIVATE CLIB_MEMORY
+		OBJPAINT_POE="$<TARGET_FILE:objpaint>"
+		OBJPAINT_SMOKE_POC="${CMAKE_SOURCE_DIR}/src/poekit/objpaint/test/objpaint_smoke.poc")
+	target_link_libraries(test_objpaint_smoke PRIVATE vpcore ani_poco_adapter)
+	add_dependencies(test_objpaint_smoke objpaint)
+	add_test(NAME poco_objpaint_smoke COMMAND test_objpaint_smoke
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(poco_objpaint_smoke PROPERTIES TIMEOUT 120)
+endif()
+
+###############################################################################
+# objpaint.poe: objpaint/export.poc writes a fixture model's frames as texture
+# files through the host's picture drivers and rewrites the MTL.
+###############################################################################
+if (TARGET vpcore AND WITH_POCO AND TARGET objpaint)
+	add_executable(test_objpaint_export
+		test_objpaint_export.c
+		undo_fixture.c
+	)
+	target_include_directories(test_objpaint_export PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+		${CMAKE_SOURCE_DIR}/src/poekit/objpaint/test
+	)
+	target_compile_definitions(test_objpaint_export PRIVATE CLIB_MEMORY
+		OBJPAINT_POE="$<TARGET_FILE:objpaint>"
+		OBJPAINT_EXPORT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint/export.poc"
+		OBJPAINT_EXPORT_RUN_POC="${CMAKE_SOURCE_DIR}/src/poekit/objpaint/test/objpaint_export_run.poc"
+		RESOURCE_SRC_DIR="${CMAKE_SOURCE_DIR}/src/resource")
+	target_link_libraries(test_objpaint_export PRIVATE vpcore ani_poco_adapter miniz)
+	add_dependencies(test_objpaint_export objpaint)
+	add_test(NAME poco_objpaint_export COMMAND test_objpaint_export
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(poco_objpaint_export PROPERTIES TIMEOUT 120)
+	# The same run under macOS's leak checker: the picture writers it drives
+	# (GIF's colour map) must leave nothing allocated.
+	if (APPLE)
+		find_program(MACOS_LEAKS leaks)
+		if (MACOS_LEAKS)
+			add_test(NAME poco_objpaint_export_leaks
+				COMMAND ${MACOS_LEAKS} --atExit -- $<TARGET_FILE:test_objpaint_export>
+				WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+			set_tests_properties(poco_objpaint_export_leaks PROPERTIES TIMEOUT 300)
+		endif()
+	endif()
+endif()
+
+###############################################################################
+# Script modes: the true-colour view layer in the presentation loop.
+###############################################################################
+if (TARGET vpcore AND WITH_POCO)
+	add_executable(test_smode_direct
+		test_smode_direct.c
+		undo_fixture.c
+	)
+	target_include_directories(test_smode_direct PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_smode_direct PRIVATE CLIB_MEMORY)
+	target_link_libraries(test_smode_direct PRIVATE vpcore ani_poco_adapter)
+	add_test(NAME test_smode_direct COMMAND test_smode_direct
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(test_smode_direct PROPERTIES TIMEOUT 120)
+endif()
+
+###############################################################################
+# objpaint.poc, the OBJ painter, with the real objpaint.poe: loading the
+# fixture model into frames, the crop warning, the saved state and resume,
+# the Model, View and Texture menus, a stroke through the view exported.
+###############################################################################
+if (TARGET vpcore AND WITH_POCO AND TARGET objpaint)
+	add_executable(test_objpaint_2d
+		test_objpaint_2d.c
+		golden_frame.c
+		undo_fixture.c
+	)
+	target_include_directories(test_objpaint_2d PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/thirdparty/stb
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+		${CMAKE_SOURCE_DIR}/src/poekit/objpaint/test
+	)
+	target_compile_definitions(test_objpaint_2d PRIVATE CLIB_MEMORY
+		OBJPAINT_POE="$<TARGET_FILE:objpaint>"
+		OBJPAINT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint.poc"
+		OBJPAINT_MU="${CMAKE_SOURCE_DIR}/src/resource/objpaint.mu"
+		OBJPAINT_EXPORT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint/export.poc"
+		OBJPAINT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/objpaint")
+	target_link_libraries(test_objpaint_2d PRIVATE vpcore ani_poco_adapter miniz)
+	add_dependencies(test_objpaint_2d objpaint)
+	add_test(NAME poco_objpaint_2d COMMAND test_objpaint_2d
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(poco_objpaint_2d PROPERTIES TIMEOUT 120)
+endif()
+
+###############################################################################
+# objpaint.poe in the proxy view: the rasterized model in the proxy and split
+# layouts, the divider, the live refresh and layout switches; objpaint.poc's
+# View and Part menus, navigation keys and drags, and resume.
+###############################################################################
+if (TARGET vpcore AND WITH_POCO AND TARGET objpaint)
+	add_executable(test_objpaint_3d
+		test_objpaint_3d.c
+		golden_frame.c
+		undo_fixture.c
+	)
+	target_include_directories(test_objpaint_3d PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/thirdparty/stb
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_objpaint_3d PRIVATE CLIB_MEMORY
+		OBJPAINT_POE="$<TARGET_FILE:objpaint>"
+		OBJPAINT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint.poc"
+		OBJPAINT_MU="${CMAKE_SOURCE_DIR}/src/resource/objpaint.mu"
+		OBJPAINT_EXPORT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint/export.poc"
+		OBJPAINT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/objpaint")
+	target_link_libraries(test_objpaint_3d PRIVATE vpcore ani_poco_adapter)
+	add_dependencies(test_objpaint_3d objpaint)
+	add_test(NAME poco_objpaint_3d COMMAND test_objpaint_3d
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(poco_objpaint_3d PROPERTIES TIMEOUT 120)
+endif()
+
+###############################################################################
+# 3D painting end to end with the real objpaint.poe: pen tools through the
+# session's menu loop on a cube under a fixed camera, the bake, undo, the
+# texel-size brush, colour pick, ink refusals; objpaint.poc's 3D view.
+###############################################################################
+if (TARGET vpcore AND WITH_POCO AND TARGET objpaint)
+	add_executable(test_objpaint_paint
+		test_objpaint_paint.c
+		golden_frame.c
+		undo_fixture.c
+	)
+	target_include_directories(test_objpaint_paint PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+		${CMAKE_SOURCE_DIR}/thirdparty/stb
+		${CMAKE_SOURCE_DIR}/src/inc
+		${CMAKE_SOURCE_DIR}/src
+	)
+	target_compile_definitions(test_objpaint_paint PRIVATE CLIB_MEMORY
+		OBJPAINT_POE="$<TARGET_FILE:objpaint>"
+		OBJPAINT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint.poc"
+		OBJPAINT_MU="${CMAKE_SOURCE_DIR}/src/resource/objpaint.mu"
+		OBJPAINT_EXPORT_POC="${CMAKE_SOURCE_DIR}/src/resource/objpaint/export.poc"
+		OBJPAINT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/objpaint")
+	target_link_libraries(test_objpaint_paint PRIVATE vpcore ani_poco_adapter miniz)
+	add_dependencies(test_objpaint_paint objpaint)
+	add_test(NAME poco_objpaint_paint COMMAND test_objpaint_paint
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(poco_objpaint_paint PROPERTIES TIMEOUT 120)
+endif()
+
+###############################################################################
+# The real ani's command line: -poc runs the named script, an unknown switch
+# is refused.
+###############################################################################
+if (TARGET ani AND WITH_POCO)
+	add_executable(test_cli_poc test_cli_poc.c)
+	target_include_directories(test_cli_poc PRIVATE
+		${CMAKE_SOURCE_DIR}/thirdparty/minunit
+	)
+	target_compile_definitions(test_cli_poc PRIVATE
+		ANI_EXE="$<TARGET_FILE:ani>"
+		ANI_SRC_DIR="${CMAKE_SOURCE_DIR}/src"
+		CLI_POC_DIR="${CMAKE_CURRENT_BINARY_DIR}/cli_poc")
+	target_link_libraries(test_cli_poc PRIVATE SDL3-static)
+	add_dependencies(test_cli_poc ani)
+	add_test(NAME cli_poc COMMAND test_cli_poc
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src)
+	set_tests_properties(cli_poc PROPERTIES TIMEOUT 180)
 endif()

@@ -101,9 +101,9 @@ static void see_choice(Button* b)
 
 	sprintf(buff, "%c %s", b->key_equiv, (const char*)b->group);
 	color = wbg_textcolor(b);
-	gftext(b->root, f, buff, x, y, color, TM_MASK1);
+	gftext(b->root, f, buff, x, y, color, TM_MASK1, 0);
 	x += fstring_width(f, "9 *");
-	gftext(b->root, f, b->datme, x, y, color, TM_MASK1);
+	gftext(b->root, f, b->datme, x, y, color, TM_MASK1, 0);
 	if (send) {
 		*send = '\n';
 	}

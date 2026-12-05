@@ -13,6 +13,7 @@
 #include "palmenu.h"
 #include "render.h"
 #include "softmenu.h"
+#include "tagrast.h"
 #include "zoom.h"
 #include "undo_redo/undo_redo.h"
 
@@ -166,19 +167,50 @@ static Errcode paste1_mask(void* data, int ix, int intween, int scale, Autoarg* 
 	return (err);
 }
 
-static void blitmask(Pixel color)
+/* The mask's dots inside the zoom window's source rectangle, in color. */
+static void zoom_mask(Pixel color)
 {
-	pj_mask1blit(mask_rast->bm.bp[0], mask_rast->bm.bpr, 0, 0, vb.pencel, 0, 0, mask_rast->width,
-				 mask_rast->height, color);
-	zoom_it();
+	UBYTE* row;
+	Coor x, y, x1, y1;
+
+	if (!(vs.zoom_open && vl.zoomwndo)) {
+		return;
+	}
+	x1 = vl.zrect.x + vl.zrect.width;
+	y1 = vl.zrect.y + vl.zrect.height;
+	if (x1 > mask_rast->width) {
+		x1 = mask_rast->width;
+	}
+	if (y1 > mask_rast->height) {
+		y1 = mask_rast->height;
+	}
+	for (y = vl.zrect.y; y < y1; y++) {
+		row = mask_rast->bm.bp[0] + (LONG)y * mask_rast->bm.bpr;
+		for (x = vl.zrect.x; x < x1; x++) {
+			if (row[x >> 3] & (0x80 >> (x & 7))) {
+				upd_zoom_dot(color, x, y);
+			}
+		}
+	}
 }
 
-static void qshow_mask(void)
+/* Show the mask over the picture in menu colour color: UI-class pixels,
+ * so the picture's palette entry at that index is left alone. */
+static void blitmask(Pixel color)
+{
+	zoom_it();
+	pj_class_push(PJ_CLASS_UI);
+	pj_mask1blit(mask_rast->bm.bp[0], mask_rast->bm.bpr, 0, 0, vb.pencel, 0, 0, mask_rast->width,
+				 mask_rast->height, color);
+	zoom_mask(color);
+	pj_class_pop();
+}
+
+void qshow_mask(void)
 {
 	Errcode err;
 	int twocolor;
 	Cmap* cmap;
-	Rgb3* grey;
 	Rgb3* white;
 
 	if (mask_rast == NULL) {
@@ -190,18 +222,15 @@ static void qshow_mask(void)
 		return;
 	}
 
-	grey = &vb.screen->mc_ideals[MC_GREY];
 	white = &vb.screen->mc_ideals[MC_WHITE];
 
 	save_undo();
-	find_colors();
 	hide_mouse();
 
-	/* build a little cmap with all colors white but mask color */
+	/* build a little cmap with all colors white; the mask is drawn in menu
+	 * grey, which the picture's colours do not change */
 
 	stuff_cmap(cmap, white);
-	set_color_rgb(grey, sgrey, cmap);
-	set_color_rgb(grey, sgrey, vb.pencel->cmap); /* make sure we have this */
 	blitmask(sgrey);
 
 	/* on pen clicks toggle cmaps to reveal of hide the picture around the

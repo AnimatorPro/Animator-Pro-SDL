@@ -96,6 +96,7 @@ static const AniPocoLibrarySource animator_libraries[] = {
 	{&po_tween_lib, sizeof(AniPocoLegacyBinding)},
 	{&po_flicplay_lib, sizeof(AniPocoLegacyBinding)},
 	{&po_picdrive_lib, sizeof(Lib_proto)},
+	{&po_smode_lib, sizeof(Lib_proto)},
 };
 
 static void get_animator_binding(const AniPocoLibrarySource* source, int index,
@@ -466,11 +467,22 @@ static void* get_pic_screen(void)
  ****************************************************************************/
 static int get_menu_colors(Pixel** indicies, Rgb3** lastrgbs, Rgb3** idealrgbs)
 {
+	/* Modules get the palette indices closest to the menu colours, and
+	 * their colours, as they always did; mc_colors[] are the UI table's
+	 * fixed indices. */
+	static Pixel legacy[NUM_MUCOLORS];
+	Cmap* cmap = vb.screen->viscel->cmap;
+	int i;
+
+	mc_legacy_indices(cmap, vb.screen->mc_ideals, legacy);
+	for (i = 0; i < NUM_MUCOLORS; i++) {
+		vb.screen->mc_lastrgbs[i] = cmap->ctab[legacy[i]];
+	}
 	if (indicies != NULL) {
-		*indicies = &vb.screen->mc_colors;
+		*indicies = legacy;
 	}
 	if (lastrgbs != NULL) {
-		*lastrgbs = &vb.screen->mc_lastrgbs;
+		*lastrgbs = vb.screen->mc_lastrgbs;
 	}
 	if (idealrgbs != NULL) {
 		*idealrgbs = vb.screen->mc_ideals;

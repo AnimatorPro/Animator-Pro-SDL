@@ -277,6 +277,7 @@ static Errcode tblit(Rcel* src, SHORT sx, SHORT sy, /* ignored! always assumed 0
 			if (make_mask) {
 				pj_put_dot(mask_rast, 1, x, y);
 			}
+			render_record(x, y);
 
 			true_blend(dctab + uc, sctab + c, tinting, &rgb);
 
@@ -779,7 +780,7 @@ Errcode render_transform(Rcel* cel, Xformspec* xf, Tcolxldat* txd)
 	}
 	start_abort_atom();
 	set_xy_gradrect(xf->mmax.x, xf->mmax.y, xf->mmax.MaxX, xf->mmax.MaxY);
-	err = raster_transform(cel, vb.pencel, xf, rblit_line, &rld, false);
+	err = raster_transform(cel, vb.pencel, xf, rblit_line, &rld, false, NULL, NULL, NULL);
 	free_brender_cashes();
 	return errend_abort_atom(err);
 }

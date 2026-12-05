@@ -601,7 +601,7 @@ static void draw_1_name(Button* b, Raster* rast, int x, int y, Names* name)
 		return;
 	}
 	x += scroll_name_xoff(scr->font);
-	gftext(rast, scr->font, name->name, x, y + 1, mc_white(b), TM_MASK1);
+	gftext(rast, scr->font, name->name, x, y + 1, mc_white(b), TM_MASK1, 0);
 }
 
 int scroll_names_ysize(Vfont* f, int lines)

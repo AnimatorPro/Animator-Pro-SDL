@@ -59,12 +59,29 @@ static int pticheck(void* dat)
 	return 0;
 }
 
+void (*pentool_stroke_flush)(void);
+bool (*pentool_stroke_begin)(SHORT x, SHORT y);
+
+/* A pen-down tti_input has accepted: the stroke hook may still refuse it. */
+static bool stroke_accepted(void)
+{
+	if (pentool_stroke_begin != NULL && !pentool_stroke_begin(icb.mx, icb.my)) {
+		reuse_input();
+		return false;
+	}
+	return true;
+}
+
 /* pen tool initial input  -  basically checks if you've clicked over
    another window or over current drawing window */
 bool tti_input(void)
 {
 	int ret;
 
+	/* the stroke before this one, if any, ends here */
+	if (pentool_stroke_flush != NULL) {
+		pentool_stroke_flush();
+	}
 	if (!JSTHIT(MBPEN)) {
 		display_cursor();
 		ret = anim_wait_input(MBPEN, ANY_INPUT, -1, pticheck, NULL);
@@ -73,9 +90,12 @@ bool tti_input(void)
 			reuse_input();
 			return false;
 		}
-		return true;
+		return stroke_accepted();
 	}
-	return !pticheck(NULL);
+	if (pticheck(NULL)) {
+		return false;
+	}
+	return stroke_accepted();
 }
 
 /* pen tool initial input  -  basically checks if you've clicked over
@@ -624,7 +644,7 @@ Errcode circle_tool(Pentool* pt, Wndo* w)
 	if (!pti_input()) {
 		return Success;
 	}
-	if ((err = get_rub_circle(&circp.center, &circp.diam, vs.ccolor)) < 0) {
+	if ((err = get_rub_circle(&circp.center, &circp.diam, vs.ccolor, PJ_CLASS_PIC)) < 0) {
 		goto error;
 	}
 	circle_apply(&circp);

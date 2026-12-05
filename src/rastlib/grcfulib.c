@@ -100,7 +100,9 @@ static void mask1line(UBYTE* mbytes, UBYTE bit1, Pixel* lbuf, Coor width, const 
 			*lbuf++ = oncolor;
 		}
 
-		if ((bit1 >>= 1) == 0) {
+		/* the next byte only if a pixel of it is wanted: a line ending at
+		 * the end of a byte must not read past the bitmap */
+		if ((bit1 >>= 1) == 0 && width > 0) {
 			bit1 = 0x80;
 			byte = *mbytes++;
 		}
@@ -156,7 +158,9 @@ static void mask1line(UBYTE* mbytes, UBYTE bit1, Ucoor width, const Raster* dest
 			PUT_DOT(dest, oncolor, dest_x, dest_y);
 		}
 		dest_x++;
-		if ((bit1 >>= 1) == 0) {
+		/* the next byte only if a pixel of it is wanted: a line ending at
+		 * the end of a byte must not read past the bitmap */
+		if ((bit1 >>= 1) == 0 && width > 0) {
 			bit1 = 0x80;
 			byte = *mbytes++;
 		}
@@ -202,7 +206,9 @@ static void mask2line(UBYTE* mbytes, UBYTE bit1, Pixel* lbuf, Ucoor width, const
 			*lbuf++ = offcolor;
 		}
 
-		if ((bit1 >>= 1) == 0) {
+		/* the next byte only if a pixel of it is wanted: a line ending at
+		 * the end of a byte must not read past the bitmap */
+		if ((bit1 >>= 1) == 0 && width > 0) {
 			bit1 = 0x80;
 			byte = *mbytes++;
 		}
@@ -314,9 +320,10 @@ static Errcode grc_tblitrect(Raster* src,               /* source raster */
 {
 	Pixel *source_buf, *dest_buf;
 	Pixel sbuf[SBUF_SIZE / sizeof(Pixel)];
-	Pixel ptcolor;
+	Tcolxldat tcxl; /* pj_tbli_line reads only tcolor */
 
-	ptcolor = tcolor;
+	tcxl.tcolor = tcolor;
+	tcxl.xlat = NULL;
 	source_buf = sbuf;
 	if (width > (Array_els(sbuf) / 2)) {
 		if ((source_buf = pj_malloc((width + width) * sizeof(Pixel))) == NULL) {
@@ -327,7 +334,7 @@ static Errcode grc_tblitrect(Raster* src,               /* source raster */
 	while (height--) {
 		GET_HSEG(src, source_buf, src_x, src_y++, width);
 		GET_HSEG(dest, dest_buf, dest_x, dest_y, width);
-		pj_tbli_line(source_buf, dest_buf, width, (void*)&ptcolor);
+		pj_tbli_line(source_buf, dest_buf, width, &tcxl);
 		PUT_HSEG(dest, dest_buf, dest_x, dest_y++, width);
 	}
 	if (source_buf != sbuf) {
@@ -512,7 +519,10 @@ NEXTY:
 				goto NEXTY;
 			}
 		}
-		spixel = pj__get_dot(src, x0, y0);
+		if (dots > 0) { /* the next pixel, if one is wanted: the last step
+						 * can go past the source */
+			spixel = pj__get_dot(src, x0, y0);
+		}
 		didx = false;
 	}
 }

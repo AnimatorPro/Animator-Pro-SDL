@@ -18,6 +18,7 @@ static Pixel* cccolor = &default_ccolor; /* color for cursor tcxl to track as
 void set_cursor_ccolor(Pixel* pccolor)
 {
 	cccolor = pccolor ? pccolor : &default_ccolor;
+	mc_track_ccolor(pccolor); /* the UI table's 250 follows it too */
 }
 
 static Pixel closest_to_tcol(void)

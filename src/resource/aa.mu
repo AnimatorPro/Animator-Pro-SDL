@@ -1005,6 +1005,18 @@ hgt "Height"
 wid "Width"
 }
 
+NameString qsize_panel
+{
+title "Size"
+ok "Set Size\n\r"
+cancel "Cancel"
+small "![1] X ![2]"
+medium "![1] X ![2]"
+large "![1] X ![2]"
+hgt "Height"
+wid "Width"
+}
+
 NameString driver_panel
 {
 title "\nq" // key only, text from outside
@@ -1265,6 +1277,16 @@ mask "Mask"
 tool "Tools"
 // texts start with 'T'
 Ttoolname "Tween"
+}
+
+NameString smode_panel
+{
+grid "Grid"
+mask "Mask"
+tool "Tools"
+zoom "Zoom" "\nz"
+ccycle "C"
+pal "Palette"
 }
 
 NameString font_panel
@@ -1614,6 +1636,27 @@ Text load_flic2 {"Load flic 2 to merge with ![1]"}
 
 Text pick_entry {"Please select entry or \"![1]\"."}
 Text no_err_file { "Can't find Poco error file, oops..." }
+Text smode_chain_ignored {
+	"PocoChainTo is ignored after a script mode.\n"
+	"Not run: ![1]"
+}
+Text smode_missing_callback {
+	"This script mode has no ![1].\n"
+	"It must define:\n"
+	"![2]"
+}
+Text smode_bad_callback {
+	"This script mode's ![1] is declared wrongly.\n"
+	"It must be:\n"
+	"![2]"
+}
+Text smode_no_mu {
+	"This script mode has no menu file.\n"
+	"It needs:\n"
+	"![1]"
+}
+Text smode_editor_open { "A script mode can't start while an editor is open." }
+Text smode_forbidden { "![1] can't be used in a script mode." }
 Text cant_find {
 	"Sorry Animator Pro can't find:\n"
 	"![1]\n",

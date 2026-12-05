@@ -32,7 +32,29 @@ int pj_sdl_get_window_size(LONG* width, LONG* height);
 int pj_sdl_get_window_scale(float* x, float* y);
 LONG pj_sdl_get_display_scale(void);
 struct SDL_FRect pj_sdl_fit_surface(const struct SDL_Surface* source, int target_w, int target_h);
-void pj_sdl_flip_window_surface(void);
+/* Converts the screen into the window's XRGB8888 texture (pitch in bytes)
+ * and presents it. */
+typedef void (*pj_sdl_compose_func)(void* pixels, int pitch);
+void pj_sdl_flip_window_surface(pj_sdl_compose_func compose);
+
+/* For tests: fn(data) runs after every present (NULL: none). */
+void pj_sdl_set_present_hook(void (*fn)(void* data), void* data);
+
+/* For tests: fn() is pj_clock_1000 instead (NULL: SDL's millisecond clock). */
+void pj_sdl_set_clock_hook(long (*fn)(void));
+
+/* Milliseconds a present waits for after the one before: 90% of the
+ * display's refresh period, 0 (no wait) headless. */
+int pj_sdl_present_interval(void);
+
+/* For tests: millis >= 0 is the present interval instead (-1: the
+ * display's), and fn(millis) is the wait for it (NULL: SDL_Delay). */
+void pj_sdl_set_present_interval(int millis);
+void pj_sdl_set_delay_hook(void (*fn)(int millis));
+
+/* Whether SDL runs on a driver with no display (dummy, offscreen). */
+bool pj_sdl_headless(void);
+
 
 const char* pj_sdl_resources_path();
 const char* pj_sdl_preferences_path();

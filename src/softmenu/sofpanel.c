@@ -49,7 +49,7 @@ int soft_buttons(char* listsym, Smu_button_list* blist, unsigned int bcount, voi
 		keyequiv = strchr(b->datme, '\n');
 		if (keyequiv != NULL) {
 			*keyequiv++ = 0; /* null terminate text */
-			b->key_equiv = *((SHORT*)keyequiv);
+			memcpy(&b->key_equiv, keyequiv, sizeof(b->key_equiv)); /* not aligned */
 		} else {
 			b->key_equiv = NOKEY;
 		}

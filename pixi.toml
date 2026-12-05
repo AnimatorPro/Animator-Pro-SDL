@@ -6,10 +6,16 @@ platforms = ["osx-64", "osx-arm64"]
 version = "1.4"
 
 [tasks]
-configure = { cmd="cmake -B _build -S . -G Ninja -DCMAKE_INSTALL_PREFIX=_install -DWITH_ANI=1 -DWITH_POCO=1" }
-build = { cmd="cmake --build _build --config debug --target install", depends-on=["configure"] }
-test = { cmd="ctest --test-dir _build --output-on-failure", depends-on=["build"] }
-ani = { cmd="./ani", cwd="_install", depends-on=["build"] }
+# Default build: optimised with debug info and asserts on (-O2 -g, no NDEBUG).
+configure = { cmd="cmake -B _build -S . -G Ninja -DCMAKE_INSTALL_PREFIX=_install -DWITH_ANI=1 -DWITH_POCO=1 -DCMAKE_BUILD_TYPE=RelWithDebInfo", description="Configure the optimised build (-O2 -g, asserts on) in _build" }
+build = { cmd="cmake --build _build --target install", depends-on=["configure"], description="Build and install the optimised build into _install" }
+test = { cmd="ctest --test-dir _build --output-on-failure", depends-on=["build"], description="Run the test suite on the optimised build" }
+ani = { cmd="./ani", cwd="_install", depends-on=["build"], description="Run Animator Pro from the optimised build" }
+# Debug build (-O0 -g) for stepping through code, kept apart in _build_debug.
+configure-debug = { cmd="cmake -B _build_debug -S . -G Ninja -DCMAKE_INSTALL_PREFIX=_install_debug -DWITH_ANI=1 -DWITH_POCO=1 -DCMAKE_BUILD_TYPE=Debug", description="Configure the unoptimised debug build in _build_debug" }
+build-debug = { cmd="cmake --build _build_debug --target install", depends-on=["configure-debug"], description="Build and install the debug build into _install_debug" }
+test-debug = { cmd="ctest --test-dir _build_debug --output-on-failure", depends-on=["build-debug"], description="Run the test suite on the debug build" }
+ani-debug = { cmd="./ani", cwd="_install_debug", depends-on=["build-debug"], description="Run Animator Pro from the debug build" }
 format = { cmd="git ls-files '*.c' '*.h' | grep -vE '^(thirdparty/|src/picdrive/jpeg/LIB/|src/stb_impl\\.c$)' | xargs clang-format -i" }
 clean = "rm -rf _*"
 

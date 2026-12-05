@@ -30,6 +30,11 @@
 /* ascii but non printable defs */
 #define ESCKEY 0x1b
 
+/* Not a key: what the input driver reports when the system asks Animator
+ * to quit (SIGTERM, SIGINT, the window's close button).  It wakes whatever
+ * loop is waiting; pj_quit_pending() says a quit is still to be asked. */
+#define QUITKEY 0xfe00
+
 #ifndef REXLIB_CODE
 
 #ifndef STDTYPES_H
@@ -350,10 +355,24 @@ void cleanup_idriver(void);
 Errcode reset_input(void);
 
 void reuse_input(void);
+bool poll_take_key(SHORT key);
+void discard_input(void);
 
 bool is_pressure(void);
 
+/* The system asked Animator to quit (SDL_EVENT_QUIT): pending until Home
+ * asks the user (or an editor closes on it, leaving it for Home). */
+void pj_request_quit(void);
+bool pj_quit_pending(void);
+void pj_clear_quit(void);
+
 bool check_input(ULONG checkflags);
+/* Present what changed on screen since it was last presented (the cursor
+ * drawn where it is), as a loop between check_input() calls must. */
+void present_changes(void);
+/* PhysicalPollInput: present_changes(), check_input(), and when no input
+ * came, wait a few milliseconds for some, so a polling loop does not spin. */
+bool check_input_paced(ULONG checkflags);
 void wait_input(ULONG waitflags);
 void mac_wait_input(ULONG waitflags, ULONG recflags);
 Errcode vsync_wait_input(ULONG waitflags, SHORT fields);

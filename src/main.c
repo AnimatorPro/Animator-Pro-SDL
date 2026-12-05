@@ -222,7 +222,6 @@ static char po_suffix[] = ".poc";
 
 static Errcode go_vpaint(void)
 {
-	init_wrefresh(vb.screen); /* clear window refresh stack start over */
 	fake_push();
 	pop_most();
 
@@ -236,7 +235,6 @@ static Errcode go_vpaint(void)
 	}
 
 	init_zoom();
-	find_colors();
 	fliborder_on();
 	vl.undoit = stack_undo;
 	vl.redoit = do_auto_redo;
@@ -273,7 +271,7 @@ static Errcode get_poco_arg(Argparse_list* ap, int argc, char** argv, int positi
 		return Err_bad_input;
 	}
 
-	return Success;
+	return 1; /* the name */
 }
 
 static Errcode get_flic_arg(Argparse_list* ap, int argc, char** argv, int position)
@@ -290,26 +288,27 @@ static Errcode get_flic_arg(Argparse_list* ap, int argc, char** argv, int positi
 		return Err_bad_input;
 	}
 
-	return Success;
+	return 1; /* the name */
 }
 
+/* A name with no switch: a script if it ends in .poc, else a flic.  An
+ * unknown switch is an error. */
 static Errcode get_rest_of_command_line(Argparse_list* ap, int argc, char** argv, int position)
 {
-	char* arg;
-	int i;
+	char* arg = argv[0];
 	(void)ap;
+	(void)argc;
 	(void)position;
 
-	for (i = 0; i < argc; ++i) {
-		arg = argv[i];
-		if (suffix_in(arg, po_suffix)) {
-			cl_poco_name = arg;
-		} else {
-			cl_flic_name = arg;
-		}
+	if (arg[0] == '-') {
+		return Err_bad_input;
 	}
-
-	return argc;
+	if (suffix_in(arg, po_suffix)) {
+		cl_poco_name = arg;
+	} else {
+		cl_flic_name = arg;
+	}
+	return 0;
 }
 
 static void add_local_pdrs(void)

@@ -16,7 +16,10 @@ static void rub_wpoints(Poly* poly, Pixel pt_color, Pixel pt1_color)
 	i = poly->pt_count;
 	icols[1] = pt1_color;
 	while (--i >= 0) {
+		/* The point colours are menu colours. */
+		pj_class_push(PJ_CLASS_UI);
 		tblit_image(&circ3_image, icols, vb.pencel, p->x - 2, p->y - 2);
+		pj_class_pop();
 		rect_zoom_it(p->x - 2, p->y - 2, 5, 5);
 		icols[1] = pt_color;
 		p = p->next;
@@ -206,7 +209,7 @@ static Errcode rub_sz_polys(Mpl_data* mpl, Poly** origs, int pcount, int* pp, in
 	int i;
 
 	cco = vb.screen->SWHITE;
-	if ((err = get_rub_circle(&cent, &diam, cco)) < Success) {
+	if ((err = get_rub_circle(&cent, &diam, cco, PJ_CLASS_UI)) < Success) {
 		return (err);
 	}
 	if (diam < 2) { /* make action reasonable on small circles */
@@ -214,7 +217,7 @@ static Errcode rub_sz_polys(Mpl_data* mpl, Poly** origs, int pcount, int* pp, in
 	}
 	q = diam;
 
-	if ((err = init_circdat(&cd, cco)) < Success) {
+	if ((err = init_circdat(&cd, cco, PJ_CLASS_UI)) < Success) {
 		return (err);
 	}
 	doval(cent.x, cent.y, q, vb.pencel->aspect_dx, vb.pencel->aspect_dy, cd.mh.pdot, &cd.mh, NULL,
@@ -330,12 +333,13 @@ Errcode rub_star_type(int startype, int color, int* ptheta, int* prad, int* prad
 }
 #endif /* SLUFFED */
 
-static Errcode shape_loop(Poly* poly, LLpoint* this, Pixel oncolor, Pixel offcolor)
+static Errcode shape_loop(Poly* poly, LLpoint* this, Pixel oncolor, Pixel offcolor, int dotclass)
 {
 	Marqihdr mh;
 	LLpoint* last;
 
 	cinit_marqihdr(&mh, oncolor, offcolor, true);
+	mh.dotclass = (SHORT)dotclass;
 	for (;;) {
 		wait_input(MMOVE | MBPUP);
 		if (ISDOWN(MBPEN)) {
@@ -351,7 +355,7 @@ static Errcode shape_loop(Poly* poly, LLpoint* this, Pixel oncolor, Pixel offcol
 	return (Success);
 }
 
-Errcode get_rub_shape(Poly* poly, Pixel ocolor, Pixel offcolor)
+Errcode get_rub_shape(Poly* poly, Pixel ocolor, Pixel offcolor, int dotclass)
 /* create poly points as long as pen is down requires save undo first */
 {
 	Errcode err;
@@ -361,7 +365,7 @@ Errcode get_rub_shape(Poly* poly, Pixel ocolor, Pixel offcolor)
 	poly->polymagic = POLYMAGIC;
 
 	if ((this = new_poly_point(poly)) != NULL) {
-		err = shape_loop(poly, this, ocolor, offcolor);
+		err = shape_loop(poly, this, ocolor, offcolor, dotclass);
 	} else {
 		err = Err_no_memory;
 	}

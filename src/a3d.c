@@ -22,6 +22,7 @@
 #include "rastcurs.h"
 #include "rastrans.h"
 #include "render.h"
+#include "smode.h"
 #include "softmenu.h"
 #include "tween.h"
 #include "undo_redo/undo_redo.h"
@@ -1749,6 +1750,10 @@ void go_ado(void)
 	VFUNC oundo;
 	VFUNC oredo;
 
+	/* A script mode is a full-screen mode of its own. */
+	if (smode_active()) {
+		return;
+	}
 	stack_string("optics_str", optics_str);
 	/* No global Undo or Redo in here (from the ink or options panel either). */
 	oundo = vl.undoit;

@@ -121,6 +121,7 @@ static int anim_cut(Cutdata* cd)
 	cd->doneonce = 0;
 	hide_mouse();
 	init_marqihdr(&(cd->mh), (Wndo*)vb.pencel, NULL, cd->oncol, cd->offcol);
+	cd->mh.dotclass = PJ_CLASS_UI;
 redraw:
 
 	redraw_cut(cd);

@@ -5,6 +5,7 @@
 #include "pocolib.h"
 #include "a3d.h"
 #include "auto.h"
+#include "smode.h"
 
 /* Must follow every header that still declares the old global. */
 #include "ani_builtin_err.h"
@@ -501,6 +502,9 @@ static Errcode opt_to_segment(int start, int stop)
 	SHORT ostart, ostop;
 	Errcode err;
 
+	if (po_smode_forbidden("OptToSegment")) {
+		return Err_abort;
+	}
 	ostart = vs.start_seg;
 	ostop = vs.stop_seg;
 	vs.start_seg = start;
@@ -516,6 +520,9 @@ static Errcode opt_to_segment(int start, int stop)
  ****************************************************************************/
 static Errcode opt_to_all(void)
 {
+	if (po_smode_forbidden("OptToAll")) {
+		return Err_abort;
+	}
 	return opt_to_some(DOAUTO_ALL);
 }
 

@@ -1,16 +1,25 @@
 #include <limits.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include "asm.h"
 #include "errcodes.h"
 #include "memory.h"
 #include "ptrmacro.h"
 
-/* note that size must immediately precede memory !!!! */
+/* note that size must immediately precede memory !!!!
+ * The header is a whole alignment unit, so that memory (malloc's block plus
+ * the header) is aligned for any type, as malloc's own is: with a bare LONG
+ * in front, every pj_malloc block was only 4-byte aligned. */
+
+#define LOCHUNK_HDR 16 /* >= alignof(max_align_t) on the supported targets */
 
 typedef struct cmem_chunk {
+	char align_pad[LOCHUNK_HDR - sizeof(LONG)];
 	LONG size;
 	char mem[1];
 } Lochunk;
+
+_Static_assert(offsetof(Lochunk, mem) == LOCHUNK_HDR, "pj_malloc blocks must stay aligned");
 
 /* On modern systems with CLIB_MEMORY, mem_free is a soft counter that
  * gates c_askmem(); the real limit is the system allocator.  Use LONG_MAX

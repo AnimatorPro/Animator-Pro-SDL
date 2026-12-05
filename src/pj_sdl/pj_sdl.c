@@ -116,10 +116,88 @@ SDL_FRect pj_sdl_fit_surface(const SDL_Surface* source, const int target_w, cons
 }
 
 /*--------------------------------------------------------------*/
-void pj_sdl_flip_window_surface()
+static void (*present_hook)(void* data);
+static void* present_hook_data;
+
+void pj_sdl_set_present_hook(void (*fn)(void* data), void* data)
+{
+	present_hook = fn;
+	present_hook_data = data;
+}
+
+bool pj_sdl_headless(void)
+{
+	const char* driver = SDL_GetCurrentVideoDriver();
+
+	return driver != NULL && (strcmp(driver, "dummy") == 0 || strcmp(driver, "offscreen") == 0);
+}
+
+/*--------------------------------------------------------------*/
+/* Presents are paced to the display's refresh in software as well as by
+ * vsync, which does not always hold them back (an occluded window on macOS
+ * presents at once): a present comes at least 90% of a refresh period
+ * after the one before, waiting for it if need be.  The 10% leaves room
+ * for vsync's own wait, so the two together do not miss a refresh. */
+long pj_clock_1000(void);
+
+static int present_interval_override = -1;
+static void (*delay_hook)(int millis);
+static long last_present_ms;
+static bool presented;
+
+void pj_sdl_set_present_interval(int millis)
+{
+	present_interval_override = millis;
+}
+
+void pj_sdl_set_delay_hook(void (*fn)(int millis))
+{
+	delay_hook = fn;
+}
+
+int pj_sdl_present_interval(void)
+{
+	const SDL_DisplayMode* mode;
+	float hz;
+
+	if (present_interval_override >= 0) {
+		return present_interval_override;
+	}
+	if (window == NULL || pj_sdl_headless()) {
+		return 0; /* no display to keep pace with */
+	}
+	mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+	hz = (mode != NULL && mode->refresh_rate > 0.0f) ? mode->refresh_rate : 60.0f;
+	return (int)(900.0f / hz);
+}
+
+static void pace_present(void)
+{
+	int interval = pj_sdl_present_interval();
+	long now = pj_clock_1000();
+	long wait;
+
+	if (interval > 0 && presented) {
+		wait = last_present_ms + interval - now;
+		if (wait > 0 && wait <= interval) {
+			if (delay_hook != NULL) {
+				delay_hook((int)wait);
+			} else {
+				SDL_Delay((Uint32)wait);
+			}
+			now = pj_clock_1000();
+		}
+	}
+	last_present_ms = now;
+	presented = true;
+}
+
+void pj_sdl_flip_window_surface(pj_sdl_compose_func compose)
 {
 	void* pixels = NULL;
 	int pitch = 0;
+
+	pace_present(); /* before composing, so what shows is the latest */
 
 	// Lock the texture so we have access to its pixels for writing
 	if (!SDL_LockTexture(render_target, NULL, &pixels, &pitch)) {
@@ -130,18 +208,7 @@ void pj_sdl_flip_window_surface()
 		SDL_Quit();
 	}
 
-	// Copy pixel data from surface to texture
-	// memcpy(pixels, s_buffer->pixels, s_buffer->h * s_buffer->pitch);
-	SDL_Surface* copy_target = SDL_CreateSurfaceFrom(render_target->w, render_target->h,
-													 render_target->format, pixels, pitch);
-
-	if (!copy_target) {
-		SDL_Log("Could create texture from locked pixels: %s", SDL_GetError());
-	}
-
-	SDL_BlitSurface(s_surface, NULL, copy_target, NULL);
-	SDL_DestroySurface(copy_target);
-	copy_target = NULL;
+	compose(pixels, pitch);
 
 	// Unlock the texture-- commit changes
 	SDL_UnlockTexture(render_target);
@@ -156,6 +223,9 @@ void pj_sdl_flip_window_surface()
 	SDL_RenderClear(renderer);
 	SDL_RenderTexture(renderer, render_target, &source_rect, &target_rect);
 	SDL_RenderPresent(renderer);
+	if (present_hook != NULL) {
+		present_hook(present_hook_data);
+	}
 }
 
 /*--------------------------------------------------------------*/
@@ -197,8 +267,18 @@ const char* pj_sdl_preferences_path()
 /*--------------------------------------------------------------
  * This is used all over.
  *--------------------------------------------------------------*/
+static long (*clock_hook)(void);
+
+void pj_sdl_set_clock_hook(long (*fn)(void))
+{
+	clock_hook = fn;
+}
+
 long pj_clock_1000()
 {
+	if (clock_hook != NULL) {
+		return clock_hook();
+	}
 	return (long)SDL_GetTicks();
 }
 

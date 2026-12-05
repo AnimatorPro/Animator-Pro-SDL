@@ -7,6 +7,7 @@ cmake_minimum_required(VERSION 3.16 FATAL_ERROR)
 set(POEKIT_ANI_MODULES
     colorutl
     pstamp
+    objpaint
 )
 set(POEKIT_TEST_ONLY_MODULES
     test_libs/noentry
@@ -15,11 +16,14 @@ set(POEKIT_TEST_ONLY_MODULES
     test_libs/empty
 )
 
-# Retained Animator-native POE modules.  Their CMake files use the Ani helper
-# and explicitly request the legacy direct-function-table policy.
+# Animator-native POE modules, built with the Ani helper.  colorutl and pstamp
+# are retained modules that explicitly request the legacy direct-function-table
+# policy; objpaint is on the generic descriptor ABI and reaches Animator only
+# through host services.
 if(WITH_ANI)
     add_subdirectory(colorutl)
     add_subdirectory(pstamp)
+    add_subdirectory(objpaint)
 endif()
 
 # Loader fixtures only; they deliberately exercise malformed legacy entries

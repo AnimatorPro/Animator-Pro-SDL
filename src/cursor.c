@@ -7,6 +7,7 @@
 #include "picfile.h"
 #include "rastcurs.h"
 #include "resource.h"
+#include "tagrast.h"
 #include "zoom.h"
 
 typedef struct curslist {
@@ -126,7 +127,10 @@ static void zshow_rastcursor(Rastcursor* rc)
 	rc->save->r.y = (cpos.y -= r->y);
 
 	pj_blitrect(vb.pencel, cpos.x, cpos.y, rc->save, 0, 0, r->width, r->height);
+	/* The cursor image is menu colours. */
+	pj_class_push(PJ_CLASS_UI);
 	zoom_txlatblit((Raster*)r, 0, 0, r->width, r->height, cpos.x, cpos.y, get_cursor_xlat());
+	pj_class_pop();
 }
 
 static void zhide_rastcursor(Cursorhdr* rastcursor)
@@ -160,14 +164,12 @@ static void zmove_rastcursor(Cursorhdr* rastcursor)
 	/* erase "leftover" area */
 	do_leftbehind(ox, oy, cpos.x, cpos.y, w, h, (do_leftbehind_func)rect_zoom_it_lbh, NULL);
 
-	/* "composit" new area (unclipped) */
-	procblit(r, 0, 0, save, 0, 0, w, h, tbli_xlatline, get_cursor_xlat());
-
-	/* apply to zoom window */
+	/* the picture under the new position, then the cursor image over it in
+	 * menu colours */
 	zoom_blitrect((Raster*)(&save->r), 0, 0, cpos.x, cpos.y, w, h);
-
-	/* re-get save area since composit corrupted it and hide may be next */
-	pj_blitrect(vb.pencel, cpos.x, cpos.y, rc->save, 0, 0, w, h);
+	pj_class_push(PJ_CLASS_UI);
+	zoom_txlatblit((Raster*)r, 0, 0, w, h, cpos.x, cpos.y, get_cursor_xlat());
+	pj_class_pop();
 }
 
 /**************** Pen tool cursors,  These are zoomable *******************/
@@ -297,7 +299,10 @@ static void zshow_brushcurs(Rastcursor* rc)
 		upd_zoom_dot(vs.ccolor, bpos.x, bpos.y);
 	}
 
+	/* The cursor image is menu colours. */
+	pj_class_push(PJ_CLASS_UI);
 	zoom_txlatblit((Raster*)r, 0, 0, r->width, r->height, cpos.x, cpos.y, get_cursor_xlat());
+	pj_class_pop();
 
 	if (vs.use_brush) {
 		blit_brush(vl.brush, vb.pencel, bpos.x, bpos.y);
@@ -342,8 +347,11 @@ static void show_brushcurs(Rastcursor* rc)
 	}
 
 
+	/* The cursor image is menu colours; the brush under it stays PIC. */
+	pj_class_push(PJ_CLASS_UI);
 	procblit(r, 0, 0, vb.screen->viscel, cpos.x, cpos.y, r->width, r->height, tbli_xlatline,
 			 get_cursor_xlat());
+	pj_class_pop();
 
 	if (vs.zoom_open) {
 		bpos.x -= vb.pencel->x;
@@ -613,7 +621,12 @@ Errcode init_cursors(void)
 		++clist;
 	}
 
-	err = pj_open_bytemap((Rasthdr*)&umouse.r, &umouse.r);
+	/* The save-under keeps the classes of what it covers on a tagged screen. */
+	if (vb.screen != NULL && pj_tagrast_class_plane((Raster*)vb.screen->viscel) != NULL) {
+		err = pj_open_tagged_bytemap((Rasthdr*)&umouse.r, &umouse.r);
+	} else {
+		err = pj_open_bytemap((Rasthdr*)&umouse.r, &umouse.r);
+	}
 	if (err < 0) {
 		cleanup_cursors();
 		return err;

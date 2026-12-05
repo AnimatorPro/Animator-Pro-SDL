@@ -494,7 +494,7 @@ void next_frame(void* data)
 /* Ya, go play dem frames.  Replay temp file */
 Errcode vp_playit(LONG frames)
 {
-	Errcode err;
+	Errcode err = Success;
 	ULONG clock;
 
 	flx_clear_olays(); /* undraw cels cursors etc */

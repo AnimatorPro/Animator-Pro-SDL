@@ -19,6 +19,7 @@
 
 #include "jimk.h"
 #include "sdl_pdr.h"
+#include "u8file.h"
 
 // ---------------------------------------------------------------------------
 static bool sdlpdr_gif_spec_best_fit(Anim_info* ainfo)
@@ -127,9 +128,16 @@ static SDL_Surface* sdlpdr_load_gif(const char* path)
 	return surface;
 }
 
+// giflib's writer callback: the FILE* is the GIF's user data.
+static int gif_write_file(GifFileType* gif, const GifByteType* data, int size)
+{
+	return (int)fwrite(data, 1, (size_t)size, (FILE*)gif->UserData);
+}
+
 // ---------------------------------------------------------------------------
 static bool sdlpdr_save_gif(SDL_Surface* surface, const char* path)
 {
+	FILE* fp = NULL;
 	GifFileType* gif = NULL;
 	ColorMapObject* colorMap = NULL;
 	bool success = false;
@@ -156,10 +164,17 @@ static bool sdlpdr_save_gif(SDL_Surface* surface, const char* path)
 		colorMap->Colors[i].Blue = palette->colors[i].b;
 	}
 
-	// Create the GIF file
-	gif = EGifOpenFileName(path, false, &error);
+	// Create the GIF file.  giflib's own open (EGifOpenFileName) takes the
+	// path in the C library's encoding, so open it here: the path is UTF-8.
+	fp = pj_fopen_utf8(path, "wb");
+	if (!fp) {
+		GifFreeMapObject(colorMap);
+		return false;
+	}
+	gif = EGifOpen(fp, gif_write_file, &error);
 	if (!gif) {
 		GifFreeMapObject(colorMap);
+		fclose(fp);
 		return false;
 	}
 
@@ -209,12 +224,16 @@ static bool sdlpdr_save_gif(SDL_Surface* surface, const char* path)
 cleanup:
 	SDL_UnlockSurface(surface);
 
-	// Close the GIF file
+	// Close the GIF, which writes its trailer, then the file
 	if (gif && EGifCloseFile(gif, &error) != GIF_OK) {
 		success = false;
 	}
+	if (fclose(fp) != 0) {
+		success = false;
+	}
 
-	// The color map is now owned by the GIF file, so we don't free it separately
+	// EGifPutScreenDesc made the GIF its own copy of the colour map
+	GifFreeMapObject(colorMap);
 	return success;
 }
 

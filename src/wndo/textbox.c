@@ -10,6 +10,7 @@
 #include "input.h"
 #include "memory.h"
 #include "rastext.h"
+#include "tagrast.h"
 #include "wndo.h"
 #include "wordwrap.h"
 #include "xfile.h"
@@ -33,7 +34,6 @@ typedef struct tbox {
 	va_list args;
 	char* extratext; /* bottom text */
 	UBYTE rastopen;
-	UBYTE reset_colors;
 	Wiostate ios;
 	Raster r;
 	Tbclicker* clicks;
@@ -226,7 +226,7 @@ static void draw_oset_clicks(Tbox* tbox, SHORT xoset)
 		box_diag_corner(s->viscel, x, y, clicks->width, clicks->height, s->SGREY, s->bbevel);
 
 		gftext(s->viscel, s->mufont, clicks->text, x + clicks->tx, y + clicks->ty, s->SWHITE,
-			   TM_MASK1);
+			   TM_MASK1, 0);
 
 		clicks = clicks->next;
 	}
@@ -282,9 +282,6 @@ static void remclose_tbox(Tbox* tbox)
 	}
 	wait_penup();
 	rest_wiostate(&(tbox->ios));
-	if (tbox->reset_colors && tbox->tbs) {
-		uncheck_mucmap(tbox->tbs);
-	}
 	enable_wtasks(); /* ahhh.. back to normal */
 	if (!tbox->mouse_was_up) {
 		hide_mouse();
@@ -320,13 +317,6 @@ static Errcode openput_tbox(Tbox* tbox)
 	save_wiostate(&(tbox->ios));
 	load_wndo_iostate(NULL);
 
-	/* make sure swhite etc are set to valid values */
-
-	if (!(tbs->flags & WS_MUCOLORS_UP)) {
-		tbox->reset_colors = 1;
-	}
-
-	find_mucolors(tbs);
 	copy_rasthdr(tbs->viscel, &tbox->r);
 
 	/* get font based character dimensions */
@@ -384,14 +374,24 @@ static Errcode openput_tbox(Tbox* tbox)
 
 	get_requestor_position(tbs, tbox->r.width, tbox->r.height, (Rectangle*)&(tbox->r.RECTSTART));
 
-	/* save screen area behind box */
+	/* save screen area behind box, with its classes when the screen has them */
 
-	if ((err = pj_open_bytemap((Rasthdr*)&(tbox->r), (Bytemap*)&(tbox->r))) < 0) {
+	if (pj_tagrast_class_plane((Raster*)tbs->viscel) != NULL) {
+		err = pj_open_tagged_bytemap((Rasthdr*)&(tbox->r), (Bytemap*)&(tbox->r));
+	} else {
+		err = pj_open_bytemap((Rasthdr*)&(tbox->r), (Bytemap*)&(tbox->r));
+	}
+	if (err < 0) {
 		goto error;
 	}
 	tbox->rastopen = 1;
 
 	pj_blitrect(tbs->viscel, tbox->r.x, tbox->r.y, &(tbox->r), 0, 0, tbox->r.width, tbox->r.height);
+
+	/* The box is drawn straight on the screen, not in a window: its pixels
+	 * are UI class. */
+
+	pj_class_push(PJ_CLASS_UI);
 
 	/* fill rectangle with solid color */
 
@@ -419,6 +419,8 @@ static Errcode openput_tbox(Tbox* tbox)
 	if (tbox->clicks != NULL) {
 		draw_oset_clicks(tbox, clickoset);
 	}
+
+	pj_class_pop();
 
 	err = Success;
 	goto done;

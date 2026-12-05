@@ -95,7 +95,7 @@ void pull_leftext(int x, int y, Pull* p, Pullwork* pw)
 		txtx += fchar_spacing(font, "*");
 	}
 
-	gftext(pw->port, font, ptxt, txtx, txty, color, TM_MASK1);
+	gftext(pw->port, font, ptxt, txtx, txty, color, TM_MASK1, 0);
 
 	if (ptxt[0] == '*') /* skip over initial asterisk */
 	{
@@ -125,7 +125,7 @@ void pull_leftext(int x, int y, Pull* p, Pullwork* pw)
 		get_pull_key(p, buf);
 		x += p->width;
 		x -= (fstring_width(font, buf) + (pw->spwidth / 3));
-		gftext(pw->port, font, buf, x, txty, color, TM_MASK1);
+		gftext(pw->port, font, buf, x, txty, color, TM_MASK1, 0);
 	}
 }
 

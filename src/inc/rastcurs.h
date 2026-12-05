@@ -35,8 +35,9 @@ typedef struct cursorcel {
 typedef struct rastcursor {
 	Cursorhdr hdr;
 	Cursorcel* cel;   /* the image cel */
-	Cursorsave* save; /* save area set by rastcursor code not present in
-					   * default cursor */
+	Cursorsave* save; /* save-under for the cursors that draw themselves (the
+					   * brush and zoom cursors); the standard cursor is a
+					   * sprite and needs none */
 } Rastcursor;
 
 extern Cursorhdr pentool_cursor;

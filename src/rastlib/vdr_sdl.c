@@ -13,6 +13,8 @@
 #include "rastcall.h"
 #include "rastlib.h"
 #include "vdevcall.h"
+#include "present.h"
+#include "tagrast.h"
 
 // shared space for all the SDL structures and queries
 #include "pj_sdl.h"
@@ -28,6 +30,9 @@ static Errcode sdl_open_graphics(Vdevice* vd, LibRast* r, LONG w, LONG h, USHORT
 
 static Errcode sdl_close_graphics(Vdevice* vd);
 static Rastlib* get_sdl_lib(void);
+
+/* The screen's index plane and class plane, in one buffer the driver owns. */
+static void* s_planes = NULL;
 
 static struct vdevice_lib sdl_device_library = {
 	sdl_detect,
@@ -183,8 +188,18 @@ static Errcode sdl_open_graphics(Vdevice* vd, Raster* r, LONG w, LONG h, USHORT 
 		SDL_Log("Could not create renderer: %s", SDL_GetError());
 		return Err_no_renderer;
 	}
+	/* Presents wait for the display's refresh, so a loop that presents runs
+	 * at most at its rate.  Not on the headless drivers, which have no
+	 * display to wait for. */
+	if (!pj_sdl_headless() && !SDL_SetRenderVSync(renderer, 1)) {
+		SDL_Log("No vsync: %s", SDL_GetError());
+	}
 
-	s_surface = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_INDEX8);
+	/* Index plane and class plane in one buffer, rows of exactly w bytes:
+	 * the class plane starts at pixels + w * h.  calloc leaves every pixel
+	 * index 0 in PJ_CLASS_PIC. */
+	s_planes = SDL_calloc(2, (size_t)w * h);
+	s_surface = s_planes ? SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_INDEX8, s_planes, w) : NULL;
 	if (!s_surface) {
 		SDL_Log("Failed to allocate main windows surface: %s", SDL_GetError());
 		return Err_no_surface;
@@ -209,6 +224,7 @@ static Errcode sdl_open_graphics(Vdevice* vd, Raster* r, LONG w, LONG h, USHORT 
 	r->hw.bm.bp[0] = s_surface->pixels;
 	r->hw.bm.bpr = s_surface->pitch;
 	r->type = vd->first_rtype;
+	r->hw.bm.psize = (ULONG)s_surface->pitch * h;
 
 	return Success;
 }
@@ -231,6 +247,8 @@ static Errcode sdl_close_graphics(Vdevice* vd)
 		SDL_DestroySurface(s_surface);
 		s_surface = NULL;
 	}
+	SDL_free(s_planes);
+	s_planes = NULL;
 
 	if (renderer) {
 		SDL_DestroyRenderer(renderer);
@@ -274,14 +292,33 @@ static void sdl_set_colors(Raster* r, LONG start, LONG count, void* cbuf)
 
 	if (!SDL_SetSurfacePalette(s_surface, vga_palette)) {
 		fprintf(stderr, "Couldn't set main buffer palette: %s\n", SDL_GetError());
-		return;
 	}
+
+	pj_present_set_palette((int)start, (int)count, cmap);
 }
 
+
+static Raster* vsync_raster;
+
+static void sdl_compose(void* pixels, int pitch)
+{
+	const UBYTE* cls = pj_tagrast_class_plane(vsync_raster);
+
+	pj_present_compose((uint32_t*)pixels, pitch / (int)sizeof(uint32_t), s_surface->w,
+					   s_surface->h, (const uint8_t*)s_surface->pixels, s_surface->pitch, cls,
+					   (int)vsync_raster->hw.bm.bpr);
+}
+
+/* The sync: present the screen if anything on it changed since it was
+ * last presented (present.h). */
 static void sdl_wait_vsync(Raster* r)
 {
-	(void)r;
-	pj_sdl_flip_window_surface();
+	if (!pj_present_pending()) {
+		return;
+	}
+	pj_present_shown();
+	vsync_raster = r;
+	pj_sdl_flip_window_surface(sdl_compose);
 }
 
 static Rastlib* get_sdl_lib(void)
@@ -305,7 +342,8 @@ static Rastlib* get_sdl_lib(void)
 		loaded = true;
 	}
 
-	return &sdl_lib;
+	/* The screen is a tagged raster: every write also writes its class. */
+	return pj_get_tagged_screen_lib(&sdl_lib);
 }
 
 /*--------------------------------------------------------------*/

@@ -101,6 +101,14 @@ extern void cleanup_ptools(void);
 extern void attatch_tools(void);
 
 /* pentools.c */
+/* The stroke hooks: set only while a script mode runs a pen tool in its
+ * proxy view (smodeview.c), NULL otherwise, and then tti_input does no more
+ * than test them.  tti_input calls flush first, on every call, and begin
+ * once it has accepted a pen-down, with icb.mx, icb.my; begin returning
+ * false refuses the pen-down: the input is reused and tti_input returns
+ * false, so the tool ends. */
+extern void (*pentool_stroke_flush)(void);
+extern bool (*pentool_stroke_begin)(SHORT x, SHORT y);
 extern bool tti_input(void);
 extern bool pti_input(void);
 extern int do_pen_tool(void* w);

@@ -12,6 +12,8 @@
 #include "menus.h"
 #include "palmenu.h"
 #include "pentools.h"
+#include "tagrast.h"
+#include "smode.h"
 
 static SHORT c1, c2;
 static Rgb3* ictab;
@@ -307,6 +309,16 @@ static int get_pp_color(void)
 	Menuwndo* mw;
 
 	c = pj_get_dot(vb.screen->viscel, icb.sx, icb.sy);
+	{
+		/* over a script mode's 3D view the screen holds no texel: the
+		 * module says which (on its background the colour stays) */
+		Pixel pick = vs.ccolor;
+
+		if (smode_view_pick(icb.sx, icb.sy, &pick)) {
+			c = pick;
+			goto got_color;
+		}
+	}
 
 	if (palette_menu.mw != NULL) {
 		if (!(cursin_menu(&palette_menu))) {
@@ -899,11 +911,35 @@ static void pp_unframe_color(Button* b, int ix)
 	right = (xix >= 31);
 	left = (xix == 0);
 
+	/* The edges inside the grid are the cells' picture colours, the ones on
+	 * its border the menu grey. */
+	pj_class_push(PJ_CLASS_PIC);
 	pj_set_hline(b->root, ix, x, y, w);
-	pj_set_vline(b->root, left ? sgrey : ix, x, y, h);
-	pj_set_hline(b->root, bottom ? sgrey : ix + 32, x, y + h, w);
-	pj_set_vline(b->root, right ? sgrey : ix + 1, x + w, y, h);
-	pj_put_dot(b->root, bottom || right ? sgrey : ix + 33, x + w, y + h);
+	if (!left) {
+		pj_set_vline(b->root, ix, x, y, h);
+	}
+	if (!bottom) {
+		pj_set_hline(b->root, ix + 32, x, y + h, w);
+	}
+	if (!right) {
+		pj_set_vline(b->root, ix + 1, x + w, y, h);
+	}
+	if (!(bottom || right)) {
+		pj_put_dot(b->root, ix + 33, x + w, y + h);
+	}
+	pj_class_pop();
+	if (left) {
+		pj_set_vline(b->root, sgrey, x, y, h);
+	}
+	if (bottom) {
+		pj_set_hline(b->root, sgrey, x, y + h, w);
+	}
+	if (right) {
+		pj_set_vline(b->root, sgrey, x + w, y, h);
+	}
+	if (bottom || right) {
+		pj_put_dot(b->root, sgrey, x + w, y + h);
+	}
 	if (left) {
 		pj_put_dot(b->root, sgrey, x, y + h);
 	}
@@ -919,26 +955,17 @@ static void pp_frame_color(Button* b, int ix, int ocolor)
 			  pwp_width(xix) + 1, pwp_height(yix) + 1);
 }
 
-/* will color the box and draw an X on the box if it is a taken over menu
- * color */
+/* will color the box */
 static void pp_color_box(Button* b, int ix)
 {
 	int yix, xix;
-	Vfont* f;
 
 	yix = ix >> 5;
 	xix = ix & 31;
+	pj_class_push(PJ_CLASS_PIC);
 	pj_set_rect(b->root, ix, pwp_xoff[xix] + b->x, pwp_yoff[yix] + b->y, pwp_width(xix),
 				pwp_height(yix));
-
-	if (ix >= FIRST_MUCOLOR && ix < (FIRST_MUCOLOR + NUM_MUCOLORS) && vb.screen->mc_alt) {
-		f = b->root->font;
-		gftext(
-			b->root, f, "X", pwp_xoff[xix] + b->x + (fchar_spacing(f, "X") >> 1),
-			pwp_yoff[yix] + b->y + font_ycent_oset(f, pwp_height(yix)),
-			ix == (FIRST_MUCOLOR + MC_RED) ? (FIRST_MUCOLOR + MC_BLACK) : (FIRST_MUCOLOR + MC_RED),
-			TM_MASK1);
-	}
+	pj_class_pop();
 }
 
 static void pp_inner_colors(Button* b)
@@ -1163,7 +1190,9 @@ static void s_colors(Button* m, UBYTE* lookup, int divx)
 		}
 
 		col = lookup[count];
+		pj_class_push(PJ_CLASS_PIC);
 		pj_set_rect(m->root, col, lastx + 1, y, (nextx - lastx) + 1, height);
+		pj_class_pop();
 
 		if (col == vs.ccolor) {
 			tx = ((nextx + lastx) >> 1) + 1;
@@ -1220,6 +1249,8 @@ void feel_cluster(Button* m)
 
 void ccolor_box(Button* b)
 {
+	pj_class_push(PJ_CLASS_PIC);
 	mb_isquare(b, vs.ccolor);
+	pj_class_pop();
 	a_frame(b, mc_grey(b));
 }

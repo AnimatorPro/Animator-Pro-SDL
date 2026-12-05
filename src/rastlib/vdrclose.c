@@ -64,7 +64,7 @@ Errcode pj__vdr_initload_open(Errcode (*loadit)(Vdevice** pvd, char* name), Vdev
 	vd = *pvd;
 
 #ifdef USE_DYNAMIC_VIDEO_DRIVERS
-	if ((err = pj_rexlib_init(&vd->hdr)) < Success) {
+	if ((err = pj_rexlib_init(&vd->hdr, NULL)) < Success) {
 		goto error;
 	}
 #endif /* USE_DYNAMIC_VIDEO_DRIVERS */

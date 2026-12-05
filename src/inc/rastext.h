@@ -18,10 +18,8 @@
 
 #ifdef VFONT_C
 #define RASType Raster
-#define BCOLvar Pixel bcolor
 #else
 #define RASType void
-#define BCOLvar ... /* this is optional */
 #endif
 
 typedef enum text_mode {
@@ -130,11 +128,11 @@ bool in_font(Vfont* f, int c);
 extern void blit_for_mode(int tmode, UBYTE* mbytes, Coor mbpr, Coor mx, Coor my, RASType* r,
 						  Coor rx, Coor ry, Ucoor w, Ucoor h, Pixel oncol, Pixel offcol);
 
+/* bcolor is used by TM_MASK2 only; pass 0 for the other modes. */
 Errcode gftext(RASType* rast, Vfont* f, char* s, int x, int y, Pixel color, Text_mode mode,
-			   BCOLvar);
+			   Pixel bcolor);
 
 #undef RASType
-#undef BCOLvar
 
 void close_vfont(Vfont* v);
 Vfont* get_sys_font(void);

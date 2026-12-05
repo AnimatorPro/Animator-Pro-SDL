@@ -86,6 +86,9 @@ enum muids {
 	SAVESEG_MUID = 24,  /* segment save menu */
 	BRUSH_MUID = 25,    /* brush selection menu */
 	COMPOS_MUID = 26,   /* composite menu */
+	SMODE_MUID = 27,    /* script mode panel menu */
+	SMODEP_MUID = 28,   /* script mode pulldown */
+	QSIZE_MUID = 29,    /* width and height requester (Qsize) */
 };
 
 /* pic file IO settings */
@@ -197,6 +200,7 @@ extern char cel_name[];
 extern char default_name[];
 extern char disk_tflx_name[];
 extern char flxolayname[];
+extern char gvar_temp_name[];
 extern char macro_name[];
 extern char mask_name[];
 extern char optics_name[];

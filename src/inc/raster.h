@@ -53,14 +53,15 @@ typedef struct rasthdr {
 
 /****** Raster types for type field *******/
 
-#define RT_UNDEF 0    /* invalid type */
-#define RT_BITMAP 1   /* raster is a bitmap */
-#define RT_BYTEMAP 2  /* raster is a bytemap */
-#define RT_MCGA 3     /* built in bytemap style vga screen */
-#define RT_WINDOW 4   /* this is a window layer */
-#define RT_ROOTWNDO 5 /* this is a screen backdrop window */
-#define RT_NULL 6     /* this a null raster just dumps output reads 0's */
-#define RT_CLIPBOX 7  /* this is a "clip box" */
+#define RT_UNDEF 0          /* invalid type */
+#define RT_BITMAP 1         /* raster is a bitmap */
+#define RT_BYTEMAP 2        /* raster is a bytemap */
+#define RT_MCGA 3           /* built in bytemap style vga screen */
+#define RT_WINDOW 4         /* this is a window layer */
+#define RT_ROOTWNDO 5       /* this is a screen backdrop window */
+#define RT_NULL 6           /* this a null raster just dumps output reads 0's */
+#define RT_CLIPBOX 7        /* this is a "clip box" */
+#define RT_TAGGED_BYTEMAP 8 /* bytemap with a class plane (tagrast.h) */
 
 
 #define RT_FIRST_VDRIVER 100 /* loaded driver types start here */

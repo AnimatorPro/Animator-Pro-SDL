@@ -194,6 +194,7 @@ set(PJMAIN_SRC_FILES
 	saveseg.c
 	selbrush.c
 	sep.c
+	qsizemenu.c
 	sizemenu.c
 	spiral.c
 	spline.c
@@ -227,6 +228,11 @@ set(PJMAIN_SRC_FILES
 	zoom.c
 	)
 
+# Script modes need a live Poco activation.
+if (WITH_POCO)
+	list(APPEND PJMAIN_SRC_FILES smode.c smodedat.c smodeview.c)
+endif()
+
 if (WITH_ANI)
 	# Everything except main() lives in a static library so tests can link
 	# the application's code without the program entry point.
@@ -242,6 +248,23 @@ if (WITH_ANI)
 	)
 	if (UNIX)
 		target_link_libraries(vpcore PUBLIC m)
+	endif()
+	if (WITH_POCO)
+		target_link_libraries(vpcore PUBLIC Poco::poco)
+		# smode.c runs script callbacks: it needs the builtin_err slot.
+		target_include_directories(vpcore PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ani_poco)
+		# libpoco carries a weak get_errtext for standalone use.  Whichever
+		# archive member the linker happens to load first wins, and a test
+		# binary could end up with Poco's text instead of Animator's.  Asking
+		# for the symbol up front makes the search follow link order, where
+		# pjhigh (errtext.c) comes before libpoco.
+		if (APPLE)
+			target_link_options(vpcore INTERFACE "LINKER:-u,_get_errtext")
+		elseif (MSVC)
+			target_link_options(vpcore INTERFACE "LINKER:/INCLUDE:get_errtext")
+		else()
+			target_link_options(vpcore INTERFACE "LINKER:-u,get_errtext")
+		endif()
 	endif()
 
 	add_executable(
@@ -382,6 +405,28 @@ target_link_libraries(
 				${CMAKE_CURRENT_SOURCE_DIR}/test/ani_poco_registration/char_array_runtime.poc
 		)
 		set_tests_properties(ani_poco_char_array PROPERTIES TIMEOUT 30)
+
+		# Scripts can #include Animator's errcodes.h (CRLF, continued #define
+		# with a comment across the continuation).
+		add_test(
+			NAME ani_poco_errcodes_include
+			COMMAND $<TARGET_FILE:poco_cli> -I ${CMAKE_CURRENT_SOURCE_DIR}/resource
+				${CMAKE_CURRENT_SOURCE_DIR}/test/errcodes_include/errcodes_include.poc
+		)
+		set_tests_properties(ani_poco_errcodes_include PROPERTIES
+			PASS_REGULAR_EXPRESSION "errcodes_include: all passed"
+			FAIL_REGULAR_EXPRESSION "FAIL |Error"
+			TIMEOUT 30
+		)
+
+		# Without a display AllocScreen must fail with an error, not crash
+		# matching a screen that does not exist (celalloc.c, vb.cel_a NULL).
+		add_test(
+			NAME ani_poco_alloc_screen_headless
+			COMMAND $<TARGET_FILE:ani_poco_registration>
+				${CMAKE_CURRENT_SOURCE_DIR}/test/ani_poco_registration/alloc_screen_headless.poc
+		)
+		set_tests_properties(ani_poco_alloc_screen_headless PROPERTIES TIMEOUT 30)
 
 		# Verify the built Poco-enabled Animator runtime.  Its no-Poco dependency
 		# configures a separate Animator build; this verifier checks the installed

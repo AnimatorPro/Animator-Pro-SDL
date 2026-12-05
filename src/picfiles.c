@@ -14,6 +14,7 @@
 #include "picfile.h"
 #include "resource.h"
 #include "softmenu.h"
+#include "u8file.h"
 #include "util.h"
 
 /* there are two of these one for "picture" files and one for "fli" files
@@ -517,7 +518,12 @@ static Errcode save_picture_file(char* pdr_path, char* picname, Rcel* screen)
 
 error:
 	pdr_close_ifile(&ifile);
-	pj_delete(picname);
+	{
+		/* the writers open UTF-8 names (pj_fopen_utf8): remove it the same way */
+		char real_path[PATH_MAX * 2];
+
+		pj_remove_utf8(pj_real_path(picname, real_path, sizeof(real_path)));
+	}
 	goto out;
 
 done:

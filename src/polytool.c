@@ -453,7 +453,7 @@ Errcode shapef_tool(Pentool* pt, Wndo* w)
 		return Err_no_memory;
 	}
 
-	get_rub_shape(&working_poly, vs.ccolor, vs.ccolor);
+	get_rub_shape(&working_poly, vs.ccolor, vs.ccolor, PJ_CLASS_PIC);
 	return finish_polyt(vs.fillp, vs.closed_curve);
 }
 
@@ -734,7 +734,9 @@ int save_poly(char* name, Poly* poly)
 	err = s_poly(f, poly);
 
 error:
-	xffclose(&f);
+	if (f != NULL) {
+		xffclose(&f);
+	}
 	if (err < Success) {
 		pj_delete(name);
 	}

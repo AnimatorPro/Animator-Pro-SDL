@@ -21,6 +21,7 @@
 #include "wildlist.h"
 #include "scroller.h"
 #include "poco_array.h"
+#include "qpoco.h"
 
 /* Must follow every header that still declares the old global. */
 #include "ani_builtin_err.h"
@@ -113,41 +114,49 @@ void po_set_abort_handler(void* abort_handler, void* abort_data)
 }
 
 /*****************************************************************************
- * handle abort checking and invokation of (optional) abort handler routine.
- *	see comments under po_set_abort_handler, above.
+ * the user asked to abort: confirm it, and run the (optional) abort handler
+ * routine.  returns true if the run should abort.  see comments under
+ * po_set_abort_handler, above.
  ****************************************************************************/
-bool po_check_abort(void* nobody)
+bool po_confirm_abort(void)
 {
 	bool mouse_was_on;
 	Errcode err;
 	Pt_num retval;
 	PocoCallbackValue callback_args[1];
 
-	if (abort_control.abortable) {
-		if (poll_abort() < Success) {
-			mouse_was_on = show_mouse();
-			if (soft_yes_no_box("poco_abort")) {
-				if (NULL == abort_control.abort_handler) {
-					return true;
-				} else {
-					abort_control.abortable = false; /* prevent bad recursion */
-					callback_args[0].kind = POCO_CALLBACK_VALUE_POPOT;
-					callback_args[0].value.popot_value = abort_control.abort_data;
-					err = poco_invoke_callback(abort_control.abort_handler, &retval, callback_args,
-											   1);
-					if (err < Success) {
-						return builtin_err = err;
-					}
-					if (retval.i != false) {
-						return true;
-					}
-					abort_control.abortable = true;
-				}
+	mouse_was_on = show_mouse();
+	if (soft_yes_no_box("poco_abort")) {
+		if (NULL == abort_control.abort_handler) {
+			return true;
+		} else {
+			abort_control.abortable = false; /* prevent bad recursion */
+			callback_args[0].kind = POCO_CALLBACK_VALUE_POPOT;
+			callback_args[0].value.popot_value = abort_control.abort_data;
+			err = poco_invoke_callback(abort_control.abort_handler, &retval, callback_args, 1);
+			if (err < Success) {
+				return builtin_err = err;
 			}
-			if (!mouse_was_on) {
-				hide_mouse();
+			if (retval.i != false) {
+				return true;
 			}
+			abort_control.abortable = true;
 		}
+	}
+	if (!mouse_was_on) {
+		hide_mouse();
+	}
+	return false;
+}
+
+/*****************************************************************************
+ * handle abort checking: any key or a right click asks to abort.
+ ****************************************************************************/
+bool po_check_abort(void* nobody)
+{
+	(void)nobody;
+	if (abort_control.abortable && poll_abort() < Success) {
+		return po_confirm_abort();
 	}
 	return false;
 }
@@ -240,7 +249,7 @@ static void po_physical_wait_click(int* x, int* y, int* left, int* right, int* k
 static void po_physical_poll_input(int* x, int* y, int* left, int* right, int* key)
 {
 	if (check_input_ptrs(x, y, left, right, key)) {
-		check_input(ANY_INPUT);
+		check_input_paced(ANY_INPUT);
 		set_input_values(x, y, left, right, key);
 	}
 }
@@ -278,6 +287,7 @@ static bool po_physical_rub_move_box(int* x, int* y, int* w, int* h, bool clip_t
 		pclip_rect = &clip_rect;
 	}
 	init_marqihdr(&md, ws->viscel, NULL, ws->SWHITE, ws->SBLACK);
+	md.dotclass = PJ_CLASS_UI;
 	if (marqmove_rect(&md, &rect, pclip_rect) < 0) {
 		return false;
 	}
@@ -326,7 +336,7 @@ static bool po_rub_line(int x1, int y1, int* x2, int* y2)
 	}
 	xys[0].x = x1;
 	xys[0].y = y1;
-	ret = rubba_vertex(&xys[0], &xys[1], &xys[0], disp_line_alot, vs.ccolor);
+	ret = rubba_vertex(&xys[0], &xys[1], &xys[0], disp_line_alot, vs.ccolor, PJ_CLASS_PIC);
 	cleanup_toptext();
 	if (ret < 0) {
 		return (false);
@@ -352,7 +362,7 @@ static bool po_rub_circle(int* x, int* y, int* rad)
 	if (!ISDOWN(MBPEN)) {
 		return (false);
 	}
-	if (get_rub_circle(&circp.center, &circp.diam, vs.ccolor) < 0) {
+	if (get_rub_circle(&circp.center, &circp.diam, vs.ccolor, PJ_CLASS_PIC) < 0) {
 		return (false);
 	}
 	*x = circp.center.x;
@@ -449,6 +459,56 @@ static bool po_drag_box(int* x, int* y, int* w, int* h)
 }
 
 /*****************************************************************************
+ * The requester hook: tests answer Qtext, Qchoice, Qquestion, Qfile, Qmenu,
+ * Qlist, Qcolor and Qnumber without input (qpoco.h).
+ ****************************************************************************/
+
+static struct {
+	Po_requester_hook hook;
+	void* data;
+} requester_hook;
+
+void po_set_requester_hook(Po_requester_hook hook, void* data)
+{
+	requester_hook.hook = hook;
+	requester_hook.data = data;
+}
+
+int po_requester_hook_answer(Po_request* req)
+{
+	if (requester_hook.hook == NULL) {
+		return -1;
+	}
+	return requester_hook.hook(req, requester_hook.data);
+}
+
+/* The hook's answer to a requester of kind with text fmt/args, or -1 to
+ * show the requester. */
+static int ask_hook(int kind, char* fmt, va_list args, char** buttons, int count, char* path,
+					int path_size)
+{
+	char text[2048];
+	Po_request req;
+	va_list copy;
+
+	if (requester_hook.hook == NULL) {
+		return -1;
+	}
+	va_copy(copy, args);
+	vsnprintf(text, sizeof(text), fmt, copy);
+	va_end(copy);
+	req.kind = kind;
+	req.text = text;
+	req.buttons = buttons;
+	req.count = count;
+	req.path = path;
+	req.path_size = path_size;
+	req.number = NULL;
+	req.min = req.max = 0;
+	return requester_hook.hook(&req, requester_hook.data);
+}
+
+/*****************************************************************************
  * int printf(char *format, ...)
  ****************************************************************************/
 static int po_ttextf(char* fmt, ...)
@@ -504,6 +564,10 @@ static void po_TextBox(char* fmt, ...)
 	if (fmt == NULL) {
 		fmt = "";
 	}
+	if (ask_hook(PO_REQ_TEXT, fmt, args, NULL, 0, NULL, 0) >= 0) {
+		va_end(args);
+		return;
+	}
 	mouse_was_on = show_mouse();
 	varg_continu_box(NULL, fmt, args, NULL);
 	if (!mouse_was_on) {
@@ -524,6 +588,14 @@ static int po_YesNo(char* question, ...)
 	va_start(args, question);
 	if (question == NULL) {
 		question = "";
+	}
+	{
+		int answer = ask_hook(PO_REQ_QUESTION, question, args, NULL, 0, NULL, 0);
+
+		if (answer >= 0) {
+			va_end(args);
+			return answer != 0;
+		}
 	}
 	mouse_was_on = show_mouse();
 	rv = varg_yes_no_box(NULL, question, args);
@@ -555,6 +627,26 @@ static bool po_Slider(int* inum, int min, int max, char* hailing)
 	if ((num < SHRT_MIN) || (min < SHRT_MIN) || (max < SHRT_MIN) || (num > SHRT_MAX) ||
 		(min > SHRT_MAX) || (max > SHRT_MAX) || (min > max)) {
 		return (builtin_err = Err_parameter_range);
+	}
+
+	if (requester_hook.hook != NULL) {
+		Po_request req;
+		int answer, value = num;
+
+		memset(&req, 0, sizeof(req));
+		req.kind = PO_REQ_NUMBER;
+		req.text = hailing;
+		req.number = &value;
+		req.min = min;
+		req.max = max;
+		answer = requester_hook.hook(&req, requester_hook.data);
+		if (answer >= 0) {
+			if (answer == 0) {
+				return false;
+			}
+			*inum = value < min ? min : value > max ? max : value;
+			return true;
+		}
 	}
 
 	mouse_was_on = show_mouse();
@@ -603,6 +695,11 @@ static Errcode po_ChoiceBox(char** pchoices, int ccount, char* fmt, ...)
 	va_start(args, fmt);
 	if (fmt == NULL) {
 		fmt = "";
+	}
+	rv = ask_hook(PO_REQ_CHOICE, fmt, args, choices, ccount, NULL, 0);
+	if (rv >= 0) {
+		va_end(args);
+		return rv;
 	}
 	mouse_was_on = show_mouse();
 	rv = tboxf_choice(icb.input_screen, NULL, fmt, args, choices, NULL);
@@ -665,6 +762,30 @@ static bool po_FileMenu(char* suffix, char* button, char* inpath, char* outpath,
 	}
 	mode = qfile_dialog_mode(button);
 
+	if (requester_hook.hook != NULL) {
+		char chosen[PATH_SIZE];
+		char* buttons[1];
+		Po_request req;
+		int answer;
+
+		snprintf(chosen, sizeof(chosen), "%s", inpath);
+		buttons[0] = button;
+		memset(&req, 0, sizeof(req));
+		req.kind = PO_REQ_FILE;
+		req.text = prompt;
+		req.buttons = buttons;
+		req.count = 1;
+		req.path = chosen;
+		req.path_size = (int)sizeof(chosen);
+		answer = requester_hook.hook(&req, requester_hook.data);
+		if (answer >= 0) {
+			if (answer != 0) {
+				strcpy(outpath, chosen);
+			}
+			return answer != 0;
+		}
+	}
+
 	mouse_was_on = show_mouse();
 	picked = pj_dialog_file(mode, prompt, button, filter_name, patterns, inpath);
 	if (picked == NULL || strlen(picked) >= PATH_SIZE) {
@@ -703,6 +824,21 @@ static bool po_qstring(char* strbuf, int bufsize, char* hailing)
 		builtin_err = Err_buf_too_small;
 		return (false);
 	}
+	if (requester_hook.hook != NULL) {
+		Po_request req;
+		int answer;
+
+		memset(&req, 0, sizeof(req));
+		req.kind = PO_REQ_STRING;
+		req.text = hailing;
+		req.path = strbuf;
+		req.path_size = bufsize;
+		answer = requester_hook.hook(&req, requester_hook.data);
+		if (answer >= 0) {
+			strbuf[bufsize - 1] = '\0';
+			return answer != 0;
+		}
+	}
 	mouse_was_on = show_mouse();
 	rv = qreq_string(strbuf, bufsize - 1, "%s", hailing);
 	if (!mouse_was_on) {
@@ -738,6 +874,19 @@ static int po_some_choice(char** pchoices, int ccount, USHORT* flags, char* head
 			return (builtin_err = Err_string);
 		}
 	}
+	if (requester_hook.hook != NULL) {
+		Po_request req;
+
+		memset(&req, 0, sizeof(req));
+		req.kind = PO_REQ_MENU;
+		req.text = header;
+		req.buttons = pbuf;
+		req.count = ccount;
+		i = requester_hook.hook(&req, requester_hook.data);
+		if (i >= 0) {
+			return i <= ccount ? i : 0;
+		}
+	}
 	mouse_was_on = show_mouse();
 	i = qchoice(flags, header, pbuf, ccount);
 	if (!mouse_was_on) {
@@ -749,6 +898,25 @@ static int po_some_choice(char** pchoices, int ccount, USHORT* flags, char* head
 	return (i + 1);
 #undef CHMAX
 #undef CMAX
+}
+
+/*****************************************************************************
+ * int Qcolor(void)
+ ****************************************************************************/
+static int po_qcolor(void)
+{
+	if (requester_hook.hook != NULL) {
+		Po_request req;
+		int answer;
+
+		memset(&req, 0, sizeof(req));
+		req.kind = PO_REQ_COLOR;
+		answer = requester_hook.hook(&req, requester_hook.data);
+		if (answer >= 0) {
+			return answer >= 1 && answer <= COLORS ? answer - 1 : Err_abort;
+		}
+	}
+	return qcolor();
 }
 
 /*****************************************************************************
@@ -847,6 +1015,38 @@ static bool po_Qlist(char* choice_str, int* choice_ix, char** items, int icount,
 	}
 	maxchars = longest_name(nlist) + 1;
 
+	if (requester_hook.hook != NULL) {
+		Po_request req;
+		int answer, i;
+
+		memset(&req, 0, sizeof(req));
+		req.kind = PO_REQ_LIST;
+		req.text = header;
+		req.count = icount;
+		if (icount > 0) {
+			req.buttons = pj_malloc(sizeof(char*) * (size_t)icount);
+			if (req.buttons == NULL) {
+				builtin_err = Err_no_memory;
+				goto OUT;
+			}
+			for (i = 0; i < icount; i++) {
+				req.buttons[i] = po_array_str(items, i);
+			}
+		}
+		answer = requester_hook.hook(&req, requester_hook.data);
+		pj_gentle_free(req.buttons);
+		if (answer >= 0) {
+			ret = answer >= 1 && answer <= icount;
+			if (ret) {
+				*choice_ix = answer - 1;
+				if (choice_str != NULL) {
+					strcpy(choice_str, po_array_str(items, answer - 1));
+				}
+			}
+			goto OUT;
+		}
+	}
+
 	if (choice_str == NULL) {
 		if ((retbuf = pj_zalloc(maxchars)) == NULL) {
 			builtin_err = Err_no_memory;
@@ -904,13 +1104,13 @@ static int po_Qscroll(int* choice_ix, char** items, int icount, int* ipos, char*
 	char* btexts[3];
 	char** usebtexts;
 	short ipo = -1;
-	int ret;
+	int ret = Success;
 	int maxchars;
 	bool mouse_was_on;
 	void* use_info_btn;  // lazy, lazy
 
 	if (choice_ix == NULL) {
-		builtin_err = Err_null_ref;
+		ret = builtin_err = Err_null_ref;
 		goto OUT;
 	}
 
@@ -918,7 +1118,7 @@ static int po_Qscroll(int* choice_ix, char** items, int icount, int* ipos, char*
 		header = "";
 	}
 
-	if ((builtin_err = strarr_to_names(items, icount, &nlist)) < Success) {
+	if ((ret = builtin_err = strarr_to_names(items, icount, &nlist)) < Success) {
 		goto OUT;
 	}
 	maxchars = longest_name(nlist) + 1;
@@ -938,7 +1138,7 @@ static int po_Qscroll(int* choice_ix, char** items, int icount, int* ipos, char*
 		usebtexts = btexts;
 		if ((NULL == (btexts[0] = po_array_str(button_texts, 0))) ||
 			(NULL == (btexts[2] = po_array_str(button_texts, 2)))) {
-			builtin_err = Err_null_ref;
+			ret = builtin_err = Err_null_ref;
 			goto OUT;
 		}
 		if (NULL == (btexts[1] = po_array_str(button_texts, 1))) {
@@ -946,7 +1146,8 @@ static int po_Qscroll(int* choice_ix, char** items, int icount, int* ipos, char*
 		}
 	}
 
-	if (*btexts[1] == '\0') {
+	/* the info button is the middle of the script's button texts, if any */
+	if (usebtexts == NULL || *btexts[1] == '\0') {
 		use_info_btn = NULL;
 	} else {
 		use_info_btn = remember_info_btn;
@@ -960,7 +1161,7 @@ static int po_Qscroll(int* choice_ix, char** items, int icount, int* ipos, char*
 		hide_mouse();
 	}
 
-	*choice_ix = ipo = slist_ix(nlist, lastsel);
+	*choice_ix = ipo = (lastsel == NULL) ? -1 : slist_ix(nlist, lastsel);
 
 	if (ret >= Success) {
 		ret = lastbtn;
@@ -1088,7 +1289,7 @@ PolibUser po_libuser = {
 	po_Qlist,
 	"Boolean Qlist(char *choicestr, int *choice, "
 	"char **items, int icount, int *ipos, char *header);",
-	qcolor,
+	po_qcolor,
 	"int     Qcolor(void);",
 	po_ErrBox,
 	"ErrCode Qerror(ErrCode err, char *format, ...);",

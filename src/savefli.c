@@ -101,7 +101,12 @@ Errcode write_flx_frame(Flxfile* flx, int ix, Fli_frame* frame)
 	return (make_flx_record(flx, ix, frame, size, true));
 }
 
+/* Where a second frame record goes after one of size bytes in a buffer:
+ * aligned, as a record's fields are read in place. */
+#define CBUF2_OFFSET(size) ((long)(((long)(size) + 7) & ~7L))
+
 /* returns frame index left in undo buffer errcode if not possible */
+
 Errcode sub_cur_frame(void)
 {
 	Errcode err;
@@ -178,8 +183,9 @@ Errcode sub_cur_frame(void)
 
 		pj_fli_comp_cel(cbuf, undof, vb.pencel, COMP_DELTA_FRAME, flix.comp_type);
 
-		if ((cbufsz - cbuf->size) >= ocurflx.fsize) {
-			cbuf2 = OPTR(cbuf, cbuf->size);
+		/* the old frame after the new one in cbuf, aligned */
+		if ((cbufsz - CBUF2_OFFSET(cbuf->size)) >= ocurflx.fsize) {
+			cbuf2 = OPTR(cbuf, CBUF2_OFFSET(cbuf->size));
 			alloc2 = NULL;
 		} else {
 			if ((alloc2 = pj_malloc(ocurflx.fsize)) == NULL) {

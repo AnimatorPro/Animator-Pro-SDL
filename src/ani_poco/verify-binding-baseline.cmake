@@ -69,7 +69,8 @@ foreach(catalog_marker
     "Poco_lib po_title_lib"
     "Poco_lib po_tween_lib"
     "Poco_lib po_flicplay_lib"
-    "Poco_lib po_picdrive_lib")
+    "Poco_lib po_picdrive_lib"
+    "Poco_lib po_smode_lib")
     require_literal("${MANIFEST}" "${catalog_marker}")
 endforeach()
 
@@ -104,6 +105,7 @@ endforeach()
 foreach(evidence
     "&po_user_lib"
     "&po_picdrive_lib"
+    "&po_smode_lib"
     "&po_FILE_lib"
     "&po_str_lib"
     "&po_mem_lib"

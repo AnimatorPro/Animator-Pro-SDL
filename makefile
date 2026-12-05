@@ -6,16 +6,16 @@ debug:
 	rm -rf build && \
 	mkdir -p _build && \
 	cd _build && \
-	cmake -G "Ninja" -DWITH_POCO=OFF .. && \
-	cmake --build . --config debug --target install && \
+	cmake -G "Ninja" -DWITH_POCO=OFF -DCMAKE_BUILD_TYPE=Debug .. && \
+	cmake --build . --target install && \
 	cd ..
 
 release:
 	rm -rf _build && \
 	mkdir -p _build && \
 	cd _build && \
-	cmake -G "Ninja" -DWITH_POCO=OFF .. && \
-	cmake --build . --config RelWithDebInfo --target install && \
+	cmake -G "Ninja" -DWITH_POCO=OFF -DCMAKE_BUILD_TYPE=RelWithDebInfo .. && \
+	cmake --build . --target install && \
 	cd ..
 
 run:

@@ -2,6 +2,7 @@
 #define WNDO_INTERNALS
 #include <limits.h> /* for SHRT_MAX etc */
 #include <stdio.h>
+#include <string.h>
 #include "errcodes.h"
 #include "gfx.h"
 #include "input.h"
@@ -9,6 +10,8 @@
 #include "memory.h"
 #include "ptrmacro.h"
 #include "reqlib.h"
+#include "present.h"
+#include "tagrast.h"
 #include "wndo.h"
 
 typedef void (*Bhblit)(Raster* behind, Coor x, Coor y, Raster* rast, Coor rx, Coor ry, Ucoor width,
@@ -395,6 +398,7 @@ bool marqmove_wndo(Wndo* w, Rectangle* bclip)
 
 	copy_rectfields(w, &newpos);
 	init_marqihdr(&md, (Wndo*)ws->viscel, NULL, ws->SWHITE, ws->SBLACK);
+	md.dotclass = PJ_CLASS_UI;
 	if (marqmove_rect(&md, &newpos, bclip) < 0) {
 		ret = 0;
 	} else {
@@ -646,7 +650,14 @@ Errcode open_wndo(Wndo** pw, WndoInit* wi)
 			goto error;
 		}
 	} else {
-		if ((err = pj_open_bytemap((Rasthdr*)&w->behind, (Bytemap*)&w->behind)) < 0) {
+		/* Backing store of windows on a tagged screen carries classes, so
+		 * blit_behind saves and restores them with the indices. */
+		if (pj_tagrast_class_plane((Raster*)ws->viscel) != NULL) {
+			err = pj_open_tagged_bytemap((Rasthdr*)&w->behind, (Bytemap*)&w->behind);
+		} else {
+			err = pj_open_bytemap((Rasthdr*)&w->behind, (Bytemap*)&w->behind);
+		}
+		if (err < 0) {
 			goto error;
 		}
 	}
@@ -654,8 +665,9 @@ Errcode open_wndo(Wndo** pw, WndoInit* wi)
 	/* size of one column array of ydots */
 
 	ydotsize = (w->height            /* one byte for each dot */
-				+ (w->height & 1)    /* even word size */
 				+ sizeof(Cliphead)); /* cliphead for range and freelist */
+	/* each array's cliphead (a pointer) aligned */
+	ydotsize = (ydotsize + sizeof(Cliphead) - 1) / sizeof(Cliphead) * sizeof(Cliphead);
 
 	/* size of all ydots buffers */
 
@@ -723,7 +735,8 @@ Errcode open_wndo(Wndo** pw, WndoInit* wi)
 			/* only blit in parts that are backups */
 			blit_behind(w, blit_saveonly);
 		} else {
-			pj_set_rast(&w->behind, 0);   /* clear backup raster */
+			/* clear backup raster, in the window's class */
+			WNDO_CLASSED(w, pj_set_rast(&w->behind, 0));
 			blit_behind(w, pj__swaprect); /* swap window raster onto screen */
 		}
 	}
@@ -772,4 +785,26 @@ bool wndo_dot_visible(Wndo* w, Coor x, Coor y)
 		return (0);
 	}
 	return (*(w->ydots[x] + y) == 0); /* 0 is rastid of screen */
+}
+
+void wndo_visible_row(Wndo* w, Coor y, UBYTE* out)
+
+/* wndo_dot_visible() for a whole row: the window's clip columns are runs
+ * of identical columns, so one test per run */
+{
+	Coor x, nextx;
+
+	if (((Ucoor)y) >= w->height) {
+		memset(out, 0, w->width);
+		return;
+	}
+	for (x = 0; x < (Coor)w->width; x = nextx) {
+		UBYTE* ydots = w->ydots[x];
+
+		nextx = NEXTX(ydots);
+		if (nextx <= x || nextx > (Coor)w->width) {
+			nextx = (Coor)w->width;
+		}
+		memset(out + x, ydots[y] == 0, (size_t)(nextx - x));
+	}
 }

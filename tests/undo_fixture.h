@@ -18,6 +18,11 @@
  * Returns Success or a negative Errcode. */
 Errcode undo_fixture_init(int frame_count);
 
+/* undo_fixture_init with a pencel and flic of width x height instead of
+ * UNDO_FIXTURE_WIDTH x UNDO_FIXTURE_HEIGHT.  The screen's own size makes the
+ * pencel the whole screen. */
+Errcode undo_fixture_init_size(int frame_count, int width, int height);
+
 /* Close the temp flic and delete the per-test directory. */
 void undo_fixture_cleanup(void);
 

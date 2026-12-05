@@ -14,10 +14,15 @@
  *		retrieval, or flat-out ignore the error on a store.
  *
  *		The global string vars come in two flavors, permanent and temporary.
- *		The permanent vars are stored in a file in the resource directory;
- *		nothing makes them go away except an explicit delete request.  The
- *		temporary ones are stored in a PJ tempfile (device '=:'), and will
- *		disappear when a 'Reset' is done, or when a Quit/Abandon happens.
+ *		The permanent vars are stored in a file in the preferences directory
+ *		(where aa.cfg lives); nothing makes them go away except an explicit
+ *		delete request.  Older builds kept that file in the resource
+ *		directory; it is read from there once, when the preferences copy does
+ *		not exist yet, and the next save writes the preferences copy.  The
+ *		temporary ones are stored in a PJ tempfile (device '=:', named by
+ *		gvar_temp_name in tempname.c).  It is one of the state_temp_files, so
+ *		it is deleted with the rest of the session's temp files when Animator
+ *		quits without saving its state, and kept when an Exit saves it.
  *
  *		The logic for maintaining these variables is cheesy to the max.  The
  *		first time a poco program makes a call to a routine in this library,
@@ -46,7 +51,10 @@
 #include "pocolib.h"
 #include "memory.h"
 #include "filepath.h"
+#include "jfile.h"
+#include "jimk.h"
 #include "resource.h"
+#include "pj_sdl/pj_sdl.h"
 
 /* Must follow every header that still declares the old global. */
 #include "ani_builtin_err.h"
@@ -55,9 +63,7 @@
  * data and constants...
  *--------------------------------------------------------------------------*/
 
-static char permfpath[PATH_SIZE] = "";
 static char permfname[] = "aaperm.glv";
-static char tempfpath[] = "=:aatemp.glv";
 
 #define CHANGE_COUNT_LIMIT 50  // number of changes before auto-list-compaction
 #define PERMVAR_FLAG '$'       // names starting with this outlive resets.
@@ -75,7 +81,7 @@ typedef struct globalv {
 
 static Globalv* varlist = NULL;
 static Globalv* listnext = NULL;
-static bool listchangecount = 0;
+static int listchangecount = 0;
 
 /*----------------------------------------------------------------------------
  * code...
@@ -115,6 +121,22 @@ static Globalv* new_global_var(char* name, char* value)
 	newvar->next = varlist;
 	varlist = newvar;
 	return newvar;
+}
+
+/*****************************************************************************
+ * path of the permanent vars file, in the preferences directory.
+ ****************************************************************************/
+static void perm_file_path(char* path)
+{
+	snprintf(path, PATH_SIZE, "%s%s%s", pj_sdl_preferences_path(), DIR_DELIM_STR, permfname);
+}
+
+/*****************************************************************************
+ * path of the temporary vars file, resolved into the temp directory.
+ ****************************************************************************/
+static void temp_file_path(char* path)
+{
+	get_full_path(gvar_temp_name, path);
 }
 
 /*****************************************************************************
@@ -162,12 +184,13 @@ static Errcode read_nt_string(FILE* ifile, char* str, int maxlen)
  ****************************************************************************/
 static Errcode dump_global_vars(void)
 {
-	Errcode err;
+	Errcode err = Success;
 	FILE* opfile = NULL;  // file for permenant vars
 	FILE* otfile = NULL;  // file for temporary vars
 	FILE* to_file;        // holds one of the above
 	Globalv* vl;
 	Globalv* vlnext;
+	char path[PATH_SIZE];
 
 	if (NULL == varlist) {
 		// no list, punt.
@@ -179,16 +202,14 @@ static Errcode dump_global_vars(void)
 		goto FREE_LIST;
 	}
 
-	if (permfpath[0] == 0x00) {  // one time, make perm filepathname.
-		make_resource_name(permfname, permfpath);
-	}
-
-	opfile = fopen(permfpath, "wb");
+	perm_file_path(path);
+	opfile = fopen(path, "wb");
 	if (opfile == NULL) {
-		err = errno;
+		err = Err_create;
 	}
 
-	otfile = fopen(tempfpath, "wb");  // we don't care about errors here.
+	temp_file_path(path);
+	otfile = fopen(path, "wb");  // we don't care about errors here.
 
 	for (vl = varlist; vl != NULL; vl = vlnext) {
 		if (vl->name[0]) {  // skip deleted-var tombstones
@@ -227,7 +248,7 @@ FREE_LIST:
 /*****************************************************************************
  * load vars from one of the var files, return TRUE if anything loaded.
  ****************************************************************************/
-static bool load_a_file(char* fname)
+static bool load_a_file(const char* fname)
 {
 	bool anyloaded = false;
 	FILE* ifile;
@@ -264,17 +285,26 @@ static Errcode load_global_vars(void)
 {
 	bool anyloaded;
 	Globalv* dmyvar;
-
-	if (permfpath[0] == 0x00) {  // one time, make perm filepathname.
-		make_resource_name(permfname, permfpath);
-	}
+	char path[PATH_SIZE];
 
 	if (NULL != varlist) {   // should never happen, but if it does,
 		dump_global_vars();  // this will keep everything in sync.
 	}
 
-	anyloaded = load_a_file(permfpath);   // load permenant vars
-	anyloaded |= load_a_file(tempfpath);  // load temporary vars
+	perm_file_path(path);
+	if (pj_exists(path)) {
+		anyloaded = load_a_file(path);  // load permenant vars
+	} else {
+		/* first run after the move: take the vars from the old location
+		 * and count a change, so the next dump writes the new file. */
+		make_resource_name(permfname, path);
+		anyloaded = load_a_file(path);
+		if (anyloaded) {
+			listchangecount = 1;
+		}
+	}
+	temp_file_path(path);
+	anyloaded |= load_a_file(path);  // load temporary vars
 
 	/*------------------------------------------------------------------------
 	 * strange dept:

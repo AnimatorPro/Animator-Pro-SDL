@@ -1,0 +1,6 @@
+newmtl A
+Kd 1 0 0
+map_Kd a.png
+newmtl B
+Kd 0 1 0
+map_Kd b.bmp

@@ -1,0 +1,196 @@
+/* objpaint/export.poc - Export Textures and Export Current for objpaint.poc.
+ *
+ * Included by the script that loads objpaint.poe; it asks nothing of the
+ * user.  It lives in a subfolder so the Poco menu, which lists only the
+ * resource folder's own *.poc files, does not offer it as a script.  The caller shows export_plan's list in its confirmation and, on OK,
+ * calls export_textures.
+ *
+ * Each texture is a frame.  For each one exported: SetFrame to it, pick the
+ * picture driver from the target's name, set the writer's alpha from the
+ * texture's alpha flag, PicSave the frame to a temporary name beside the
+ * target and put that in place with ObjFileReplace, so a failed write leaves
+ * the target as it was.  Then the MTL is rewritten to name what was written
+ * (ObjMtlRewrite).  Nothing is backed up.  The active frame and the user's
+ * alpha setting are put back, and no undo step is taken: the flic itself is
+ * not changed.
+ *
+ * Targets (ObjTextureExportName): dir "" writes over the originals, else into
+ * dir under the original names.  A texture keeps its format when a writer
+ * exists for it (PNG, PCX, BMP, GIF); TGA, JPEG, PSD and the rest become PNG
+ * with the same base name.  A cropped texture is written at the cropped size,
+ * the size of its frame. */
+
+#include <errcodes.h>
+
+#define EXPORT_PATH_SIZE 1024
+#define EXPORT_TMP_TAG ".objpaint-tmp"
+
+/* Index of the '.' starting path's extension, -1 if it has none. */
+int export_ext_at(char *path)
+{
+	int i;
+	int dot = -1;
+
+	for (i = 0; path[i] != 0; i++) {
+		if (path[i] == '.') {
+			dot = i;
+		} else if (path[i] == '/' || path[i] == '\\') {
+			dot = -1;
+		}
+	}
+	return dot;
+}
+
+/* The temporary name a texture is written to before it replaces path:
+ * "dir/name.objpaint-tmp.ext", keeping the extension last.  tmp holds
+ * EXPORT_PATH_SIZE + 32 bytes. */
+void export_temp_name(char *path, char *tmp)
+{
+	int dot = export_ext_at(path);
+
+	strcpy(tmp, path);
+	if (dot < 0) {
+		strcat(tmp, EXPORT_TMP_TAG);
+		return;
+	}
+	tmp[dot] = 0;
+	strcat(tmp, EXPORT_TMP_TAG);
+	strcat(tmp, path + dot);
+}
+
+/* Append s and a newline to list of size bytes; FALSE if it does not fit. */
+Boolean export_append(char *list, int size, char *s)
+{
+	if (strlen(list) + strlen(s) + 2 > size) {
+		return FALSE;
+	}
+	strcat(list, s);
+	strcat(list, "\n");
+	return TRUE;
+}
+
+/* The textures an export covers: all for only < 0, else texture only. */
+void export_range(int only, int *first, int *last)
+{
+	*first = 0;
+	*last = ObjTextureCount() - 1;
+	if (only >= 0) {
+		*first = only;
+		*last = only;
+	}
+}
+
+/* Forget the export paths of every texture: nothing has been written. */
+void export_forget(void)
+{
+	int i;
+
+	for (i = 0; i < ObjTextureCount(); i++) {
+		ObjTextureSetExportPath(i, "");
+	}
+}
+
+/* The files export_textures(dir, only) would write, one per line, into list
+ * (size bytes), for the confirmation: each texture's target, then the MTL(s)
+ * and, exporting to another directory, the OBJ.  A cropped texture's line
+ * gets cropped_note, a format given the original width and height (as
+ * " (cropped from %dx%d)"); a target that is not the texture's own file but
+ * exists already gets replaced_note.  Returns how many files, or an error
+ * (Err_too_big, -15, when list is too small). */
+int export_plan(char *dir, int only, char *cropped_note, char *replaced_note, char *list,
+				int size)
+{
+	char path[EXPORT_PATH_SIZE];
+	char own[EXPORT_PATH_SIZE];
+	char line[EXPORT_PATH_SIZE + 200];
+	char note[200];
+	char mtls[4 * EXPORT_PATH_SIZE];
+	int first, last, i, slot, w, h, n, err;
+	int count = 0;
+
+	list[0] = 0;
+	export_range(only, &first, &last);
+	for (i = first; i <= last; i++) {
+		err = ObjTextureExportName(i, dir, path, EXPORT_PATH_SIZE);
+		if (err >= 0) {
+			err = ObjTextureInfo(i, own, EXPORT_PATH_SIZE, &slot, &w, &h);
+		}
+		if (err < 0) {
+			export_forget();
+			return err;
+		}
+		strcpy(line, path);
+		if (ObjTextureIsCropped(i)) {
+			snprintf(note, sizeof(note), cropped_note, w, h);
+			strcat(line, note);
+		}
+		if (strcmp(path, own) != 0 && ObjFileExists(path)) {
+			strcat(line, replaced_note);
+		}
+		if (!export_append(list, size, line)) {
+			export_forget();
+			return Err_too_big;
+		}
+		count += 1;
+		/* so the MTL plan sees the names the export will use */
+		ObjTextureSetExportPath(i, path);
+	}
+	n = ObjMtlTargets(dir, mtls, sizeof(mtls));
+	export_forget();
+	if (n < 0) {
+		return n;
+	}
+	if (n > 0 && !export_append(list, size, mtls)) {
+		return Err_too_big;
+	}
+	return count + n;
+}
+
+/* Write the textures (all for only < 0, else texture only) and rewrite the
+ * MTL: over the originals for dir "", else into dir.  Stops at the first
+ * error and returns it; the textures written before it stay written, and
+ * then the MTL is left as it was.  Returns 0 when everything was written. */
+ErrCode export_textures(char *dir, int only)
+{
+	char path[EXPORT_PATH_SIZE];
+	char tmp[EXPORT_PATH_SIZE + 32];
+	int saved_frame = GetFrame();
+	Boolean user_alpha = GetPicWriteAlpha();
+	int first, last, i;
+	ErrCode err = 0;
+
+	export_forget();
+	export_range(only, &first, &last);
+	for (i = first; i <= last && err >= 0; i++) {
+		err = ObjTextureExportName(i, dir, path, EXPORT_PATH_SIZE);
+		if (err < 0) {
+			break;
+		}
+		export_temp_name(path, tmp);
+		SetFrame(i);
+		err = PicDriverDetect(path);
+		if (err >= 0) {
+			SetPicWriteAlpha(ObjTextureGetAlpha(i));
+			err = PicSave(tmp, GetPicScreen());
+		}
+		if (err >= 0) {
+			err = ObjFileReplace(tmp, path);
+		}
+		if (err < 0) {
+			if (ObjFileExists(tmp)) {
+				ObjFileRemove(tmp);
+			}
+			break;
+		}
+		err = ObjTextureSetExportPath(i, path);
+	}
+	SetPicWriteAlpha(user_alpha);
+	SetFrame(saved_frame);
+	if (err >= 0) {
+		err = ObjMtlRewrite(dir);
+		if (err > 0) {
+			err = 0;
+		}
+	}
+	return err;
+}

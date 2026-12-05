@@ -109,12 +109,11 @@ static int do_doitfunc(Wscreen* s, FUNC func, void* dat)
 {
 	int ret;
 
-	disable_wrefresh(s);
+	(void)s;
 	if (icb.mcurs_up > 0) {
 		undisplay_cursor();
 	}
 	ret = (*(func))(dat);
-	enable_wrefresh(s);
 	return (ret);
 }
 
@@ -149,9 +148,6 @@ LONG do_menuloop(Wscreen* screen, register Menuhdr* mh, Button* initb, Menuhdr* 
 	register Dlnode* next;
 	register Wndo *w, *hitwndo;
 
-	if (screen->glevel) {
-		enable_wrefresh(screen);
-	}
 	get_mouset(&mset);
 	push_group(screen, &mg);
 
@@ -253,9 +249,6 @@ continue_big_loop:
 error:
 	pop_group(&mg);
 	load_mouset(&mset);
-	if (screen->glevel) {
-		disable_wrefresh(screen);
-	}
 	return (mg.retcode);
 }
 static void find_menu_cursor(Mugroup* mg)
@@ -293,9 +286,6 @@ LONG do_reqloop(Wscreen* screen, register Menuhdr* mh, Button* initb, Menuhdr* p
 	register Dlnode* next;
 	int altmouset;
 
-	if (screen->glevel) {
-		enable_wrefresh(screen);
-	}
 	get_mouset(&mset);
 	push_group(screen, &mg);
 	mg.flags |= MUG_REQUESTOR;
@@ -399,8 +389,5 @@ continue_big_loop:
 error:
 	pop_group(&mg);
 	load_mouset(&mset);
-	if (screen->glevel) {
-		disable_wrefresh(screen);
-	}
 	return mg.retcode;
 }

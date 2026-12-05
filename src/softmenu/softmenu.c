@@ -205,7 +205,9 @@ void smu_cleanup(struct softmenu* sm) /* destructor */
 	int i;
 	Smu_class* cl = sm->classes;
 
-	xffclose(&sm->xf);
+	if (sm->xf != NULL) { /* not when the file never opened */
+		xffclose(&sm->xf);
+	}
 	i = sm->class_count;
 	while (--i >= 0) {
 		free_slist((Slnode*)(cl->symbols));

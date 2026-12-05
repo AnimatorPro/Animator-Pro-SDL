@@ -260,6 +260,22 @@ static Errcode po_pic_save(char* path, void* screen)
 }
 
 /*----------------------------------------------------------------------------
+ * GetPicWriteAlpha / SetPicWriteAlpha — the Picture Options setting "write
+ * colour zero as transparent" (vs.pic_write_alpha), which the PNG and GIF
+ * writers follow.  A script that saves pictures with its own idea of alpha
+ * sets it per file and puts the user's setting back afterwards.
+ *--------------------------------------------------------------------------*/
+static bool po_get_pic_write_alpha(void)
+{
+	return vs.pic_write_alpha == PIC_IO_WRITE_ALPHA;
+}
+
+static void po_set_pic_write_alpha(bool on)
+{
+	vs.pic_write_alpha = (BYTE)(on ? PIC_IO_WRITE_ALPHA : PIC_IO_NO_ALPHA);
+}
+
+/*----------------------------------------------------------------------------
  * from packcmap.c
  *--------------------------------------------------------------------------*/
 extern Errcode po_pack_colortable(int* source, int source_count, int* dest, int dest_count);
@@ -280,6 +296,9 @@ static const Lib_proto po_picdrive_protos[] = {
 	{po_pack_colortable,
 	 "Errcode PackColorTable(int *source, int source_count,"
 	 " int *dest, int dest_count);"},
+	/* appended: earlier entries keep their places */
+	{po_get_pic_write_alpha, "Boolean GetPicWriteAlpha(void);"},
+	{po_set_pic_write_alpha, "void    SetPicWriteAlpha(Boolean on);"},
 };
 
 Poco_lib po_picdrive_lib = {

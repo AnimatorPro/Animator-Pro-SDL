@@ -11,6 +11,7 @@
 #include "idriver.h"
 #include "jimk.h"
 #include "pj_sdl.h"
+#include "present.h"
 
 static Errcode sdl_idr_detect(Idriver* idr);
 static Errcode sdl_idr_inquire(Idriver* idr);
@@ -123,6 +124,31 @@ int dos_key_shift(void)
 	return flags;
 }
 
+static void (*input_wait_hook)(int millis);
+
+void pj_set_input_wait_hook(void (*fn)(int millis))
+{
+	input_wait_hook = fn;
+}
+
+void pj_wait_input_event(int millis)
+{
+	if (input_wait_hook != NULL) {
+		input_wait_hook(millis);
+	} else {
+		SDL_WaitEventTimeout(NULL, millis);
+	}
+}
+
+void pj_sleep_millis(int millis)
+{
+	if (input_wait_hook != NULL) {
+		input_wait_hook(millis);
+	} else {
+		SDL_Delay((Uint32)millis);
+	}
+}
+
 /*--------------------------------------------------------------*/
 /* sdl_idr_library.                                             */
 /*--------------------------------------------------------------*/
@@ -199,6 +225,21 @@ static Errcode sdl_idr_input(Idriver* idr)
 			case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
 				// Update the target surface so drawing works!
 				//! TODO: Adjust screen resolution?
+				pj_present_invalidate();
+				break;
+
+			case SDL_EVENT_QUIT:
+				/* SIGTERM, SIGINT or the close button: Home asks the
+				 * usual Quit question; the key wakes the loop waiting */
+				pj_request_quit();
+				idr->key_code = QUITKEY;
+				break;
+
+			case SDL_EVENT_WINDOW_EXPOSED:
+			case SDL_EVENT_WINDOW_SHOWN:
+			case SDL_EVENT_WINDOW_RESTORED:
+			case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+				pj_present_invalidate(); /* the window wants its picture again */
 				break;
 
 			default:

@@ -33,7 +33,7 @@ typedef struct syslib {
 	void (*pj_rex_free)(void** entry);
 	Errcode (*pj_rexlib_load)(char* name, USHORT type, Rexlib** prl, void** hostlibs,
 							  char* id_string);
-	Errcode (*pj_rexlib_init)(Rexlib* rl, ...);
+	Errcode (*pj_rexlib_init)(Rexlib* rl, void* data);
 	void (*pj_rexlib_free)(Rexlib** prl);
 
 	/* dos unbuffered file io interface */

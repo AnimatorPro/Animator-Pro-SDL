@@ -34,14 +34,9 @@ Errcode raster_transform(Rcel* src_cel, Rcel* dscreen, Xformspec* xf,
 						 Errcode (*putline)(void* plinedat, Pixel* line, Coor x, Coor y,
 											Ucoor width),
 						 void* plinedat, bool erase_last,
-#ifdef RASTRANS_C /*******************************************/
-						 /* these are only needed if erase_last is true */
-
+						 /* used only when erase_last is true; NULL otherwise */
 						 void (*undraw_line)(Coor x, Coor y, Ucoor width, void* edat),
 						 void (*undraw_rect)(Coor x, Coor y, Ucoor width, Ucoor height, void* edat),
 						 void* edat);
-#else  /*******************************************/
-						 ...);
-#endif /* RASTRANS_C ******************************/
 
 #endif /* RASTRANS_H */

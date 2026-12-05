@@ -45,7 +45,7 @@ static Errcode open_text_screen_win(Wndo** win)
 	wi.height = vb.screen->wndo.height;
 	wi.screen = vb.screen;
 	wi.over = NULL;
-	wi.flags = (WNDO_BACKDROP);
+	wi.flags = (WNDO_BACKDROP | WNDO_UICLASS); /* text in menu colours */
 
 	err = open_wndo(win, &wi);
 	if (err < 0) {

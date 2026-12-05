@@ -34,6 +34,7 @@
 #include "vsetfile.h"
 
 #include "input.h"
+#include "u8file.h"
 #include "undo_fixture.h"
 
 extern void cleanup_all(Errcode err);
@@ -44,8 +45,13 @@ char* cl_poco_name;
 char* cl_flic_name;
 
 static bool booted;
+/* How many errors_to_stderr(true) are not yet undone, and the input
+ * screen the first of them took away. */
+static int quiet_depth;
+static void* quiet_screen;
 static bool flic_open;
 static char fixture_dir[PATH_MAX];
+static char prefs_dir[PATH_MAX];
 
 static Errcode init_after_screen(void* data)
 {
@@ -139,7 +145,8 @@ void undo_fixture_free_names(char** names, int count)
 	free(names);
 }
 
-static Errcode make_fixture_dir(void)
+/* Make a new directory <TMPDIR>/<prefix>XXXXXX and put its path in dir. */
+static Errcode make_temp_dir(const char* prefix, char* dir, size_t size)
 {
 	const char* tmp = getenv("TMPDIR");
 	char tmpl[PATH_MAX];
@@ -152,7 +159,7 @@ static Errcode make_fixture_dir(void)
 	if (tmp == NULL || tmp[0] == '\0') {
 		tmp = "/tmp";
 	}
-	snprintf(tmpl, sizeof(tmpl), "%s/undo_fixtureXXXXXX", tmp);
+	snprintf(tmpl, sizeof(tmpl), "%s/%sXXXXXX", tmp, prefix);
 #ifdef _MSC_VER
 	if (_mktemp_s(tmpl, sizeof(tmpl)) != 0 || pj_make_dir(tmpl) < Success) {
 		return Err_nogood;
@@ -162,8 +169,13 @@ static Errcode make_fixture_dir(void)
 		return Err_nogood;
 	}
 #endif
-	snprintf(fixture_dir, sizeof(fixture_dir), "%s", tmpl);
+	snprintf(dir, size, "%s", tmpl);
 	return Success;
+}
+
+static Errcode make_fixture_dir(void)
+{
+	return make_temp_dir("undo_fixture", fixture_dir, sizeof(fixture_dir));
 }
 
 static Errcode boot(void)
@@ -177,9 +189,16 @@ static Errcode boot(void)
 	setenv("SDL_VIDEODRIVER", "dummy", 1);
 	setenv("SDL_AUDIODRIVER", "dummy", 1);
 
-	/* The preferences path is cached on first use, so it points at the
-	 * first test's directory; later tests retarget the temp path. */
-	setenv("VPAINT_PREFS_DIR", fixture_dir, 1);
+	/* The preferences path is cached on first use, so it gets a directory
+	 * of its own that lives as long as the process (until shutdown), where
+	 * the $ GlobalVars file survives each test's cleanup.  Each test points
+	 * the temp path at its own directory. */
+	if (prefs_dir[0] == '\0') {
+		if ((err = make_temp_dir("undo_fixture_prefs", prefs_dir, sizeof(prefs_dir))) < Success) {
+			return err;
+		}
+	}
+	setenv("VPAINT_PREFS_DIR", prefs_dir, 1);
 
 	err = init_pj_startup(NULL, NULL, 0, NULL, "pj_help", "aa.mu");
 	if (err < Success) {
@@ -206,6 +225,11 @@ static Errcode boot(void)
 
 Errcode undo_fixture_init(int frame_count)
 {
+	return undo_fixture_init_size(frame_count, UNDO_FIXTURE_WIDTH, UNDO_FIXTURE_HEIGHT);
+}
+
+Errcode undo_fixture_init_size(int frame_count, int width, int height)
+{
 	Errcode err;
 
 	if (flic_open) {
@@ -225,7 +249,7 @@ Errcode undo_fixture_init(int frame_count)
 	}
 
 	vs = default_vs;
-	if ((err = set_penwndo_size(UNDO_FIXTURE_WIDTH, UNDO_FIXTURE_HEIGHT)) < Success) {
+	if ((err = set_penwndo_size((SHORT)width, (SHORT)height)) < Success) {
 		return err;
 	}
 	if ((err = empty_tempflx(frame_count)) < Success) {
@@ -265,9 +289,18 @@ void undo_fixture_cleanup(void)
 void undo_fixture_shutdown(void)
 {
 	undo_fixture_cleanup();
+	if (quiet_depth > 0) {
+		/* errors still to stderr: the screen goes back for its cleanup */
+		quiet_depth = 1;
+		undo_fixture_errors_to_stderr(false, NULL);
+	}
 	if (booted) {
 		cleanup_all(Success);
 		booted = false;
+	}
+	if (prefs_dir[0] != '\0') {
+		remove_tree(prefs_dir);
+		prefs_dir[0] = '\0';
 	}
 }
 
@@ -372,7 +405,7 @@ unsigned long undo_fixture_file_sum(const char* path)
 {
 	char real[PATH_MAX];
 	unsigned long sum = 5381;
-	FILE* f = fopen(pj_real_path(path, real, sizeof(real)), "rb");
+	FILE* f = pj_fopen_utf8(pj_real_path(path, real, sizeof(real)), "rb"); /* UTF-8 */
 	int c;
 
 	if (f == NULL) {
@@ -398,7 +431,7 @@ unsigned long undo_fixture_flic_sum_untimed(const char* path)
 {
 	char real[PATH_MAX];
 	unsigned long sum = 5381;
-	FILE* f = fopen(pj_real_path(path, real, sizeof(real)), "rb");
+	FILE* f = pj_fopen_utf8(pj_real_path(path, real, sizeof(real)), "rb"); /* UTF-8 */
 	long pos = 0;
 	int c;
 
@@ -481,12 +514,19 @@ int undo_fixture_age_undo_flics(const char* suffix, long seconds)
 
 void* undo_fixture_errors_to_stderr(bool on, void* token)
 {
+	(void)token; /* the fixture keeps the screen itself */
 	if (on) {
-		void* saved = icb.input_screen;
-
+		if (quiet_depth++ == 0) {
+			quiet_screen = icb.input_screen;
+		}
 		icb.input_screen = NULL;
-		return saved;
+		return quiet_screen;
 	}
-	icb.input_screen = token;
+	/* A test's teardown may undo what its start never did (the start was
+	 * skipped or failed): there is nothing to give back then. */
+	if (quiet_depth > 0 && --quiet_depth == 0) {
+		icb.input_screen = quiet_screen;
+		quiet_screen = NULL;
+	}
 	return NULL;
 }

@@ -259,7 +259,6 @@ static Errcode cpack1(void* csort_dat, int ix, int intween, int scale, Autoarg* 
 	}
 
 	refit_rcel(vb.pencel, vb.pencel->cmap, cpd->tcmap);
-	fold_in_mucolors(vb.pencel->cmap, ccount, vb.screen);
 	return (Success);
 }
 
@@ -276,15 +275,16 @@ static void do_cpack(Csort_dat* cpd)
 		goto error;
 	}
 
-	if (soft_qreq_number(&cpd->pnum, 1, Max(cpd->pnum, 1), "squeeze_to")) {
-		if (cpd->pnum > 0 || (cpd->pnum == 0 && vs.pal_to != 1)) {
-			if (cpd->pnum > COLORS) {
-				cpd->pnum = COLORS;
-			}
-			err = do_autodraw(cpack1, cpd);
-		} else {
-			return;
+	if (!soft_qreq_number(&cpd->pnum, 1, Max(cpd->pnum, 1), "squeeze_to")) {
+		return; /* cancelled */
+	}
+	if (cpd->pnum > 0 || (cpd->pnum == 0 && vs.pal_to != 1)) {
+		if (cpd->pnum > COLORS) {
+			cpd->pnum = COLORS;
 		}
+		err = do_autodraw(cpack1, cpd);
+	} else {
+		return;
 	}
 error:
 	softerr(err, "cant_cpack");

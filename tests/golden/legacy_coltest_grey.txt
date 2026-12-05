@@ -1,0 +1,4 @@
+COLTEST errors 0
+menu indexes 0 88 152 208 84
+menu current rgb 0 0 0 88 88 88 152 152 152 208 208 208 84 84 84
+menu preferred rgb 0 0 0 88 88 88 152 152 152 208 208 208 252 0 0

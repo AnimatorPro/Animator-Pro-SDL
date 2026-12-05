@@ -8,6 +8,7 @@
 #include "input.h"
 #include "menus.h"
 #include "rastcurs.h"
+#include "smode.h"
 #include "softmenu.h"
 #include "timemenu.h"
 #include "undo_redo/undo_redo.h"
@@ -392,6 +393,9 @@ void do_time_menu(void)
 	Minitime_data omt;
 
 	if (MENU_ISOPEN(&tmu_menu)) { /* no recursion */
+		return;
+	}
+	if (smode_active()) { /* a script mode is a full-screen mode of its own */
 		return;
 	}
 	if ((soft_buttons("frames_panel", tmu_smblist, Array_els(tmu_smblist), &ss)) < Success) {

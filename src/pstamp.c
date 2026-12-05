@@ -8,6 +8,7 @@
 #include "errcodes.h"
 #include "fli.h"
 #include "rastcomp.h"
+#include "tagrast.h"
 #include "unchunk.h"
 
 #pragma pack(push, 1)
@@ -268,7 +269,10 @@ Errcode postage_stamp(Raster* r, char* name, SHORT x, SHORT y, USHORT width, USH
 		goto error;
 	}
 
+	/* The stamp is picture colours, also when r is a menu. */
+	pj_class_push(PJ_CLASS_PIC);
 	pj_blitrect(ramcel, 0, 0, r, ramcel->x, ramcel->y, stampw, stamph);
+	pj_class_pop();
 
 	if (actual) {
 		copy_rectfields(ramcel, actual);

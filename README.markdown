@@ -1,7 +1,19 @@
 kiki's notes on this branch
 ===========================
 
-The build is set up with CMake, but a makefile wraps the build.  Typing `make` should build the ani executable.
+The build is set up with CMake.  The usual way to build is through [pixi](https://pixi.sh):
+
+| Task | What it does |
+|------|--------------|
+| `pixi run build` | configure `_build` and install into `_install` (optimised: `-O2 -g`, asserts on) |
+| `pixi run test` | build, then run the whole test suite (the gate) |
+| `pixi run ani` | build, then run `_install/ani` |
+| `pixi run build-debug` | unoptimised `-O0 -g` build in `_build_debug`, installed into `_install_debug`, for stepping through code |
+| `pixi run test-debug` / `pixi run ani-debug` | the same on the debug build |
+
+The default build type is `RelWithDebInfo`, which CMakeLists.txt sets up as `-O2 -g` (`/O2 /Zi` on MSVC) *without* `NDEBUG`, so `assert()` and `pj_assert` still fire.  A plain `cmake -B dir` with no build type gets the same; pass `-DCMAKE_BUILD_TYPE=Debug` for an unoptimised build.
+
+A makefile also wraps the build: `make` (debug) or `make release`.
 
 This currently only builds for MacOS and Windows.
 
