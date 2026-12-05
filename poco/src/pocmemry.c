@@ -28,17 +28,36 @@
 
 /*----------------------------------------------------------------------------
  * defines and data used by memory management routines...
- *	(NOTE: if any changes are made to cache_cookie, the cookie_val field
- *	MUST remain as the *last* field in the structure, due to the way that
- *	po_freemem() works!)
+ *
+ * Every block handed out is aligned for any of Poco's types, and the USHORT
+ * just in front of it is its tag: MBLK_ALLOCD for an mblk (arena) block,
+ * MBLK_CACHED for a struct-cache block.  An arena block's header is one
+ * alignment unit ending in the tag; a cached block's header holds its
+ * Cache_cookie, then the tag at its end.  po_freemem() reads the tag and,
+ * for a cached block, the cookie in front of it.
  *--------------------------------------------------------------------------*/
 
+typedef union block_align { /* the strictest alignment Poco's types need */
+	void* p;
+	double d;
+	long l;
+	long long ll;
+	void (*f)(void);
+} Block_align;
+
+#define BLOCK_ALIGN (sizeof(Block_align))
+#define ROUND_UP(n) (((n) + BLOCK_ALIGN - 1) & ~(BLOCK_ALIGN - 1))
+#define BLOCK_TAG(pt) (((USHORT*)(pt))[-1])
+
 typedef struct cache_cookie /* When we hand out a block from a struct	*/
-{                           /* cache it gets prefixed with one of these.*/
-	Cache_ctl* pctl;        /* When po_freemem() sees the MBLK_CACHED  */
-	SHORT cache_slot;       /* cookie_val, it uses the rest of the info */
-	USHORT cookie_val;      /* in this structure to free the block back */
-} Cache_cookie;             /* to the cache it came from.				*/
+{                           /* cache this is in front of it, before the */
+	Cache_ctl* pctl;        /* tag.  When po_freemem() sees MBLK_CACHED */
+	SHORT cache_slot;       /* it frees the block back to its cache.	*/
+} Cache_cookie;
+
+#define ARENA_HDR BLOCK_ALIGN
+#define CACHE_HDR ROUND_UP(sizeof(Cache_cookie) + sizeof(USHORT))
+#define COOKIE_OF(pt) ((Cache_cookie*)((char*)(pt) - CACHE_HDR))
 
 typedef struct mblk_ctl   /* This structure is used to track blocks of*/
 {                         /* memory we have aquired from our parent.	*/
@@ -48,6 +67,8 @@ typedef struct mblk_ctl   /* This structure is used to track blocks of*/
 	unsigned long unused; /* during error handling.  Used/unused space*/
 } Mblk_ctl;               /* has meaning only for the current block.	*/
 
+#define MBLK_HDR ROUND_UP(sizeof(Mblk_ctl)) /* where an mblk's blocks start */
+
 #define MBLK_CACHED 0x0402 /* Magic #: Block came from struct cache.	*/
 #define MBLK_ALLOCD 0x1126 /* Magic #: Block came from regular memory. */
 #define MBLK_FREED 0xDEAD  /* Magic #: Block has already been free'd.  */
@@ -56,9 +77,13 @@ typedef struct mblk_ctl   /* This structure is used to track blocks of*/
 #define SIZ_EXPF (sizeof(Exp_frame))
 #define SIZ_POCF (sizeof(Poco_frame) + (HASH_SIZE * sizeof(Symbol*)))
 
-#define TOT_SBLK (NUM_SBLK + (NUM_SBLK * (sizeof(Cache_cookie) + SIZ_SBLK)))
-#define TOT_EXPF (NUM_EXPF + (NUM_EXPF * (sizeof(Cache_cookie) + SIZ_EXPF)))
-#define TOT_POCF (NUM_POCF + (NUM_POCF * (sizeof(Cache_cookie) + SIZ_POCF)))
+/* A cache's memory: its inuse table, then its slots, each a header and an
+ * item. */
+#define CACHE_SLOT(siz) (CACHE_HDR + ROUND_UP(siz))
+#define CACHE_TOTAL(num, siz) (ROUND_UP(num) + (num) * CACHE_SLOT(siz))
+#define TOT_SBLK CACHE_TOTAL(NUM_SBLK, SIZ_SBLK)
+#define TOT_EXPF CACHE_TOTAL(NUM_EXPF, SIZ_EXPF)
+#define TOT_POCF CACHE_TOTAL(NUM_POCF, SIZ_POCF)
 
 /*****************************************************************************
  * routine to aquire a new mblk memory block from parent's memory allocator.
@@ -69,23 +94,28 @@ typedef struct mblk_ctl   /* This structure is used to track blocks of*/
  * between a po_memalloc and po_memzalloc call, because we know the memory has been
  * cleared.  TPROF says this is a big win in terms of time spent in memset.
  ****************************************************************************/
+static Errcode out_of_memory(Poco_cb* pcb)
+{
+	pcb->global_err = Err_no_memory;
+	pcb->compile_aborted = true;
+	pcb->compile_err = Err_no_memory;
+	return Err_no_memory;
+}
+
 static Errcode new_mblk(Poco_cb* pcb)
 {
 	Mblk_ctl* new;
 
 	if (NULL == (new = pj_malloc(MBLK_SIZE))) /* get memory	 */
 	{
-		pcb->global_err = Err_no_memory;
-		pcb->compile_aborted = true;
-		pcb->compile_err = Err_no_memory;
-		return Err_no_memory;
+		return out_of_memory(pcb);
 	}
 
 	poco_zero_bytes(new, MBLK_SIZE);
 	new->next = pcb->mblk_cur;
 	pcb->mblk_cur = new;
-	new->used = sizeof(Mblk_ctl);
-	new->unused = MBLK_SIZE - sizeof(Mblk_ctl);
+	new->used = MBLK_HDR;
+	new->unused = MBLK_SIZE - MBLK_HDR;
 
 	return Success;
 }
@@ -95,9 +125,9 @@ static Errcode new_mblk(Poco_cb* pcb)
  ****************************************************************************/
 static void init_cache_ctl(Cache_ctl* pctl, char* pmem, SHORT numslots, SHORT slotsize)
 {
-	pctl->inuse = (UBYTE*)pmem;                        /* inuse table at start */
-	pctl->pbase = ((UBYTE*)(pmem + numslots));         /* of block, data area	*/
-	pctl->slot_size = slotsize + sizeof(Cache_cookie); /* follows inuse table. */
+	pctl->inuse = (UBYTE*)pmem;                     /* inuse table at start */
+	pctl->pbase = (UBYTE*)(pmem + ROUND_UP(numslots)); /* of block, slots	*/
+	pctl->slot_size = (SHORT)CACHE_SLOT(slotsize);  /* follow it, aligned.	*/
 	pctl->num_slots = numslots;
 	pctl->nxt_slot = 0;
 }
@@ -115,9 +145,9 @@ Errcode po_init_memory_management(Poco_cb** pcb)
 {
 	char* pmem;
 
-	if (NULL == (pmem = pj_zalloc(sizeof(Poco_cb) + /* if new caches are added  */
-								  TOT_SBLK +        /* add their TOT_xxxx names */
-								  TOT_EXPF +        /* to this list.			*/
+	if (NULL == (pmem = pj_zalloc(ROUND_UP(sizeof(Poco_cb)) + /* if new caches are added */
+								  TOT_SBLK +                  /* add their TOT_xxxx names */
+								  TOT_EXPF +                  /* to this list.			*/
 								  TOT_POCF))) {
 		return Err_no_memory;
 	}
@@ -127,7 +157,7 @@ Errcode po_init_memory_management(Poco_cb** pcb)
 	 */
 
 	*pcb = (Poco_cb*)pmem;
-	pmem += sizeof(Poco_cb);
+	pmem += ROUND_UP(sizeof(Poco_cb));
 
 	/*
 	 * set up each of the struct caching areas.  if new caches are added,
@@ -200,13 +230,12 @@ void po_free_all_memory(Poco_cb* pcb)
  ****************************************************************************/
 void po_freemem(void* pt)
 {
-	register Cache_cookie* pc = pt;
-	register Cache_ctl* pctl;
+	Cache_cookie* pc;
+	Cache_ctl* pctl;
 
-	pc--; /* Back up from start of block to start of cookie.	*/
-
-	switch (pc->cookie_val) {
+	switch (BLOCK_TAG(pt)) {
 		case MBLK_CACHED:
+			pc = COOKIE_OF(pt);
 			pctl = pc->pctl;
 			pctl->inuse[pc->cache_slot] = 0;
 			if (pc->cache_slot < pctl->nxt_slot) {
@@ -214,68 +243,88 @@ void po_freemem(void* pt)
 			}
 			break;
 		case MBLK_ALLOCD:
-			pc->cookie_val = MBLK_FREED;
+			BLOCK_TAG(pt) = MBLK_FREED;
 			break;
-
 	}
 }
 
 /*****************************************************************************
+ * give a request too big for an mblk a block of its own.  the block goes into
+ * the mblk chain behind the current block, so that po_free_all_memory() frees
+ * it and the current block keeps its free space for the requests after this.
+ * size includes the block's header; the return is where the header goes.
+ ****************************************************************************/
+static char* oversize_block(Poco_cb* pcb, unsigned long size)
+{
+	Mblk_ctl* blk;
+
+	if (size > (unsigned long)-1 - MBLK_HDR || NULL == (blk = pj_zalloc(MBLK_HDR + size))) {
+		out_of_memory(pcb);
+		return NULL;
+	}
+	blk->used = MBLK_HDR + size;
+	blk->unused = 0;
+	blk->next = pcb->mblk_cur->next;
+	pcb->mblk_cur->next = blk;
+	return ((char*)blk) + MBLK_HDR;
+}
+
+/*****************************************************************************
  * return a chunk of memory from the current mblk, get a new mblk if needed.
- * from this routine's point of view, we can't be out of memory.  either
- * there is already memory available in the current mblk, or new_mblk() will
- * never return because of the longjmp in po_say_fatal.
+ * a request too big for any mblk gets a block of its own.  the memory comes
+ * zeroed: an mblk is cleared when it is acquired, and nothing in one is
+ * handed out twice.  it is aligned for any type (BLOCK_ALIGN).  returns
+ * NULL, with the compile aborted, when memory runs out.
+ ****************************************************************************/
+static void* take_memory(Poco_cb* pcb, unsigned long size)
+{
+	char* pt;
+
+	if (size > (unsigned long)-1 - ARENA_HDR - BLOCK_ALIGN) {
+		out_of_memory(pcb);
+		return NULL;
+	}
+	size = ARENA_HDR + ROUND_UP(size);
+
+	if (size > pcb->mblk_cur->unused) {
+		if (size > MBLK_SIZE - MBLK_HDR) {
+			pt = oversize_block(pcb, size);
+			if (pt == NULL) {
+				return NULL;
+			}
+			pt += ARENA_HDR;
+			BLOCK_TAG(pt) = MBLK_ALLOCD;
+			return pt;
+		}
+		if (new_mblk(pcb) != Success) {
+			return NULL;
+		}
+	}
+
+	pt = ((char*)pcb->mblk_cur) + pcb->mblk_cur->used;
+	pcb->mblk_cur->used += size;
+	pcb->mblk_cur->unused -= size;
+
+	pt += ARENA_HDR;
+	BLOCK_TAG(pt) = MBLK_ALLOCD;
+	return pt;
+}
+
+/*****************************************************************************
+ * return a chunk of memory from the compile arena.
  ****************************************************************************/
 void* po_memalloc(Poco_cb* pcb, register unsigned long size)
 {
-	USHORT* pt;
-
-	size += sizeof(*pt);
-
-	if (size > pcb->mblk_cur->unused) {
-		if (new_mblk(pcb) != Success) {
-			return NULL;
-		}
-	}
-
-	pt = (USHORT*)(((char*)pcb->mblk_cur) + pcb->mblk_cur->used);
-	pcb->mblk_cur->used += size;
-	pcb->mblk_cur->unused -= size;
-
-	*pt++ = MBLK_ALLOCD;
-
-	return pt;
+	return take_memory(pcb, size);
 }
 
 /*****************************************************************************
- * return a chunk of memory from the current mblk, get a new mblk if needed.
- * from this routine's point of view, we can't be out of memory.  either
- * there is already memory available in the current mblk, or new_mblk() will
- * never return because of the longjmp in po_say_fatal.
- *
- * this routine can prolly be killed, unless it is determined that under
- * Watcom it is better to zero-out little blocks individually rather than
- * zapping each big mblk as it is allocated.
+ * return a zeroed chunk of memory from the compile arena.  the arena's
+ * memory is always zeroed (see take_memory()), so this is po_memalloc().
  ****************************************************************************/
 void* po_memzalloc(Poco_cb* pcb, register size_t size)
 {
-	USHORT* pt;
-
-	size += sizeof(*pt);
-
-	if (size > pcb->mblk_cur->unused) {
-		if (new_mblk(pcb) != Success) {
-			return NULL;
-		}
-	}
-
-	pt = (USHORT*)(((char*)pcb->mblk_cur) + pcb->mblk_cur->used);
-	pcb->mblk_cur->used += size;
-	pcb->mblk_cur->unused -= size;
-
-	*pt++ = MBLK_ALLOCD;
-
-	return pt;
+	return take_memory(pcb, size);
 }
 
 /*****************************************************************************
@@ -294,17 +343,16 @@ void* po_memzalloc(Poco_cb* pcb, register size_t size)
 void* po_cache_malloc(Poco_cb* pcb, register Cache_ctl* pctl)
 {
 	SHORT cache_slot;
-	Cache_cookie* pmem;
+	UBYTE* pmem;
 
 	for (cache_slot = pctl->nxt_slot; cache_slot < pctl->num_slots; ++cache_slot) {
 		if (pctl->inuse[cache_slot] == 0) {
 			pctl->inuse[cache_slot] = 1;
 			pctl->nxt_slot = cache_slot + 1;
-			pmem = (Cache_cookie*)(pctl->pbase + cache_slot * pctl->slot_size);
-			pmem->pctl = pctl;
-			pmem->cache_slot = cache_slot;
-			pmem->cookie_val = MBLK_CACHED;
-			++pmem;
+			pmem = pctl->pbase + cache_slot * pctl->slot_size + CACHE_HDR;
+			COOKIE_OF(pmem)->pctl = pctl;
+			COOKIE_OF(pmem)->cache_slot = cache_slot;
+			BLOCK_TAG(pmem) = MBLK_CACHED;
 			goto OUT;
 		}
 	}

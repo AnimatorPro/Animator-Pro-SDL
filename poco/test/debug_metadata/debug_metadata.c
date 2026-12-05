@@ -5,6 +5,7 @@
 #include "poco_hash.h"
 #include "program_image.h"
 #include "program_internal.h"
+#include "use_graph.h"
 
 #include <stdint.h>
 #include <limits.h>
@@ -142,7 +143,10 @@ int main(void)
 	static const char buffer_source[] =
 		"int helper(int value) { return value * 2; }\n"
 		"int main(void) { return helper(21); }\n";
-	const char* source_path = POCO_DEBUG_METADATA_SOURCE;
+	/* As Poco records it: on Windows with backslashes. */
+	char* canonical_source = po_canonical_source_path(POCO_DEBUG_METADATA_SOURCE);
+	const char* source_path =
+		canonical_source != NULL ? canonical_source : POCO_DEBUG_METADATA_SOURCE;
 	const char* source_name = path_basename(source_path);
 	SerializedProgram minimal;
 	SerializedProgram extended;
@@ -311,6 +315,7 @@ int main(void)
 	}
 
 cleanup:
+	free(canonical_source);
 	if (source_file != NULL) {
 		fclose(source_file);
 	}

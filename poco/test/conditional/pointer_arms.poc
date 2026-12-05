@@ -1,0 +1,64 @@
+/* Pointer arms of ?: must have compatible types.  NULL takes the other arm's
+ * type; a void pointer makes the result a void pointer.  Arrays, strings and
+ * functions decay to pointers. */
+/* check() ends the run with an out-of-bounds store when a case fails, so the
+ * CLI exits non-zero and the failing case is printed first. */
+void check(int ok, char* what)
+{
+	int trap[1];
+	int i = 1;
+
+	if (!ok) {
+		printf("FAIL: %s\n", what);
+		trap[i] = 0;
+	}
+}
+
+int f1(int v) { return v + 1; }
+int f2(int v) { return v + 2; }
+
+main()
+{
+	int one = 1;
+	int zero = 0;
+	char* p = "pointer";
+	char* q = "other";
+	char* r;
+	int arr1[3];
+	int arr2[3];
+	int* ip;
+	void* vp;
+	int (*fp)(int);
+
+	r = one ? p : NULL;
+	check(r == p, "p : NULL selects p");
+	r = zero ? p : NULL;
+	check(r == NULL, "p : NULL selects NULL");
+	r = zero ? NULL : q;
+	check(r == q, "NULL : q selects q");
+	check(*(one ? p : NULL) == 'p', "NULL arm takes the other arm's type");
+	check(*(zero ? NULL : q) == 'o', "NULL first arm takes the other arm's type");
+	check(strcmp(one ? p : q, "pointer") == 0, "char * arms");
+	check(strcmp(zero ? "yes" : "no", "no") == 0, "string literal arms");
+
+	vp = p;
+	r = one ? vp : q;
+	check(r == p, "void * : char * gives void *");
+	r = zero ? q : vp;
+	check(r == p, "char * : void * gives void *");
+
+	arr1[1] = 11;
+	arr2[1] = 22;
+	check((one ? arr1 : arr2)[1] == 11, "array arms decay");
+	check((zero ? arr1 : arr2)[1] == 22, "array arms decay (false)");
+	ip = arr2;
+	check((one ? arr1 : ip)[1] == 11, "array : pointer");
+	check((zero ? ip : arr1)[1] == 11, "pointer : array");
+
+	fp = one ? f1 : f2;
+	check(fp(10) == 11, "function arms decay");
+	fp = zero ? f1 : f2;
+	check(fp(10) == 12, "function arms decay (false)");
+	check((one ? fp : NULL) == fp, "function pointer : NULL");
+	printf("conditional_pointer_arms_null_constant_and_void_pointer OK\n");
+}

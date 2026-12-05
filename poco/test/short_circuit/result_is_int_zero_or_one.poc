@@ -1,0 +1,53 @@
+/* The result of && and || is an int that is exactly 0 or 1, whatever the
+ * operand types. */
+/* check() ends the run with an out-of-bounds store when a case fails, so the
+ * CLI exits non-zero and the failing case is printed first. */
+void check(int ok, char* what)
+{
+	int trap[1];
+	int i = 1;
+
+	if (!ok) {
+		printf("FAIL: %s\n", what);
+		trap[i] = 0;
+	}
+}
+
+main()
+{
+	int i5 = 5;
+	int i0 = 0;
+	long l7 = 7L;
+	long l0 = 0L;
+	double half = 0.5;
+	double d0 = 0.0;
+	char* p = "abc";
+	char* np = NULL;
+	char buf[16];
+
+	check((i5 && i5) == 1, "int && int");
+	check((i5 || i0) == 1, "int || int");
+	check((i0 || i0) == 0, "int || int, false");
+	check((l7 && l7) == 1, "long && long");
+	check((l0 || l7) == 1, "long || long");
+	check((l0 && l7) == 0, "long && long, false");
+	check((half && half) == 1, "double && double");
+	check((d0 || half) == 1, "double || double");
+	check((d0 || d0) == 0, "double || double, false");
+	check((p && p) == 1, "pointer && pointer");
+	check((np || p) == 1, "pointer || pointer");
+	check((np || np) == 0, "pointer || pointer, false");
+	check((i5 && l7 && half && p) == 1, "mixed &&");
+	check((i0 || l0 || d0 || np) == 0, "mixed ||");
+	check((l7 || half) == 1, "long || double");
+	check((np && i5) == 0, "pointer && int");
+
+	check(sizeof(i5 && i5) == sizeof(int), "int result size");
+	check(sizeof(l7 && l7) == sizeof(int), "long operands give an int");
+	check(sizeof(half || d0) == sizeof(int), "double operands give an int");
+	check(sizeof(p || np) == sizeof(int), "pointer operands give an int");
+
+	sprintf(buf, "%d %d %d", l7 && l7, half || d0, p && i5);
+	check(strcmp(buf, "1 1 1") == 0, "results print as int 1");
+	printf("short_circuit_result_is_int_zero_or_one_for_int_long_pointer_double OK\n");
+}

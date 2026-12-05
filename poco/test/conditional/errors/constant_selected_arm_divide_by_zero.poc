@@ -1,0 +1,6 @@
+/* The selected arm of a constant ?: is evaluated: 1 / 0 cannot be. */
+static int g = 1 ? 1 / 0 : 2;
+
+main()
+{
+}

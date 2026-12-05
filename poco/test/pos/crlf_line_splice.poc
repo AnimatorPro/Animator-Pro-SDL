@@ -1,0 +1,12 @@
+/* CRLF source: a backslash before CRLF splices the next line on */
+#pragma poco echo "expect>Success"
+
+#define SPLICED \
+	(40 + 2) /* a comment that is continued, \
+			   * like errcodes.h has */
+
+main()
+{
+if (SPLICED == 42)
+	printf("Success");
+}

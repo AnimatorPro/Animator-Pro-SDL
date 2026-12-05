@@ -148,6 +148,7 @@ typedef struct Poco_fault {
 	int outside_vm_region;
 	const Func_frame* frame;
 	const char* library_function;
+	const void* library_code; /* the routine library_function names */
 	long line;
 } Poco_fault;
 
@@ -169,6 +170,16 @@ struct PocoActivation {
 	 */
 	PocoCancelCallback cancel_callback;
 	void* cancel_user_data;
+	/*
+	 * Host configuration like the cancel callback: survives reset.  In
+	 * POCO_LIBRARY_SCOPE_ACTIVATION a top-level call leaves the libraries
+	 * initialised; reset and destroy clean them up.
+	 */
+	PocoLibraryScope library_scope;
+	/* Host configuration too: the trace file set by
+	 * poco_activation_set_trace_file (owned), NULL for stdout. */
+	char* host_trace_file;
+	/* Where the current run's trace goes: the run's options, else the host's. */
 	const char* trace_file;
 	/* Borrowed destination for the DEVELOPMENT instruction trace; NULL = off. */
 	FILE* instruction_trace;

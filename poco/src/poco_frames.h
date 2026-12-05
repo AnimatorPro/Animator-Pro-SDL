@@ -62,6 +62,7 @@ typedef struct loop_frame {
 	struct loop_frame* next;
 	Code_label* start;
 	Code_label* end;
+	Code_label* cont; /* continue target: the test, or a for's increment */
 	PoBoolean is_switch;
 	PoBoolean got_default; /* these fields only valid when */
 	Type_info* con_type;   /* is_switch is TRUE... 		*/
@@ -86,6 +87,7 @@ typedef struct exp_frame {
 	PoBoolean includes_assignment;
 	PoBoolean pure_const;
 	PoBoolean left_complex;
+	PoBoolean fold_failed; /* holds a constant operand that cannot be evaluated */
 } Exp_frame;
 
 typedef struct line_data {

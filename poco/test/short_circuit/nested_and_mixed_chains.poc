@@ -1,0 +1,74 @@
+/* Chains mixing && and || evaluate left to right and stop as soon as the
+ * result is known, also when used as values in assignments and arguments. */
+/* check() ends the run with an out-of-bounds store when a case fails, so the
+ * CLI exits non-zero and the failing case is printed first. */
+void check(int ok, char* what)
+{
+	int trap[1];
+	int i = 1;
+
+	if (!ok) {
+		printf("FAIL: %s\n", what);
+		trap[i] = 0;
+	}
+}
+
+int seq = 0;
+int mask = 0;
+int t(int id, int v)
+{
+	seq = seq * 10 + id;
+	mask = mask | (1 << id);
+	return v;
+}
+int pair(int a, int b) { return a * 10 + b; }
+
+main()
+{
+	int r;
+	int x;
+
+	seq = 0;
+	r = t(1, 1) && t(2, 0) || t(3, 1) && t(4, 1);
+	check(r == 1 && seq == 1234, "a && b || c && d, b false");
+	seq = 0;
+	r = t(1, 0) && t(2, 1) || t(3, 0) && t(4, 1);
+	check(r == 0 && seq == 13, "a && b || c && d, a and c false");
+	seq = 0;
+	r = t(1, 1) || t(2, 1) && t(3, 1);
+	check(r == 1 && seq == 1, "a || b && c, a true");
+	seq = 0;
+	r = !(t(1, 0) || t(2, 0));
+	check(r == 1 && seq == 12, "!(a || b)");
+	seq = 0;
+	r = !(t(1, 1) && t(2, 0)) && t(3, 1);
+	check(r == 1 && seq == 123, "!(a && b) && c");
+	seq = 0;
+	r = (t(1, 1) && t(2, 1)) && t(3, 0);
+	check(r == 0 && seq == 123, "(a && b) && c");
+	seq = 0;
+	r = t(1, 0) || (t(2, 0) || t(3, 7));
+	check(r == 1 && seq == 123, "a || (b || c)");
+	seq = 0;
+	r = t(1, 0) && (t(2, 1) || t(3, 1));
+	check(r == 0 && seq == 1, "a && (b || c), a false");
+	seq = 0;
+	r = (t(1, 1) || t(2, 1)) && (t(3, 0) || t(4, 0));
+	check(r == 0 && seq == 134, "(a || b) && (c || d)");
+	seq = 0;
+	r = (t(1, 1) && t(2, 2)) + (t(3, 0) || t(4, 3));
+	check(r == 2, "results add as 0/1");
+
+	seq = 0;
+	x = t(1, 0) && t(2, 1);
+	check(x == 0 && seq == 1, "value in assignment");
+	seq = 0;
+	x = 5;
+	x += t(1, 1) || t(2, 1);
+	check(x == 6 && seq == 1, "value in compound assignment");
+
+	mask = 0;
+	r = pair(t(1, 0) && t(2, 1), t(3, 1) || t(4, 1));
+	check(r == 1 && mask == ((1 << 1) | (1 << 3)), "values as call arguments");
+	printf("short_circuit_nested_and_mixed_chains_evaluate_left_to_right OK\n");
+}

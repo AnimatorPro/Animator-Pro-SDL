@@ -1,0 +1,8 @@
+/* In code, a constant operand that cannot be evaluated runs as written,
+ * as in C: the division by zero is a run-time error, not a compile error. */
+main()
+{
+	int x = 1 / 0;
+
+	printf("%d\n", x);
+}

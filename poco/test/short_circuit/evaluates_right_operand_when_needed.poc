@@ -1,0 +1,38 @@
+/* The right operand runs when the left one leaves the result undecided, and
+ * then decides it. */
+/* check() ends the run with an out-of-bounds store when a case fails, so the
+ * CLI exits non-zero and the failing case is printed first. */
+void check(int ok, char* what)
+{
+	int trap[1];
+	int i = 1;
+
+	if (!ok) {
+		printf("FAIL: %s\n", what);
+		trap[i] = 0;
+	}
+}
+
+int calls = 0;
+int ret(int v) { calls++; return v; }
+
+main()
+{
+	int one = 1;
+	int zero = 0;
+	int r;
+
+	r = one && ret(5);
+	check(calls == 1 && r == 1, "true && true");
+	r = one && ret(0);
+	check(calls == 2 && r == 0, "true && false");
+	r = zero || ret(7);
+	check(calls == 3 && r == 1, "false || true");
+	r = zero || ret(0);
+	check(calls == 4 && r == 0, "false || false");
+	r = ret(1) && ret(2);
+	check(calls == 6 && r == 1, "both calls");
+	r = ret(0) || ret(0);
+	check(calls == 8 && r == 0, "both calls, false");
+	printf("short_circuit_evaluates_right_operand_when_needed OK\n");
+}

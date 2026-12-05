@@ -424,6 +424,53 @@ A cancel callback runs inside the interpreter, between two instructions.  Keep
 it cheap and side-effect free — read a deadline, check a flag — and in
 particular do not call back into Poco from it.
 
+## Where a failed call's trace goes
+
+`PocoRunOptions.trace_file` names the file a failed run writes its error trace
+to, but `poco_call_invoke()`, `poco_activation_run_main()` and
+`poco_activation_init()` take no run options.  A host that wants their traces
+in a file sets it on the activation:
+
+```c
+poco_activation_set_trace_file(activation, "/tmp/script.err");
+```
+
+With none set those traces go to stdout, as before.  The path is copied, the
+setting survives `poco_activation_reset()`, and a `poco_activation_run()`
+whose options name a trace file still uses its own.  The trace is in addition
+to the diagnostic callback, which reports every failed run with its reason,
+source name and line whether or not a trace file is set.
+
+## Keeping script state between named calls
+
+Library cleanup is what frees a script's `malloc` blocks, closes its files and
+runs every host library's `cleanup` hook.  By default it runs when each
+top-level run or named call returns, so a block a script `malloc`s in one call
+is already freed by the next.  A host that drives one activation through many
+callbacks (`main` once, then `on_tick` per frame) can ask for the libraries to
+live as long as the activation instead:
+
+```c
+poco_activation_set_library_scope(activation, POCO_LIBRARY_SCOPE_ACTIVATION);
+poco_activation_run(activation, NULL, NULL); /* global init, then main */
+/* ... named calls via poco_call_begin()/poco_call_invoke() ... */
+poco_activation_release(activation);        /* libraries cleaned up here */
+```
+
+| Scope | Libraries initialised | Libraries cleaned up |
+|---|---|---|
+| `POCO_LIBRARY_SCOPE_CALL` (default) | at each top-level run or call | when it returns |
+| `POCO_LIBRARY_SCOPE_ACTIVATION` | by the first run or call that needs them | at `poco_activation_reset()` or `poco_activation_release()` |
+
+A nested call (a host binding calling back into the script) never cleans up in
+either scope.  The setting is host configuration, like the cancel callback, and
+survives `poco_activation_reset()`; a reset still cleans up, and the next run
+initialises the libraries again.
+
+Named calls are accepted after `poco_activation_run()` even though that run
+marks the activation as needing a reset before it can run `main` again; they
+see the globals `main` left behind.
+
 ## Native modules
 
 ### Generic Poco modules
@@ -447,6 +494,48 @@ report a diagnostic or request a host-defined, versioned service through
 `PocoModuleHost`; it has no Animator headers, globals, resource structures, or
 direct function tables.  `poco_add_module()` links only `Poco::poco` plus the
 dependencies named by the caller and creates a `.poe` shared module.
+
+### Host services
+
+A module's `initialize` may call `host->get_service(host, name, abi_version)`
+to ask the embedding host for a service: a host-defined table of functions or
+data, named by a string and versioned by an integer the host chooses.  The
+host answers through the optional `PocoModuleHooks.get_service` it passes in
+`PocoVmOptions.module_hooks`:
+
+```c
+static const void* my_get_service(const PocoModuleHost* host, const char* name,
+                                  uint32_t abi_version)
+{
+    MyHost* self = host->user_data; /* PocoModuleHooks.user_data */
+    if (strcmp(name, "my.service") == 0 && abi_version == MY_SERVICE_ABI) {
+        return &self->service_table;
+    }
+    return NULL;
+}
+
+PocoModuleHooks hooks = {0};
+hooks.user_data = &my_host;
+hooks.get_service = my_get_service;
+```
+
+Poco forwards the name and requested version untouched; matching the version
+is the host's job, and an unknown name or a version the host does not serve
+should return `NULL`.  The `PocoModuleHost` the hook receives carries the
+hooks' `user_data`, and the module may keep it until its `cleanup` runs.
+`get_service` is independent of `on_load`/`on_unload`; with no `get_service`
+(or no hooks at all) every request returns `NULL`.
+
+Animator answers from a small registry in `src/ani_poco/ani_poco_services.h`:
+`ani_poco_register_service(name, abi, table)` publishes a table and
+`ani_poco_unregister_service(name)` withdraws it.  A request for an
+unregistered name, or for a different ABI version, returns `NULL`.
+While a script-mode session is open Animator registers its native view
+service, `"ani.mode.view"` ABI 1 (`AniModeViewService` in `src/inc/smode.h`),
+and withdraws it when the session ends.  A module's `initialize` runs when the
+script loads, before any session, so a module that wants the service keeps its
+`PocoModuleHost` and asks for it from a builtin the script's `mode_enter`
+calls.
 
 The public helper does not prescribe an RPATH or installation layout.  An
 external host must install a generic module where its scripts look for it and

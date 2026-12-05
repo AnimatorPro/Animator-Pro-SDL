@@ -220,6 +220,7 @@ static void array_init(Poco_cb* pcb, InitControl* ctl, Type_info* ti, int doff)
 	 *----------------------------------------------------------------------*/
 
 	for (;;) {
+		PO_CHECK_ABORT_VOID(pcb);
 		if (po_is_next_token(pcb, TOK_RBRACE)) {
 			po_eat_rbrace(pcb);
 			break;
@@ -305,10 +306,9 @@ GOT_FIELDS:
 	return;
 }
 
-static void anytype_init(Poco_cb* pcb, InitControl* ctl, Type_info* ti, int doff)
+static void parse_anytype_init(Poco_cb* pcb, InitControl* ctl, Type_info* ti, int doff)
 /*****************************************************************************
  * call routines to initialize an integral, array, or structure type.
- *	this is the recursion point for handling array elements and struct fields.
  ****************************************************************************/
 {
 	if (po_is_array(ti)) { /* array inits come in a couple flavors... */
@@ -328,6 +328,19 @@ static void anytype_init(Poco_cb* pcb, InitControl* ctl, Type_info* ti, int doff
 		struct_init(pcb, ctl, ti, doff);
 	} else {
 		integral_init(pcb, ctl, ti, doff);
+	}
+}
+
+static void anytype_init(Poco_cb* pcb, InitControl* ctl, Type_info* ti, int doff)
+/*****************************************************************************
+ * initialize an integral, array, or structure type, one level deeper in the
+ * initializer nesting count.  this is the recursion point for handling array
+ * elements and struct fields.
+ ****************************************************************************/
+{
+	if (po_enter_nesting(pcb, PO_NEST_INITIALIZER)) {
+		parse_anytype_init(pcb, ctl, ti, doff);
+		po_leave_nesting(pcb, PO_NEST_INITIALIZER);
 	}
 }
 

@@ -1,0 +1,50 @@
+/* The condition of ?: is tested by C truth: compared with a zero of its own
+ * type, so 0.5, a long with only high bits set and any non-null pointer are
+ * all true. */
+/* check() ends the run with an out-of-bounds store when a case fails, so the
+ * CLI exits non-zero and the failing case is printed first. */
+void check(int ok, char* what)
+{
+	int trap[1];
+	int i = 1;
+
+	if (!ok) {
+		printf("FAIL: %s\n", what);
+		trap[i] = 0;
+	}
+}
+
+main()
+{
+	int i0 = 0;
+	int i7 = 7;
+	int ineg = -1;
+	long l0 = 0L;
+	long lhigh = 65536L;
+	double d0 = 0.0;
+	double dhalf = 0.5;
+	double dneg = -0.25;
+	char* p = "text";
+	char* np = NULL;
+	int arr[2];
+
+	check((i0 ? 1 : 2) == 2, "int 0 is false");
+	check((i7 ? 1 : 2) == 1, "int 7 is true");
+	check((ineg ? 1 : 2) == 1, "int -1 is true");
+	check((l0 ? 1 : 2) == 2, "long 0 is false");
+	check((lhigh ? 1 : 2) == 1, "long 65536 is true");
+	/* a long wider than an int: one with nothing in an int's bits (on Windows
+	 * long is 32 bits, and 65536 * 65536 is 0 there, as in C) */
+	if (sizeof(long) > sizeof(int))
+		check((lhigh * lhigh ? 1 : 2) == 1, "long with only high bits is true");
+	check((d0 ? 1 : 2) == 2, "double 0.0 is false");
+	check((dhalf ? 1 : 2) == 1, "double 0.5 is true");
+	check((dneg ? 1 : 2) == 1, "double -0.25 is true");
+	check((p ? 1 : 2) == 1, "non-null pointer is true");
+	check((np ? 1 : 2) == 2, "null pointer is false");
+	check((arr ? 1 : 2) == 1, "array is true");
+	check((!p ? 1 : 2) == 2, "!pointer is false");
+	check((i7 > 3 ? 10 : 20) == 10, "comparison condition");
+	check((i7 < 3 ? 10 : 20) == 20, "false comparison condition");
+	printf("conditional_selects_the_arm_by_c_truth OK\n");
+}

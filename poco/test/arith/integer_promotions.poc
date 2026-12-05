@@ -1,0 +1,97 @@
+/* C's integer promotions and usual arithmetic conversions: a char or short
+ * operand of an arithmetic operator is an int, so the result is an int (or
+ * wider), whichever side the narrow operand is on.  A shift has its promoted
+ * left operand's type; a comparison is an int; a compound assignment
+ * computes in the promoted type and stores in the target's. */
+/* check() ends the run with an out-of-bounds store when a case fails, so the
+ * CLI exits non-zero and the failing case is printed first. */
+void check(int ok, char* what)
+{
+	int trap[1];
+	int i = 1;
+
+	if (!ok) {
+		printf("FAIL: %s\n", what);
+		trap[i] = 0;
+	}
+}
+
+main()
+{
+	char c = 100;
+	unsigned char uc = 200;
+	short s = 30000;
+	int i = 7;
+	long l = 5L;
+	float f = 1.5;
+	double d = 2.5;
+	char big[sizeof(c + c)];
+
+	/* arithmetic: the type is int, and so is the value */
+	check(sizeof(c + c) == sizeof(int), "sizeof(char + char)");
+	check(sizeof(c * c) == sizeof(int), "sizeof(char * char)");
+	check(sizeof(i + c) == sizeof(int), "sizeof(int + char)");
+	check(sizeof(c - i) == sizeof(int), "sizeof(char - int)");
+	check(sizeof(s + s) == sizeof(int), "sizeof(short + short)");
+	check(sizeof(uc / uc) == sizeof(int), "sizeof(uchar / uchar)");
+	check(sizeof(c % c) == sizeof(int), "sizeof(char % char)");
+	check(sizeof(c & c) == sizeof(int) && sizeof(c | s) == sizeof(int) &&
+			  sizeof(s ^ c) == sizeof(int), "sizeof of bitwise operators");
+	check(sizeof(big) == sizeof(int), "array sized by sizeof(char + char)");
+	check(c + c == 200, "char + char does not wrap");
+	check(c * c == 10000, "char * char does not wrap");
+	check(s + s == 60000, "short + short does not wrap");
+
+	/* unary operators promote too */
+	check(sizeof(-c) == sizeof(int) && sizeof(~c) == sizeof(int) && sizeof(+s) == sizeof(int),
+		  "sizeof of -char, ~char, +short");
+	check(-c == -100 && ~c == -101, "-char and ~char");
+	check(sizeof(!c) == sizeof(int) && sizeof(!s) == sizeof(int), "sizeof of !char, !short");
+	check(sizeof(c && c) == sizeof(int) && sizeof(c || s) == sizeof(int), "sizeof of && and ||");
+	check(!c == 0 && (c && s) == 1, "! and && values");
+
+	/* the usual arithmetic conversions */
+	check(sizeof(c + l) == sizeof(long) && sizeof(l + c) == sizeof(long), "char and long");
+	check(sizeof(i + l) == sizeof(long) && sizeof(l * i) == sizeof(long), "int and long");
+	check(sizeof(c + d) == sizeof(double) && sizeof(d - s) == sizeof(double), "char and double");
+	check(sizeof(f + f) == sizeof(float), "float + float");
+	check(sizeof(f + c) == sizeof(float) && sizeof(i * f) == sizeof(float), "float and an int");
+	check(sizeof(f + d) == sizeof(double) && sizeof(d / f) == sizeof(double), "float and double");
+	check(sizeof(f + l) == sizeof(float), "float and long");
+	check(c + d == 102.5 && f * c == 150.0, "values");
+
+	/* shifts: the promoted left operand's type */
+	check(sizeof(c << 1) == sizeof(int) && sizeof(s >> 1) == sizeof(int), "char and short shifted");
+	check(sizeof(c << 1L) == sizeof(int), "char shifted by a long count");
+	check(sizeof(i << l) == sizeof(int), "int shifted by a long count");
+	check(sizeof(l << i) == sizeof(long), "long shifted by an int count");
+	check(sizeof(1 << c) == sizeof(int), "int shifted by a char count");
+	check((c << 4) == 1600, "char << 4 does not wrap");
+	check((i << l) == 224, "int << long");
+	check((1L << i) == 128L, "long << int");
+
+	/* comparisons are int */
+	check(sizeof(c < c) == sizeof(int) && sizeof(l == l) == sizeof(int) &&
+			  sizeof(d != d) == sizeof(int), "sizeof of comparisons");
+	check(c + c > c, "char + char compared");
+
+	/* compound assignment: computed wide, stored narrow */
+	c = 100;
+	c += 100;
+	check(c == -56, "char += stores a char");
+	c = 100;
+	c *= 3;
+	check(c == 44, "char *= stores a char");
+	s = 30000;
+	s += s;
+	check(s == -5536, "short += stores a short");
+	c = 3;
+	c <<= 6;
+	check(c == -64, "char <<= stores a char");
+	i = 10;
+	i += 2.9;
+	check(i == 12, "int += double truncates on store");
+	check(sizeof(c += 1) == sizeof(char), "a compound assignment has its target's type");
+
+	printf("poco_integer_promotions OK\n");
+}

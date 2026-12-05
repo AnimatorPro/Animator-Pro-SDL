@@ -1,0 +1,99 @@
+/* if, while, do and for test their condition as C does: against a zero of
+ * the condition's own type, so they agree with && and ||. */
+/* check() ends the run with an out-of-bounds store when a case fails, so the
+ * CLI exits non-zero and the failing case is printed first. */
+void check(int ok, char* what)
+{
+	int trap[1];
+	int i = 1;
+
+	if (!ok) {
+		printf("FAIL: %s\n", what);
+		trap[i] = 0;
+	}
+}
+
+int if_true(double d)
+{
+	if (d) {
+		return 1;
+	}
+	return 0;
+}
+
+int if_long_true(long l)
+{
+	if (l) {
+		return 1;
+	}
+	return 0;
+}
+
+int if_pointer_true(char* p)
+{
+	if (p) {
+		return 1;
+	}
+	return 0;
+}
+
+main()
+{
+	double half = 0.5;
+	double neg = -0.25;
+	double d0 = 0.0;
+	double d;
+	long big = 1L;
+	char* p = "abc";
+	char* np = NULL;
+	int n, k;
+
+	check(if_true(half) == 1, "if (0.5) is true");
+	check(if_true(neg) == 1, "if (-0.25) is true");
+	check(if_true(d0) == 0, "if (0.0) is false");
+	check(if_true(half) == (half && 1), "if (d) agrees with d && 1");
+	check(if_true(d0) == (d0 || 0), "if (d) agrees with d || 0");
+	check(if_pointer_true(p) == 1, "if (p) is true");
+	check(if_pointer_true(np) == 0, "if (NULL) is false");
+	check(if_long_true(7L) == 1, "if (7L) is true");
+	check(if_long_true(0L) == 0, "if (0L) is false");
+	if (sizeof(long) > 4) {
+		/* a long whose low 32 bits are all zero */
+		for (k = 0; k < 32; k++) {
+			big = big * 2;
+		}
+		check(if_long_true(big) == 1, "if (1L << 32) is true");
+		check(if_long_true(big) == (big && 1), "if (l) agrees with l && 1");
+	}
+
+	/* a constant condition is folded the same way */
+	n = 0;
+	if (0.5) {
+		n = 1;
+	}
+	check(n == 1, "if (0.5) constant");
+
+	n = 0;
+	d = 0.75;
+	while (d) {
+		n++;
+		d = d - 0.25;
+	}
+	check(n == 3, "while (d) runs until d is 0");
+
+	n = 0;
+	d = 0.5;
+	do {
+		n++;
+		d = d - 0.25;
+	} while (d);
+	check(n == 2, "do ... while (d) runs until d is 0");
+
+	n = 0;
+	for (d = 0.5; d; d = d - 0.125) {
+		n++;
+	}
+	check(n == 4, "for (; d;) runs until d is 0");
+
+	printf("truth_value_of_conditions_compares_with_zero OK\n");
+}

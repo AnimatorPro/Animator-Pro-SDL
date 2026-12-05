@@ -13,18 +13,47 @@
 #include "poco_errcodes.h"
 #include "ptrmacro.h"
 #include "pocolib.h"
+#include "mathlib.h"
+#include "path_operations.h"
+#include "safefile.h"
+#include "strlib.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
-#if defined(__GNUC__) || defined(__clang__)
+/*
+ * errline and get_errtext are fallbacks for a standalone build; a host that
+ * defines its own (Animator, in src/pjhigh) wins.  GCC and Clang make them
+ * weak definitions.  The Microsoft linker has no weak definitions, and two
+ * strong ones are LNK2005, so there the fallbacks get names of their own and
+ * /alternatename maps the public name to them only when nothing else in the
+ * link defines it.  32-bit x86 decorates C names with '_'.
+ */
+#if defined(_MSC_VER)
+#define POCO_STANDALONE_FALLBACK
+#define POCO_FALLBACK_NAME(name) po_fallback_##name
+#if defined(_M_IX86)
+#pragma comment(linker, "/alternatename:_errline=_po_fallback_errline")
+#pragma comment(linker, "/alternatename:_get_errtext=_po_fallback_get_errtext")
+#else
+#pragma comment(linker, "/alternatename:errline=po_fallback_errline")
+#pragma comment(linker, "/alternatename:get_errtext=po_fallback_get_errtext")
+#endif
+#elif defined(__GNUC__) || defined(__clang__)
 #define POCO_STANDALONE_FALLBACK __attribute__((weak))
+#define POCO_FALLBACK_NAME(name) name
 #else
 #define POCO_STANDALONE_FALLBACK
+#define POCO_FALLBACK_NAME(name) name
+#endif
+
+#if defined(_MSC_VER)
+Errcode po_fallback_errline(Errcode err, char* fmt, ...);
+size_t po_fallback_get_errtext(Errcode err, char* buf);
 #endif
 
 /* Minimal host-neutral error reporting used by the embeddable runtime. */
-POCO_STANDALONE_FALLBACK Errcode errline(Errcode err, char* fmt, ...)
+POCO_STANDALONE_FALLBACK Errcode POCO_FALLBACK_NAME(errline)(Errcode err, char* fmt, ...)
 {
 	va_list arguments;
 
@@ -37,7 +66,10 @@ POCO_STANDALONE_FALLBACK Errcode errline(Errcode err, char* fmt, ...)
 	return err;
 }
 
-POCO_STANDALONE_FALLBACK size_t get_errtext(Errcode err, char* buf)
+/* The text for an error in Poco's own domain.  A host overrides get_errtext
+ * with its own codes, which need not agree with these; the interpreter's own
+ * faults are always Poco's, so they are named here. */
+size_t po_errtext(Errcode err, char* buf)
 {
 	if (buf == NULL) {
 		return 0;
@@ -120,6 +152,48 @@ POCO_STANDALONE_FALLBACK size_t get_errtext(Errcode err, char* buf)
 		}
 	}
 	return strlen(buf);
+}
+
+POCO_STANDALONE_FALLBACK size_t POCO_FALLBACK_NAME(get_errtext)(Errcode err, char* buf)
+{
+	return po_errtext(err, buf);
+}
+
+bool po_is_standard_library_function(const void* func)
+{
+	static const Poco_lib* const standard[] = {&po_str_lib, &po_mem_lib, &po_FILE_lib,
+											   &po_math_lib};
+	size_t i;
+	int j;
+
+	if (func == NULL) {
+		return false;
+	}
+	for (i = 0; i < sizeof(standard) / sizeof(standard[0]); i++) {
+		for (j = 0; j < standard[i]->count; j++) {
+			if (standard[i]->lib[j].func == func) {
+				return true;
+			}
+		}
+	}
+	for (i = 0; i < POCO_PATH_LEGACY_BINDING_COUNT; i++) {
+		if (poco_path_legacy_bindings[i].func == func) {
+			return true;
+		}
+	}
+	return false;
+}
+
+size_t po_fault_errtext(Errcode err, const void* library_func, char* buf)
+{
+	/* A host's library routine reports the host's codes; Poco's own standard
+	 * library reports Poco's, whatever the host.  The FFI and
+	 * library-loading codes are Poco's alone. */
+	if (library_func != NULL && err > Err_poco_ffi_func_not_found &&
+		!po_is_standard_library_function(library_func)) {
+		return get_errtext(err, buf);
+	}
+	return po_errtext(err, buf);
 }
 
 const Popot empty_popot = {NULL, NULL, NULL};

@@ -1,0 +1,9 @@
+/* A void arm needs a void partner. */
+void v(void) { }
+
+main()
+{
+	int c = 1;
+
+	c ? v() : 1;
+}

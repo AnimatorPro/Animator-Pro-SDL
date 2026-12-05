@@ -1,0 +1,8 @@
+/* A case label C evaluates: 1 / 0 cannot be. */
+main()
+{
+	switch (1) {
+		case 1 / 0:
+			break;
+	}
+}

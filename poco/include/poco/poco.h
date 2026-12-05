@@ -21,7 +21,7 @@
 #define POCO_MAKE_API_VERSION(major, minor, patch) \
 	((((major) & 0x3ffu) << 22) | (((minor) & 0x3ffu) << 12) | ((patch) & 0xfffu))
 #define POCO_API_VERSION_MAJOR 2u
-#define POCO_API_VERSION_MINOR 0u
+#define POCO_API_VERSION_MINOR 1u
 #define POCO_API_VERSION_PATCH 0u
 #define POCO_API_VERSION \
 	POCO_MAKE_API_VERSION(POCO_API_VERSION_MAJOR, POCO_API_VERSION_MINOR, POCO_API_VERSION_PATCH)
@@ -360,7 +360,9 @@ typedef struct PocoLibrary PocoLibrary;
 /*
  * Hooks run once around each program execution, in registration order.  Poco
  * calls cleanup after a completed, failed, or cancelled run when initialization
- * reached that library.  user_data is owned by the embedding host.
+ * reached that library.  An activation in POCO_LIBRARY_SCOPE_ACTIVATION runs
+ * them once per reset cycle instead; see poco_activation_set_library_scope().
+ * user_data is owned by the embedding host.
  */
 typedef PocoStatus (*PocoLibraryInitialize)(PocoLibrary* library);
 typedef void (*PocoLibraryCleanup)(PocoLibrary* library);
@@ -416,8 +418,11 @@ typedef struct PocoModuleHost PocoModuleHost;
 /*
  * The loader supplies these services to module initialization.  get_service
  * returns an optional host-defined service whose requested ABI version must
- * match; it returns NULL when the service is unavailable.  No host-specific
- * symbols, vtables, or globals are part of this contract.
+ * match; it returns NULL when the service is unavailable.  The embedding host
+ * answers it through PocoModuleHooks.get_service, and user_data is that hook
+ * set's user_data.  The host pointer stays valid until the module's cleanup
+ * runs.  No host-specific symbols, vtables, or globals are part of this
+ * contract.
  */
 typedef void (*PocoModuleReportDiagnostic)(const PocoModuleHost* host,
 										   const PocoDiagnostic* diagnostic);
@@ -487,6 +492,15 @@ typedef struct PocoModuleHooks {
 	 * Generic PocoModuleDescriptor modules neither need nor receive it.
 	 */
 	int allow_legacy_poe;
+	/*
+	 * Optional.  Answers PocoModuleHost.get_service for generic modules loaded
+	 * under these hooks.  The loader forwards the service name and requested
+	 * ABI version untouched, with a PocoModuleHost whose user_data is this
+	 * struct's user_data; matching the version is the host's job.  NULL makes
+	 * every service request return NULL.  It is independent of on_load and
+	 * on_unload: a host may supply services without a lifecycle policy.
+	 */
+	PocoModuleGetService get_service;
 } PocoModuleHooks;
 
 /*
@@ -785,6 +799,43 @@ void poco_call_end(PocoCall* call);
  */
 PocoStatus poco_activation_set_cancel_callback(PocoActivation* activation,
 											   PocoCancelCallback callback, void* user_data);
+
+/*
+ * Set the file the error trace goes to when a run on this activation fails
+ * and the run names no trace file of its own: poco_activation_init(),
+ * poco_activation_run_main() and poco_call_invoke(), which take no run
+ * options, and poco_activation_run() when PocoRunOptions.trace_file is NULL.
+ * The trace is the text a failed PocoRunOptions.trace_file run writes.
+ *
+ * Opt-in: with none set - the default - those traces go to stdout, as they
+ * always have.  Passing NULL clears it again.  The path is copied.  Like the
+ * cancel callback it is host configuration and survives
+ * poco_activation_reset().  Returns POCO_STATUS_OUT_OF_MEMORY if the copy
+ * cannot be made, leaving the previous setting in place.
+ */
+PocoStatus poco_activation_set_trace_file(PocoActivation* activation, const char* path);
+
+/*
+ * When an activation's libraries are initialised and cleaned up.  Cleanup is
+ * what frees a script's malloc blocks and closes its files, so it bounds how
+ * long script-held state lives.
+ *
+ * POCO_LIBRARY_SCOPE_CALL, the default, cleans up every library when a
+ * top-level run or named call returns; the next one initialises them again.
+ * POCO_LIBRARY_SCOPE_ACTIVATION initialises them once, on the first run or
+ * call that needs them, and cleans up only at poco_activation_reset() or
+ * poco_activation_release(), so state a script holds survives between the
+ * host's named calls.  Nested calls never clean up in either scope.
+ *
+ * The setting survives poco_activation_reset().  An unknown scope returns
+ * POCO_STATUS_PARAMETER_RANGE.
+ */
+typedef enum PocoLibraryScope {
+	POCO_LIBRARY_SCOPE_CALL = 0,
+	POCO_LIBRARY_SCOPE_ACTIVATION = 1
+} PocoLibraryScope;
+
+PocoStatus poco_activation_set_library_scope(PocoActivation* activation, PocoLibraryScope scope);
 
 /*
  * Read a compiled function's shape without calling it, so a host can reject a

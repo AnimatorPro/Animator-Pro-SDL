@@ -1,0 +1,6 @@
+/* A cast's operand is evaluated. */
+static int g = (int)(1 / 0);
+
+main()
+{
+}

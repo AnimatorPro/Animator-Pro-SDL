@@ -24,6 +24,8 @@ function(run_debugger input label)
         message(FATAL_ERROR "${label} debugger failed (${result})\nstdout:\n${output}\nstderr:\n${error}")
     endif()
     set(combined "${output}\n${error}")
+    # Windows prints its paths with backslashes.
+    string(REPLACE "\\" "/" combined "${combined}")
     foreach(expected IN ITEMS
             "Breakpoint set at line 19"
             "Breakpoint cleared at line 19"
@@ -61,6 +63,8 @@ function(run_initial_step input label)
             "${label} initial debugger step failed (${result})\nstdout:\n${output}\nstderr:\n${error}")
     endif()
     set(combined "${output}\n${error}")
+    # Windows prints its paths with backslashes.
+    string(REPLACE "\\" "/" combined "${combined}")
     string(FIND "${combined}" "Stopped at ${source_copy}:16" stop_found)
     if(stop_found EQUAL -1)
         message(FATAL_ERROR
@@ -96,6 +100,8 @@ if(NOT relative_result EQUAL 0)
         "stdout:\n${relative_output}\nstderr:\n${relative_error}")
 endif()
 set(relative_combined "${relative_output}\n${relative_error}")
+# Windows prints its paths with backslashes.
+string(REPLACE "\\" "/" relative_combined "${relative_combined}")
 string(FIND "${relative_combined}" "Stopped at ${source_copy}:16" relative_stop_found)
 if(relative_stop_found EQUAL -1)
     message(FATAL_ERROR
@@ -119,6 +125,8 @@ if(NOT quit_result EQUAL 0)
         "quit-at-breakpoint debugger failed (${quit_result})\nstdout:\n${quit_output}\nstderr:\n${quit_error}")
 endif()
 set(quit_combined "${quit_output}\n${quit_error}")
+# Windows prints its paths with backslashes.
+string(REPLACE "\\" "/" quit_combined "${quit_combined}")
 string(FIND "${quit_combined}" "Stopped at ${source_copy}:19" quit_stop_found)
 if(quit_stop_found EQUAL -1)
     message(FATAL_ERROR

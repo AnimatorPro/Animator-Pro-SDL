@@ -1,0 +1,89 @@
+/* && and || short-circuit inside if, while, do-while and for conditions, and
+ * in the condition of the ?: operator. */
+/* check() ends the run with an out-of-bounds store when a case fails, so the
+ * CLI exits non-zero and the failing case is printed first. */
+void check(int ok, char* what)
+{
+	int trap[1];
+	int i = 1;
+
+	if (!ok) {
+		printf("FAIL: %s\n", what);
+		trap[i] = 0;
+	}
+}
+
+int calls = 0;
+int f(int v) { calls++; return v; }
+
+main()
+{
+	int buf[3];
+	int n = 3;
+	int i;
+	int hits;
+	int zero = 0;
+	int one = 1;
+	char* p = NULL;
+
+	buf[0] = 1;
+	buf[1] = 2;
+	buf[2] = 3;
+
+	if (zero && f(1)) {
+		check(0, "if: false && taken");
+	}
+	if (one || f(1)) {
+	} else {
+		check(0, "if: true || not taken");
+	}
+	if (p != NULL && *p == 'x') {
+		check(0, "if: null guard taken");
+	}
+	check(calls == 0, "if: right operand ran");
+
+	i = 0;
+	while (i < n && buf[i] > 0) {
+		i++;
+	}
+	check(i == n, "while: guarded scan");
+
+	i = 0;
+	do {
+		i++;
+	} while (i < n && buf[i] > 0);
+	check(i == n, "do-while: guarded scan");
+
+	hits = 0;
+	for (i = 0; i < n && buf[i] > 0; i++) {
+		hits++;
+	}
+	check(hits == n, "for: guarded scan");
+
+	hits = 0;
+	for (i = 0; i >= n || buf[i] != 2; i++) {
+		hits++;
+	}
+	check(hits == 1, "for: || condition");
+
+	calls = 0;
+	for (i = 0; i < 4; i++) {
+		if (i == 2 || f(i)) {
+		}
+	}
+	check(calls == 3, "for: f skipped exactly when i == 2");
+
+	calls = 0;
+	hits = zero && f(1) ? 10 : 20;
+	check(hits == 20 && calls == 0, "?: false && condition");
+	hits = one || f(1) ? 10 : 20;
+	check(hits == 10 && calls == 0, "?: true || condition");
+	hits = p != NULL && *p == 'x' ? 10 : 20;
+	check(hits == 20, "?: null guard condition");
+	i = 3;
+	hits = i < n && buf[i] > 0 ? buf[i] : -1;
+	check(hits == -1, "?: guarded index condition");
+	hits = one && f(4) ? f(5) : f(6);
+	check(hits == 5 && calls == 2, "?: && condition then one arm");
+	printf("short_circuit_in_if_while_for_and_ternary_conditions OK\n");
+}

@@ -48,7 +48,7 @@ static void no_struct_assign(Poco_cb* pcb)
  ****************************************************************************/
 SHORT po_find_local_assign(Poco_cb* pcb, Type_info* ti)
 {
-	SHORT aop;
+	SHORT aop = OP_BAD; /* what an error returns; the compile is aborted */
 
 	if (ti->comp_count == 1) {
 		switch (ti->comp[0]) {
@@ -101,7 +101,7 @@ SHORT po_find_local_assign(Poco_cb* pcb, Type_info* ti)
  ****************************************************************************/
 static SHORT find_global_assign(Poco_cb* pcb, Type_info* ti)
 {
-	SHORT aop;
+	SHORT aop = OP_BAD; /* what an error returns; the compile is aborted */
 
 	if (ti->comp_count == 1) {
 		switch (ti->comp[0]) {
@@ -256,7 +256,7 @@ bool po_check_ido_table(Poco_cb* pcb)
  ****************************************************************************/
 static SHORT find_global_use(Poco_cb* pcb, Type_info* ti)
 {
-	SHORT op;
+	SHORT op = OP_BAD; /* what an error returns; the compile is aborted */
 
 	if (ti->ido_type == IDO_POINTER) {
 		op = OP_GLO_PVAR;
@@ -306,7 +306,7 @@ ERR:
  ****************************************************************************/
 SHORT po_find_local_use(Poco_cb* pcb, Type_info* ti)
 {
-	SHORT op;
+	SHORT op = OP_BAD; /* what an error returns; the compile is aborted */
 
 	if (ti->ido_type == IDO_POINTER) {
 		op = OP_LOC_PVAR;
@@ -481,21 +481,21 @@ GOT_SCALING:
 void po_get_array(Poco_cb* pcb, Exp_frame* e)
 {
 	Type_info* ti;
-	Exp_frame iex;
+	Exp_frame* iex;
 	long el_size;
 	int op;
 	int end_type = e->ctc.comp[e->ctc.comp_count - 1];
 
-	if (!any_code(pcb, &e->left)) {
-		po_say_fatal(pcb, "bizarre circumstances for array.");
-		PO_CHECK_ABORT_VOID(pcb);
-		return;
-	}
 	if (end_type == TYPE_POINTER) {
-		/* if it's a pointer move the rval to the lval at this point... */
+		/* if it's a pointer move the rval to the lval at this point.  the
+		 * pointer need not be an lvalue itself, eg (c ? p : q)[i]. */
 		po_copy_code(pcb, &e->ecd, &e->left);
 	} else if (end_type == TYPE_ARRAY) {
-		/* do nothing */
+		if (!any_code(pcb, &e->left)) {
+			po_say_fatal(pcb, "bizarre circumstances for array.");
+			PO_CHECK_ABORT_VOID(pcb);
+			return;
+		}
 	} else {
 		po_say_fatal(pcb, "indexing non-pointer");
 		PO_CHECK_ABORT_VOID(pcb);
@@ -505,29 +505,31 @@ void po_get_array(Poco_cb* pcb, Exp_frame* e)
 	ti->comp_count -= 1;
 	po_set_ido_type(ti);
 	el_size = po_get_type_size(ti);
-	po_init_expframe(pcb, &iex);
-	po_get_expression(pcb, &iex);
-	if (po_force_num_exp(pcb, &iex.ctc) < 0) {
+	/* from the frame cache, not the machine stack: subscripts nest */
+	iex = po_new_expframe(pcb);
+	po_get_expression(pcb, iex);
+	if (po_force_num_exp(pcb, &iex->ctc) < 0) {
 		goto TRASHIT;
 	}
-	if (iex.ctc.ido_type != IDO_INT) {
-		po_coerce_numeric_exp(pcb, &iex, IDO_LONG);
+	if (iex->ctc.ido_type != IDO_INT) {
+		po_coerce_numeric_exp(pcb, iex, IDO_LONG);
 	}
 	if (!po_eat_rbracket(pcb)) {
 		goto TRASHIT;
 	}
-	po_code_elsize(pcb, &iex, el_size);
-	po_code_op(pcb, &iex.ecd, po_add_offset_ops[iex.ctc.ido_type]);
+	po_code_elsize(pcb, iex, el_size);
+	po_code_op(pcb, &iex->ecd, po_add_offset_ops[iex->ctc.ido_type]);
 	/* have computed parts of array expression common to left and right side... */
-	po_concatenate_code(pcb, &e->left, &iex.ecd); /* this is all for left side */
-	po_concatenate_code(pcb, &e->ecd, &iex.ecd);  /* Right side still needs a OP_XREF */
+	po_concatenate_code(pcb, &e->left, &iex->ecd); /* this is all for left side */
+	po_concatenate_code(pcb, &e->ecd, &iex->ecd);  /* Right side still needs a OP_XREF */
+	e->fold_failed |= iex->fold_failed; /* an index that cannot be evaluated */
 	if ((op = ref_op(pcb, ti)) < 0) {
 		goto TRASHIT;
 	}
 	po_code_op(pcb, &e->ecd, op);
 	e->left_complex = true;
 TRASHIT:
-	po_trash_expframe(pcb, &iex);
+	po_dispose_expframe(pcb, iex);
 }
 
 /*****************************************************************************

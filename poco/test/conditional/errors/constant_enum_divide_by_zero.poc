@@ -1,0 +1,6 @@
+/* An enum value C evaluates: 1 / 0 cannot be. */
+enum { E = 1 / 0 };
+
+main()
+{
+}

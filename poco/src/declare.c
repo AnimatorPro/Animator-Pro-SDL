@@ -102,6 +102,7 @@
 #include "pocotype.h"
 #include "struct.h"
 #include "code.h"
+#include "fold.h"
 #include "statemen.h"
 #include "varinit.h"
 #include "postring.h"
@@ -116,13 +117,14 @@ static Type_info* rev_type_info(Poco_cb* pcb, Type_info* old);
 /*****************************************************************************
  * parse a declarator (this routine responsible for handling stars)
  ****************************************************************************/
-static void dcl(Poco_cb* pcb, Poco_frame* pf, Type_info* ti, Symbol** name, Symbol** osym)
+static void parse_dcl(Poco_cb* pcb, Poco_frame* pf, Type_info* ti, Symbol** name, Symbol** osym)
 {
 	int ns = 0;
 
 	for (;;) /* count stars */
 	{
 		lookup_token(pcb);
+		PO_CHECK_ABORT_VOID(pcb); /* an aborted compile reads no more tokens */
 		if (pcb->t.toktype == '*') {
 			ns += 1;
 		} else {
@@ -133,6 +135,19 @@ static void dcl(Poco_cb* pcb, Poco_frame* pf, Type_info* ti, Symbol** name, Symb
 	PO_CHECK_ABORT_VOID(pcb);
 	while (ns-- > 0) {
 		po_append_type(pcb, ti, TYPE_POINTER, 0, NULL);
+	}
+}
+
+/*****************************************************************************
+ * parse a declarator, one level deeper in the declarator nesting count:
+ * declarators nest through parentheses, (dcl), and through the parameter
+ * lists of function types.
+ ****************************************************************************/
+static void dcl(Poco_cb* pcb, Poco_frame* pf, Type_info* ti, Symbol** name, Symbol** osym)
+{
+	if (po_enter_nesting(pcb, PO_NEST_DECLARATOR)) {
+		parse_dcl(pcb, pf, ti, name, osym);
+		po_leave_nesting(pcb, PO_NEST_DECLARATOR);
 	}
 }
 
@@ -177,6 +192,7 @@ static void dirdcl(Poco_cb* pcb, Poco_frame* pf, Type_info* ti, Symbol** name, S
 	if (pcb->t.toktype == TOK_LPAREN) /* ( dcl ) */
 	{
 		dcl(pcb, pf, ti, name, osym);
+		PO_CHECK_ABORT_VOID(pcb);
 		if (pcb->t.toktype == TOK_RPAREN) { /* ( dcl ) */
 			pcb->t.reuse = false;           /* for typenames: eat it if a reuse is pending. */
 		} else {
@@ -204,7 +220,9 @@ static void dirdcl(Poco_cb* pcb, Poco_frame* pf, Type_info* ti, Symbol** name, S
 	}
 
 	for (;;) {
+		PO_CHECK_ABORT_VOID(pcb);
 		lookup_token(pcb);
+		PO_CHECK_ABORT_VOID(pcb);
 		if (pcb->t.toktype == TOK_LPAREN) {
 			if (name == NULL) { /* for typenames, we just eat the prototype */
 				func_proto(pcb, pf, ti, "noname");
@@ -247,7 +265,7 @@ static void array_decl(Poco_cb* pcb, Type_info* ti)
 		pushback_token(&pcb->t);
 		po_init_expframe(pcb, &ef);
 		po_get_expression(pcb, &ef);
-		if (!ef.pure_const) {
+		if (!ef.pure_const && po_need_foldable(pcb, &ef)) {
 			po_say_fatal(pcb, "expecting constant expression for array dimension.");
 		}
 		PO_CHECK_ABORT_VOID(pcb);
@@ -303,6 +321,9 @@ static Symbol* get_param(Poco_cb* pcb, Poco_frame* pf, SHORT pcount, long* poff)
 			}
 		}
 		one_dec(pcb, pf, ti, &var);
+		if (var == NULL) {
+			return NULL; /* the compile has aborted */
+		}
 		var->symval.doff = *poff;
 		var->storage_scope = SCOPE_LOCAL;
 		*poff += po_get_param_size(pcb, var->ti->ido_type,
@@ -330,6 +351,7 @@ static void gather_params(Poco_cb* pcb, Func_frame* proto)
 		return;
 	}
 	for (;;) {
+		PO_CHECK_ABORT_VOID(pcb);
 		if (NULL == (var = get_param(pcb, pcb->rframe, proto->pcount, &poff))) {
 			goto DONE; /* only param was the word 'void', ie, no params */
 		}
@@ -460,6 +482,11 @@ static Errcode func_proto(Poco_cb* pcb, Poco_frame* pf, Type_info* ti, char* nam
 	}
 
 	if (pcb->t.toktype != TOK_RPAREN) {
+		/* a parameter list is a level of declarator nesting of its own: its
+		 * parameters' declarators are inside it */
+		if (!po_enter_nesting(pcb, PO_NEST_DECLARATOR)) {
+			return Err_syntax;
+		}
 		po_new_frame(pcb, pf->scope + 1, name, FTY_STRUCT);
 		rf = pcb->rframe;
 		rf->is_proto_frame = true;
@@ -469,6 +496,7 @@ static Errcode func_proto(Poco_cb* pcb, Poco_frame* pf, Type_info* ti, char* nam
 			po_move_sifs_to_parent(pcb);
 		}
 		po_old_frame(pcb);
+		po_leave_nesting(pcb, PO_NEST_DECLARATOR);
 	}
 
 	proto->name = po_clone_string(pcb, name);
@@ -636,6 +664,7 @@ static void one_dec(Poco_cb* pcb, Poco_frame* pf, Type_info* base_ti, Symbol** p
 	Symbol* osym;
 	bool po_is_func;
 
+	*pvar = NULL;
 	ti = po_typi_type(&tip);
 	dcl(pcb, pf, ti, &var, &osym);
 	PO_CHECK_ABORT_VOID(pcb);
@@ -774,7 +803,7 @@ void po_get_typedef(Poco_cb* pcb, Poco_frame* pf)
 		PO_CHECK_ABORT_VOID(pcb);
 		goto OUT;
 	}
-	/* one_dec() leaves 'var' untouched on any of its early exits -- an aborted
+	/* one_dec() leaves 'var' NULL on any of its early exits -- an aborted
 	 * compile (a fatal raised while the tokenizer was reading ahead, e.g. a
 	 * malformed directive on the following line) or a type it could not build.
 	 * Both must stop here rather than dereference an unset symbol. */
@@ -836,6 +865,9 @@ static void based_decs(Poco_cb* pcb, Poco_frame* pf, Type_info* base_ti)
 loop: {
 	one_dec(pcb, pf, base_ti, &var);
 	PO_CHECK_ABORT_VOID(pcb);
+	if (var == NULL) {
+		return;
+	}
 	if ((is_fu = po_is_func(var->ti)) == true) {
 		fill_in_return_type(pcb, var);
 	} else {

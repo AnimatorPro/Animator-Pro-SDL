@@ -387,7 +387,7 @@ Errcode poco_activation_reset_state(PocoActivation* activation)
 	}
 	activation->check_abort = NULL;
 	activation->check_abort_data = NULL;
-	activation->trace_file = NULL;
+	activation->trace_file = activation->host_trace_file;
 	activation->instruction_trace = NULL;
 	activation->err_line = NULL;
 	activation->enable_debug_trace = true;
@@ -438,6 +438,7 @@ void poco_activation_destroy(PocoActivation* activation)
 	} else {
 		free_libraries(activation->builtin_libraries);
 	}
+	free(activation->host_trace_file);
 	free(activation->data);
 	free(activation->stack);
 	free(activation->vm);
@@ -530,6 +531,41 @@ PocoStatus poco_activation_set_cancel_callback(PocoActivation* activation,
 	}
 	activation->cancel_callback = callback;
 	activation->cancel_user_data = callback != NULL ? user_data : NULL;
+	return POCO_STATUS_OK;
+}
+
+PocoStatus poco_activation_set_trace_file(PocoActivation* activation, const char* path)
+{
+	char* copy = NULL;
+
+	if (activation == NULL) {
+		return POCO_STATUS_NULL_REFERENCE;
+	}
+	if (path != NULL) {
+		copy = malloc(strlen(path) + 1);
+		if (copy == NULL) {
+			return POCO_STATUS_OUT_OF_MEMORY;
+		}
+		strcpy(copy, path);
+	}
+	/* A run in progress may be pointing at the old copy. */
+	if (activation->trace_file == activation->host_trace_file) {
+		activation->trace_file = copy;
+	}
+	free(activation->host_trace_file);
+	activation->host_trace_file = copy;
+	return POCO_STATUS_OK;
+}
+
+PocoStatus poco_activation_set_library_scope(PocoActivation* activation, PocoLibraryScope scope)
+{
+	if (activation == NULL) {
+		return POCO_STATUS_NULL_REFERENCE;
+	}
+	if (scope != POCO_LIBRARY_SCOPE_CALL && scope != POCO_LIBRARY_SCOPE_ACTIVATION) {
+		return POCO_STATUS_PARAMETER_RANGE;
+	}
+	activation->library_scope = scope;
 	return POCO_STATUS_OK;
 }
 
@@ -891,6 +927,8 @@ PocoStatus poco_activation_run_main(PocoActivation* activation, int argc, char**
 	Popot marshaled_argv = {NULL, NULL, NULL};
 	long error_line = 0;
 	int returns_int;
+	bool (*previous_check_abort)(void*);
+	void* previous_check_abort_data;
 
 	if (activation == NULL) {
 		return POCO_STATUS_NULL_REFERENCE;
@@ -913,7 +951,12 @@ PocoStatus poco_activation_run_main(PocoActivation* activation, int argc, char**
 		po_clear_fault(activation);
 		activation->err_line = &error_line;
 		activation->needs_reset = 1;
+		/* The installed cancel callback is asked while main runs, as
+		 * poco_activation_run and poco_call do. */
+		po_activation_push_cancel_hook(activation, &previous_check_abort,
+									   &previous_check_abort_data);
 		status = (PocoStatus)po_activation_run_entry_values(activation, "main", NULL, 0, &result);
+		po_activation_pop_cancel_hook(activation, previous_check_abort, previous_check_abort_data);
 	} else {
 		parameter = main_frame->parameters;
 		if (main_frame->pcount != 2 || parameter == NULL ||
@@ -936,8 +979,11 @@ PocoStatus poco_activation_run_main(PocoActivation* activation, int argc, char**
 		po_clear_fault(activation);
 		activation->err_line = &error_line;
 		activation->needs_reset = 1;
+		po_activation_push_cancel_hook(activation, &previous_check_abort,
+									   &previous_check_abort_data);
 		status =
 			(PocoStatus)po_activation_run_entry_values(activation, "main", arguments, 2, &result);
+		po_activation_pop_cancel_hook(activation, previous_check_abort, previous_check_abort_data);
 	}
 	activation->err_line = NULL;
 	poco_activation_release_main_argv(activation);
@@ -989,7 +1035,9 @@ PocoStatus poco_activation_run(PocoActivation* activation, const PocoRunOptions*
 		activation->check_abort = po_activation_cancel_requested;
 		activation->check_abort_data = activation;
 	}
-	activation->trace_file = options != NULL ? options->trace_file : NULL;
+	activation->trace_file = options != NULL && options->trace_file != NULL
+								 ? options->trace_file
+								 : activation->host_trace_file;
 	activation->instruction_trace = options != NULL ? options->instruction_trace : NULL;
 	po_clear_fault(activation);
 	activation->err_line = &error_line;
@@ -1165,7 +1213,9 @@ Errcode po_activation_run_entry(PocoActivation* activation, const char* entry)
 		}
 	}
 	err = run_file(activation, entry);
-	po_activation_cleanup_libs(activation);
+	if (activation->library_scope == POCO_LIBRARY_SCOPE_CALL) {
+		po_activation_cleanup_libs(activation);
+	}
 	poco_pop_active_vm(previous_vm);
 	return (err);
 }
@@ -1185,7 +1235,9 @@ Errcode po_activation_run_entry_values(PocoActivation* activation, const char* e
 		}
 	}
 	err = run_file_values(activation, entry, values, value_count, result);
-	if (top_level) {
+	/* An activation-scoped library set outlives the call; reset or destroy
+	 * cleans it up. */
+	if (top_level && activation->library_scope == POCO_LIBRARY_SCOPE_CALL) {
 		po_activation_cleanup_libs(activation);
 	}
 	poco_pop_active_vm(previous_vm);

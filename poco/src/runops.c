@@ -320,11 +320,20 @@ typedef enum {
 	PO_STEP_ERR_FFI
 } PoStep;
 
+/*
+ * The handlers are forced inline into the dispatch loop.  Not in an
+ * unoptimised build: there each inlined copy keeps its own locals, hundreds
+ * of them in one frame (some 280 KB under AddressSanitizer), and the
+ * compiler folds constants by running this loop from deep inside the parser.
+ */
 #if defined(_MSC_VER)
 #define PO_STEP_HANDLER static __forceinline PoStep
 #define PO_UNREACHABLE() __assume(0)
-#else
+#elif defined(__OPTIMIZE__)
 #define PO_STEP_HANDLER static inline __attribute__((always_inline)) PoStep
+#define PO_UNREACHABLE() __builtin_unreachable()
+#else
+#define PO_STEP_HANDLER static PoStep
 #define PO_UNREACHABLE() __builtin_unreachable()
 #endif
 
@@ -1089,6 +1098,11 @@ PO_STEP_HANDLER po_step_arith(PoRunState* st, int op)
 				st->err = Err_zero_divide;
 				return PO_STEP_TRAP;
 			}
+			if (st->acc->ret.inty == -1) {
+				/* INT_MIN / -1 traps on x86: negate, wrapping */
+				st->stack->inty = (int)(0u - (unsigned int)st->stack->inty);
+				return PO_STEP_NEXT;
+			}
 			st->stack->inty /= st->acc->ret.inty;
 			return PO_STEP_NEXT;
 		case OP_LDIV:
@@ -1097,6 +1111,10 @@ PO_STEP_HANDLER po_step_arith(PoRunState* st, int op)
 			if (st->acc->ret.l == 0) {
 				st->err = Err_zero_divide;
 				return PO_STEP_TRAP;
+			}
+			if (st->acc->ret.l == -1) {
+				st->stack->l = (long)(0ul - (unsigned long)st->stack->l);
+				return PO_STEP_NEXT;
 			}
 			st->stack->l /= st->acc->ret.l;
 			return PO_STEP_NEXT;
@@ -1129,11 +1147,28 @@ PO_STEP_HANDLER po_step_arith(PoRunState* st, int op)
 		case OP_IMOD:
 			st->acc->ret.inty = st->stack->inty;
 			st->stack = OPTR(st->stack, sizeof(st->stack->inty));
+			/* x % 0 traps on x86 and is x on arm64: refuse it as / does */
+			if (st->acc->ret.inty == 0) {
+				st->err = Err_zero_divide;
+				return PO_STEP_TRAP;
+			}
+			if (st->acc->ret.inty == -1) {
+				st->stack->inty = 0; /* INT_MIN % -1 traps on x86 */
+				return PO_STEP_NEXT;
+			}
 			st->stack->inty %= st->acc->ret.inty;
 			return PO_STEP_NEXT;
 		case OP_LMOD:
 			st->acc->ret.l = st->stack->l;
 			st->stack = OPTR(st->stack, sizeof(st->stack->l));
+			if (st->acc->ret.l == 0) {
+				st->err = Err_zero_divide;
+				return PO_STEP_TRAP;
+			}
+			if (st->acc->ret.l == -1) {
+				st->stack->l = 0;
+				return PO_STEP_NEXT;
+			}
 			st->stack->l %= st->acc->ret.l;
 			return PO_STEP_NEXT;
 	}
@@ -1351,12 +1386,14 @@ PO_STEP_HANDLER po_step_bitwise(PoRunState* st, int op)
 		case OP_ILSHIFT:
 			st->acc->ret.inty = st->stack->inty;
 			st->stack = OPTR(st->stack, sizeof(st->stack->inty));
-			st->stack->inty <<= st->acc->ret.inty;
+			/* shifted as unsigned: the bits a C compiler gives, without the
+			 * undefined behaviour of shifting into or out of the sign bit */
+			st->stack->inty = (int)((unsigned int)st->stack->inty << st->acc->ret.inty);
 			return PO_STEP_NEXT;
 		case OP_LLSHIFT:
 			st->acc->ret.l = st->stack->l;
 			st->stack = OPTR(st->stack, sizeof(st->stack->l));
-			st->stack->l <<= st->acc->ret.l;
+			st->stack->l = (long)((unsigned long)st->stack->l << st->acc->ret.l);
 			return PO_STEP_NEXT;
 
 			/*----------------------------------------------------------------------------
@@ -1566,8 +1603,11 @@ PO_STEP_HANDLER po_step_ptr_math(PoRunState* st, int op)
 			st->acc->ret.ppt.pt = st->stack->ppt.pt;
 			st->stack = OPTR(st->stack, sizeof(st->stack->ppt));
 			st->acc->ret.l = (char*)st->stack->ppt.pt - (char*)st->acc->ret.ppt.pt;
-			st->stack = OPTR(st->stack, sizeof(st->stack->ppt) - sizeof(long));
-			st->stack->l = st->acc->ret.l / st->ip->inty; /* scale result */
+			/* The compiler types the difference as int: leave an int on the
+			 * stack, not a long, or a following pointer add reads it from the
+			 * wrong slot. */
+			st->stack = OPTR(st->stack, sizeof(st->stack->ppt) - sizeof(st->stack->inty));
+			st->stack->inty = (int)(st->acc->ret.l / st->ip->inty); /* scale result */
 			st->ip = OPTR(st->ip, sizeof(st->ip->inty));
 			return PO_STEP_NEXT;
 	}
@@ -2571,7 +2611,11 @@ DEBUG_TRACE:
 			if (state.outside_vm_region) {
 				strcpy(buf, "Poco script pointer outside VM memory (untrusted-pointer check)");
 			} else {
-				get_errtext(err, buf);
+				po_fault_errtext(err,
+								 !script_access_refused && p->builtin_error != Success
+									 ? state.ip->func
+									 : NULL,
+								 buf);
 			}
 			fprintf(tfile, "%s ", buf);
 			po_print_trace(p, tfile, state.stack, state.base, state.globals, state.ip,

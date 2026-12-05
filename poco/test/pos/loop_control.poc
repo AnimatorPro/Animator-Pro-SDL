@@ -1,0 +1,187 @@
+/* break and continue in every loop kind follow C: continue in a for runs
+ * the increment, continue in a do-while runs the test, break leaves only
+ * the innermost loop or switch.  Every loop is bounded by a guard so a
+ * regression fails instead of hanging. */
+
+int failures = 0;
+
+void check(char *what, int got, int want)
+{
+	if (got != want) {
+		printf("FAIL %s: got %d, want %d\n", what, got, want);
+		failures = failures + 1;
+	}
+}
+
+main()
+{
+	int i, j, n, sum, guard, k;
+
+	/* continue in a for runs the increment */
+	n = 0; sum = 0; guard = 0;
+	for (i = 0; i < 5; i++) {
+		if (++guard > 100) break;
+		if (i == 2) continue;
+		n++;
+		sum += i;
+	}
+	check("for continue: i", i, 5);
+	check("for continue: n", n, 4);
+	check("for continue: sum", sum, 8);
+	check("for continue: guard", guard, 5);
+
+	/* continue in a for with a comma increment runs all of it */
+	n = 0; guard = 0;
+	for (i = 0, j = 10; i < 5; i++, j--) {
+		if (++guard > 100) break;
+		if (i & 1) continue;
+		n++;
+	}
+	check("comma continue: i", i, 5);
+	check("comma continue: j", j, 5);
+	check("comma continue: n", n, 3);
+
+	/* continue with a complex increment expression */
+	n = 0; guard = 0; k = 0;
+	for (i = 1; i < 100; i = i * 2 + (k++ < 100)) {
+		if (++guard > 100) break;
+		if (i == 3 || i == 7) continue;
+		n += i;
+	}
+	check("complex continue: i", i, 127);
+	check("complex continue: k", k, 6);
+	check("complex continue: n", n, 1 + 15 + 31 + 63);
+
+	/* continue in a for with no test and no increment */
+	n = 0; i = 0;
+	for (;;) {
+		i++;
+		if (i > 6) break;
+		if (i % 2) continue;
+		n++;
+	}
+	check("bare for continue: i", i, 7);
+	check("bare for continue: n", n, 3);
+
+	/* continue in a while re-tests the condition */
+	n = 0; i = 0; guard = 0;
+	while (i < 5) {
+		if (++guard > 100) break;
+		i++;
+		if (i == 3) continue;
+		n++;
+	}
+	check("while continue: i", i, 5);
+	check("while continue: n", n, 4);
+
+	/* continue in a do-while jumps to the test, not the top of the body */
+	n = 0; i = 0; guard = 0;
+	do {
+		if (++guard > 100) break;
+		i++;
+		if (i == 2) continue;
+		n++;
+	} while (i < 4);
+	check("do continue: i", i, 4);
+	check("do continue: n", n, 3);
+	check("do continue: guard", guard, 4);
+
+	/* a continue whose test is false ends a do-while */
+	n = 0; guard = 0;
+	do {
+		if (++guard > 100) break;
+		n++;
+		continue;
+	} while (0);
+	check("do continue false test: n", n, 1);
+	check("do continue false test: guard", guard, 1);
+
+	/* nested loops: continue and break apply to the innermost loop */
+	n = 0; guard = 0; k = 0;
+	for (i = 0; i < 4; i++) {
+		if (++k > 100) break;
+		for (j = 0; j < 4; j++) {
+			if (++guard > 1000) break;
+			if (j == 1) continue;
+			if (j == 3) break;
+			n++;
+		}
+		if (i == 1) continue;
+		n += 100;
+	}
+	check("nested for: n", n, 4 * 2 + 3 * 100);
+	check("nested for: guard", guard, 16);
+	check("nested for: outer passes", k, 4);
+
+	/* continue inside a switch inside a for continues the for */
+	n = 0; guard = 0;
+	for (i = 0; i < 6; i++) {
+		if (++guard > 100) break;
+		switch (i) {
+			case 1:
+			case 4:
+				continue;
+			case 5:
+				break;
+			default:
+				n += 10;
+				break;
+		}
+		n++;
+	}
+	check("switch in for: i", i, 6);
+	check("switch in for: n", n, 3 * 10 + 4);
+
+	/* continue in a while nested in a do-while nested in a for */
+	n = 0; guard = 0; sum = 0;
+	for (i = 0; i < 3; i++) {
+		if (++sum > 100) break;
+		j = 0;
+		do {
+			if (++guard > 1000) break;
+			k = 0;
+			while (k < 3) {
+				if (++guard > 1000) break;
+				k++;
+				if (k == 2) continue;
+				n++;
+			}
+			j++;
+			if (j == 1) continue;
+			n += 1000;
+		} while (j < 2);
+		if (i == 0) continue;
+		n += 100000;
+	}
+	check("three kinds nested: n", n, 3 * (2 * 2 + 1000) + 2 * 100000);
+	check("three kinds nested: guard", guard, 24);
+	check("three kinds nested: outer passes", sum, 3);
+
+	/* break in each loop kind */
+	for (i = 0; i < 10; i++)
+		if (i == 3) break;
+	check("for break", i, 3);
+	i = 0;
+	while (1) {
+		if (++i == 4) break;
+	}
+	check("while break", i, 4);
+	i = 0;
+	do {
+		if (++i == 5) break;
+	} while (i < 100);
+	check("do break", i, 5);
+	n = 0;
+	for (i = 0; i < 3; i++) {
+		switch (i) {
+			case 1:
+				break;
+			default:
+				n++;
+		}
+	}
+	check("switch break leaves the switch only", n, 2);
+
+	if (failures == 0)
+		printf("loop_control: all passed\n");
+}

@@ -109,12 +109,14 @@
 #include "ppeval.h"
 #include "stdtypes.h"
 #include <ctype.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <unistd.h>
 #ifdef _WIN32
-#include <windows.h>
+#include <direct.h> /* getcwd */
+#include "poco_windows.h"
 #else
+#include <unistd.h>
 #include <limits.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -204,6 +206,10 @@ void pp_say_fatal(Poco_cb* pcb, const char* fmt, ...)
 	char sbuf[512];
 	va_list args;
 
+	if (pcb->compile_aborted) {
+		return; /* only the first error is reported (po_say_fatal) */
+	}
+
 	va_start(args, fmt);
 	vsprintf(sbuf, fmt, args);
 	va_end(args);
@@ -211,7 +217,7 @@ void pp_say_fatal(Poco_cb* pcb, const char* fmt, ...)
 	if (pcb->t.file_stack != NULL) {
 		pcb->error_line_number = pcb->t.file_stack->line_count;
 	}
-	po_say_fatal(pcb, sbuf);
+	po_say_fatal(pcb, "%s", sbuf);
 }
 
 /*****************************************************************************
@@ -1791,7 +1797,10 @@ static void feed_preproc(Poco_cb* pcb, char* line, char* word_buf)
 			con->next = pcb->t.ifdef_stack;
 			pcb->t.ifdef_stack = con;
 
-			if (0 == (con->state = pp_if(pcb, line, word_buf))) {
+			/* inside a skipped group the expression is not evaluated, as
+			 * in C: the group is false, and so is everything in it */
+			if (pcb->t.out_of_it > 0 || 0 == (con->state = pp_if(pcb, line, word_buf))) {
+				con->state = false;
 				pcb->t.out_of_it++;
 			}
 		}
@@ -1811,11 +1820,14 @@ static void feed_preproc(Poco_cb* pcb, char* line, char* word_buf)
 					con->state = false;
 					con->else_state = PP_DONE_ELIF;
 					++pcb->t.out_of_it;
-				} else {
+				} else if (pcb->t.out_of_it == 1) {
+					/* the group's own false branch is all that is skipped:
+					 * C evaluates this #elif */
 					if (0 != (con->state = pp_if(pcb, line, word_buf))) {
 						--pcb->t.out_of_it;
 					}
 				}
+				/* else an enclosing group is skipped: not evaluated */
 			} else if (con->else_state == PP_DONE_ELSE) {
 				pp_say_fatal(pcb, elif_after_else);
 			}

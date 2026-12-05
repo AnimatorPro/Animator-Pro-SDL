@@ -19,12 +19,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
-#include <unistd.h>
 
 #ifdef _WIN32
-#include <windows.h>
+#include <direct.h> /* getcwd */
+#include "poco_windows.h"
 #else
 #include <dlfcn.h>
+#include <unistd.h>
 #include <limits.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -347,8 +348,17 @@ void format_poco_lib_error(Errcode err, const char* libname, const char* lib_pat
 	}
 }
 
+/* The PocoModuleHost handed to a generic module, plus the embedding host's
+ * service hook it forwards to.  host must stay the first member: the loader's
+ * get_service recovers this struct from the host pointer it gave out. */
+typedef struct PocoModuleServiceHost {
+	PocoModuleHost host;
+	PocoModuleGetService get_service;
+} PocoModuleServiceHost;
+
 struct PocoModule {
 	const PocoModuleDescriptor* descriptor;
+	PocoModuleServiceHost service_host;
 	PocoLibrary library;
 	Poco_lib legacy_library;
 	Lib_proto* prototypes;
@@ -488,18 +498,13 @@ static const void* poco_generic_module_get_service(const PocoModuleHost* host,
 												   const char* service_name,
 												   uint32_t service_abi_version)
 {
-	(void)host;
-	(void)service_name;
-	(void)service_abi_version;
-	return NULL;
-}
+	const PocoModuleServiceHost* service_host = (const PocoModuleServiceHost*)host;
 
-static const PocoModuleHost poco_generic_module_host = {
-	POCO_MODULE_HOST_ABI_VERSION,
-	NULL,
-	poco_generic_module_report_diagnostic,
-	poco_generic_module_get_service,
-};
+	if (service_host == NULL || service_host->get_service == NULL) {
+		return NULL;
+	}
+	return service_host->get_service(host, service_name, service_abi_version);
+}
 
 static Errcode poco_generic_library_initialize(Poco_lib* legacy_library)
 {
@@ -546,7 +551,9 @@ static void poco_free_generic_module(PocoModule* module, bool call_cleanup)
 
 static Errcode poco_load_generic_module(Poco_lib** out_library, void* handle, const char* name,
 										const char* id_string, bool verbose,
-										const PocoModuleHooks* hooks, const PocoModuleInfo* info)
+										const PocoModuleHooks* hooks,
+										const PocoModuleHooks* service_hooks,
+										const PocoModuleInfo* info)
 {
 	PocoModuleEntryPoint get_descriptor;
 	const PocoModuleDescriptor* descriptor;
@@ -595,6 +602,11 @@ static Errcode poco_load_generic_module(Poco_lib** out_library, void* handle, co
 		return Err_no_memory;
 	}
 	module->descriptor = descriptor;
+	module->service_host.host.abi_version = POCO_MODULE_HOST_ABI_VERSION;
+	module->service_host.host.user_data = service_hooks->user_data;
+	module->service_host.host.report_diagnostic = poco_generic_module_report_diagnostic;
+	module->service_host.host.get_service = poco_generic_module_get_service;
+	module->service_host.get_service = service_hooks->get_service;
 	module->library = *descriptor->library;
 	module->prototypes = calloc(module->library.binding_count, sizeof(*module->prototypes));
 	if (module->prototypes == NULL) {
@@ -616,7 +628,7 @@ static Errcode poco_load_generic_module(Poco_lib** out_library, void* handle, co
 
 	if (descriptor->initialize != NULL) {
 		module_initialize_called = true;
-		init_status = descriptor->initialize(&poco_generic_module_host, &module->module_data);
+		init_status = descriptor->initialize(&module->service_host.host, &module->module_data);
 		if (init_status != POCO_STATUS_OK) {
 			poco_free_generic_module(module, true);
 			return (Errcode)init_status;
@@ -712,8 +724,10 @@ Errcode pj_load_pocorex(Poco_lib** lib, const char* script_path, char* name, cha
 	 * new entry point is never interpreted as a legacy module if descriptor
 	 * validation fails: that makes the migration boundary deterministic. */
 	if (poco_dlsym(handle, POCO_MODULE_ENTRY_POINT) != NULL) {
+		/* Services come from the caller's hooks even when no lifecycle hook
+		 * ran, so loaded_hooks (lifecycle only) is not enough here. */
 		err = poco_load_generic_module(lib, handle, name, id_string, verbose, &loaded_hooks,
-									   &module_info);
+									   hooks, &module_info);
 		if (err < Success) {
 			goto error;
 		}

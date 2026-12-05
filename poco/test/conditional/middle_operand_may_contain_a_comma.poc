@@ -1,0 +1,39 @@
+/* The middle operand of ?: is a full expression, so it may contain a comma
+ * operator without parentheses; the last operand may not. */
+/* check() ends the run with an out-of-bounds store when a case fails, so the
+ * CLI exits non-zero and the failing case is printed first. */
+void check(int ok, char* what)
+{
+	int trap[1];
+	int i = 1;
+
+	if (!ok) {
+		printf("FAIL: %s\n", what);
+		trap[i] = 0;
+	}
+}
+
+int args(int a, int b) { return a * 10 + b; }
+
+main()
+{
+	int n = 0;
+	int r;
+	int one = 1;
+	int zero = 0;
+
+	r = one ? n++, n + 5 : 6;
+	check(r == 6 && n == 1, "true: comma in the middle runs both");
+	r = zero ? n++, n + 5 : 6;
+	check(r == 6 && n == 1, "false: comma in the middle skipped");
+	r = 1 ? n++, 50 : 60;
+	check(r == 50 && n == 2, "constant true: comma in the middle");
+	r = 0 ? n++, 50 : 60;
+	check(r == 60 && n == 2, "constant false: comma in the middle skipped");
+	/* in an argument list the last operand ends at the comma */
+	r = args(zero ? 1 : 2, 3);
+	check(r == 23, "conditional as an argument");
+	r = args(one ? n, 4 : 5, 6);
+	check(r == 46, "comma in the middle of an argument");
+	printf("conditional_middle_operand_may_contain_a_comma OK\n");
+}

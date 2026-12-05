@@ -1,0 +1,45 @@
+/* Arithmetic arms of ?: are brought to a common type by the usual arithmetic
+ * conversions, whichever arm is selected; char and short arms promote to
+ * int. */
+/* check() ends the run with an out-of-bounds store when a case fails, so the
+ * CLI exits non-zero and the failing case is printed first. */
+void check(int ok, char* what)
+{
+	int trap[1];
+	int i = 1;
+
+	if (!ok) {
+		printf("FAIL: %s\n", what);
+		trap[i] = 0;
+	}
+}
+
+main()
+{
+	int one = 1;
+	int zero = 0;
+	int i = 3;
+	long l = 70000L;
+	double d = 2.5;
+	char c = 'a';
+	short s = 5;
+	double rd;
+
+	rd = (one ? i : d) / 2;
+	check(rd == 1.5, "int ? double is double (int selected)");
+	rd = (zero ? d : i) / 2;
+	check(rd == 1.5, "double : int is double (int selected)");
+	rd = (zero ? i : d);
+	check(rd == 2.5, "int ? double selects the double");
+	check(sizeof(one ? i : d) == sizeof(double), "sizeof int ? double");
+	check(sizeof(one ? i : l) == sizeof(long), "sizeof int ? long");
+	check(sizeof(one ? l : d) == sizeof(double), "sizeof long ? double");
+	check(sizeof(one ? c : c) == sizeof(int), "char ? char promotes to int");
+	check(sizeof(one ? c : s) == sizeof(int), "char ? short promotes to int");
+	check((one ? l : i) == 70000L, "long arm value");
+	check((zero ? l : i) == 3L, "int converted to long");
+	check((one ? c : s) == 'a', "char arm value");
+	check((one ? 1 : 2.5) == 1.0, "constant int ? double");
+	check((one ? 7 : 2.5) / 2 == 3.5, "constant int arm converted to double");
+	printf("conditional_arithmetic_arms_use_the_usual_conversions OK\n");
+}

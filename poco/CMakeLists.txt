@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16 FATAL_ERROR)
 
-project(Poco VERSION 2.0.0 LANGUAGES C)
+project(Poco VERSION 2.1.0 LANGUAGES C)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -59,6 +59,13 @@ option(POCO_STRING_EXPERIMENT "Compile the experimental Poco String type" OFF)
 # inherited property before creating Poco targets so standalone and embedded
 # builds see the same headers.
 set_property(DIRECTORY PROPERTY INCLUDE_DIRECTORIES "")
+
+# Poco is C99, but MSVC has no C99 mode: C_STANDARD 99 gives it no /std flag
+# at all, and its default dialect rejects _Static_assert.  C11 is the nearest
+# mode it has.  (clang-cl takes C99 as asked.)
+if(CMAKE_C_COMPILER_ID STREQUAL "MSVC")
+    add_compile_options($<$<COMPILE_LANGUAGE:C>:/std:c11>)
+endif()
 
 # Poco owns every target it needs.  The dependencies use Poco-private names
 # and are never installed or exported to embedding projects.
@@ -158,9 +165,6 @@ set_target_properties(poco_core PROPERTIES
     EXPORT_NAME poco
     C_STANDARD 99
     C_STANDARD_REQUIRED YES
-    # Poco's retained hashmap integration uses GNU typeof() macros.  Keep
-    # that compatibility local to this target instead of setting a directory
-    # or parent-wide C standard.
     C_EXTENSIONS YES
     # Keep the static archive linkable into shared hosts (frameworks, plugins).
     POSITION_INDEPENDENT_CODE ON
@@ -189,6 +193,10 @@ target_link_libraries(poco_core PRIVATE
 )
 if(CMAKE_DL_LIBS)
     target_link_libraries(poco_core PRIVATE "${CMAKE_DL_LIBS}")
+endif()
+# mathlib.c's builtins live in libm, which glibc keeps apart from libc.
+if(UNIX AND NOT APPLE)
+    target_link_libraries(poco_core PRIVATE m)
 endif()
 if(CMAKE_BUILD_TYPE MATCHES "^[Dd]ebug$")
     target_compile_definitions(poco_core PRIVATE DEVELOPMENT=1 DEBUG=1)

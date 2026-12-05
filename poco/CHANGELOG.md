@@ -742,3 +742,47 @@ Changes made in each Poco version...
                       deleted.
                     > libpoco itself is unversioned; the public API is
                       POCO_API_VERSION 2.0.0.
+
+    192  12/01/26   > The ?: conditional operator, with C's grammar,
+                      precedence and typing: the condition is tested by C
+                      truth, exactly one arm is evaluated, and a constant
+                      condition selects its arm at compile time, so ?: works
+                      in static initializers, enum values and case labels.
+                      #if expressions accept ?: too.
+                    > && and || short-circuit, and their result is int 0 or 1.
+                    > Folded integer constants keep every bit: an enum value
+                      of 300 was 44, and 256 && 1 was 0.
+                    > A pointer that is not itself an lvalue can be indexed,
+                      eg (c ? p : q)[i].
+                    > POCO_API_VERSION is 2.1.0, and the CMake package version
+                      (project(Poco VERSION), PocoConfigVersion.cmake) follows
+                      it.
+                    > A call to a variadic Poco function pops exactly what it
+                      pushed: each variadic argument counted the size of the
+                      argument before it, so v(1, 2, 3.0) left stack behind.
+                    > A constant operand C never evaluates may be one that
+                      cannot be evaluated: int g = 0 ? 1 / 0 : 2;, 0 && 1 / 0
+                      and 1 || 1 / 0 compile.  An evaluated one is still an
+                      error where a constant is required, and in other code
+                      runs as written (a run-time divide by zero).
+                    > x % 0 stops with "Attempt to divide by zero", as x / 0
+                      does; it trapped the host on x86 and gave x on arm64.
+                      INT_MIN / -1 and INT_MIN % -1 (and the long forms) give
+                      the wrapped quotient and 0 instead of trapping on x86.
+                    > #if 1 / 0 and #if 1 % 0 are an error (they were 0),
+                      except in an operand C never evaluates.
+                    > Arithmetic operators give C's result types: char and
+                      short operands are promoted to int (sizeof(c + c) is
+                      sizeof(int), and int + char is no longer a char), the
+                      usual arithmetic conversions pick the wider operand's
+                      type, a shift has its promoted left operand's type (an
+                      int shifted by a long count stays an int), and -c, ~c
+                      and +c are ints, as are !c, c && d and c || d.  Values
+                      were already computed as ints.
+                    > Constructs nested inside one another have a combined
+                      limit (PO_MAX_NESTING_COST), so that every construct at
+                      its own limit at once is refused rather than
+                      overflowing a 512 KB thread stack: it needed about 1.1
+                      MB under AddressSanitizer and 490 KB at -O3.  The ?:
+                      helpers are no longer inlined into the ?: recursion
+                      (a ?: chain at its limit took 212 KB at -O2, now 24 KB).

@@ -2,6 +2,11 @@ cmake_minimum_required(VERSION 3.16 FATAL_ERROR)
 
 find_package(Threads REQUIRED)
 
+# Windows has no <pthread.h>; the threaded tests get a small Win32 one.
+if(WIN32)
+    include_directories("${CMAKE_CURRENT_SOURCE_DIR}/win32_pthread")
+endif()
+
 # Nothing in this suite may read the consumer's source tree.  Animator
 # compatibility audits live in src/ani_poco, where the Animator source is.
 
@@ -114,12 +119,84 @@ add_poco_pos_test(fnsplit_roundtrip "pos/fnsplit_roundtrip.poc")
 add_poco_pos_test(for_nested "pos/for_nested.poc")
 add_poco_pos_test(if_nested "pos/if_nested.poc")
 add_poco_pos_test(lone_semicolons "pos/lone_semicolons.poc")
+# break and continue follow C in every loop kind.  The output is checked
+# exactly: the shared positive pattern also matches "hi" in a failure line.
+add_poco_pos_test(loop_control "pos/loop_control.poc")
+set_tests_properties(poco_pos_loop_control PROPERTIES
+    PASS_REGULAR_EXPRESSION "loop_control: all passed"
+    FAIL_REGULAR_EXPRESSION "FAIL "
+)
+add_poco_pos_test(inline_comment "pos/inline_comment.poc")
+set_tests_properties(poco_pos_inline_comment PROPERTIES
+    PASS_REGULAR_EXPRESSION "inline_comment: all passed"
+    FAIL_REGULAR_EXPRESSION "FAIL "
+)
+# CRLF sources: a backslash before CRLF continues the line, and comments in a
+# continued #define stay comments (Animator's errcodes.h has both).
+add_test(
+    NAME poco_pp_line_endings
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPOCO_EXECUTABLE=$<TARGET_FILE:poco_cli>"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/pp_line_endings"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/pp_line_endings/verify-pp-line-endings.cmake"
+)
+set_tests_properties(poco_pp_line_endings PROPERTIES TIMEOUT 20)
+# The nesting limits refuse runaway nesting and accept everything up to the
+# limits, also under ASan with detect_stack_use_after_return (harmless
+# elsewhere).  See nesting/verify-nesting.cmake.
+foreach(_mode accept reject)
+    foreach(_uar "" _asan_uar)
+        set(_name "poco_nesting_${_mode}${_uar}")
+        add_test(
+            NAME ${_name}
+            COMMAND "${CMAKE_COMMAND}"
+                "-DPOCO_EXECUTABLE=$<TARGET_FILE:poco_cli>"
+                "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/nesting${_uar}"
+                "-DMODE=${_mode}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/nesting/verify-nesting.cmake"
+        )
+        set_tests_properties(${_name} PROPERTIES TIMEOUT 20)
+        if(_mode STREQUAL "reject")
+            set_tests_properties(${_name} PROPERTIES
+                PASS_REGULAR_EXPRESSION "stack overflow \\(statements too deeply nested\\)")
+        endif()
+        if(_uar)
+            set_tests_properties(${_name} PROPERTIES
+                ENVIRONMENT "ASAN_OPTIONS=detect_stack_use_after_return=1")
+        endif()
+    endforeach()
+endforeach()
+# Every recursive construct has an explicit depth limit (PO_MAX_*_NESTING in
+# poco_limits.h), the same in every build: scripts nested to a limit compile,
+# one level more is refused naming the construct, the refusal is an error and
+# not a crash, and a compile at every limit fits a 512 KB thread stack, as does
+# the deepest nesting of all of them together that the combined limit allows.
+add_executable(poco_nesting_limits nesting/nesting_limits.c)
+target_include_directories(poco_nesting_limits PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src")
+target_link_libraries(poco_nesting_limits PRIVATE Poco::poco Threads::Threads)
+foreach(_case
+        "declarator-parens=poco_nested_declarator_parens_report_an_error_not_a_crash"
+        "struct-definitions=poco_nested_struct_definitions_report_an_error_not_a_crash"
+        "memory-safe=poco_deep_nesting_below_the_limits_is_memory_safe"
+        "same-in-every-build=poco_nesting_limits_are_the_same_in_every_build"
+        "five-parens=poco_five_nested_parens_compile_in_an_optimised_build"
+        "stack-512k=poco_nesting_at_every_limit_fits_a_512k_thread_stack"
+        "combined-stack-512k=poco_combined_nesting_fits_a_512k_thread_stack"
+        "reports-construct=poco_nesting_over_the_limit_reports_the_construct")
+    string(REPLACE "=" ";" _case "${_case}")
+    list(GET _case 0 _limits_mode)
+    list(GET _case 1 _limits_test)
+    add_test(NAME ${_limits_test} COMMAND $<TARGET_FILE:poco_nesting_limits> ${_limits_mode})
+    set_tests_properties(${_limits_test} PROPERTIES TIMEOUT 60)
+endforeach()
 add_poco_pos_test(pointer_return "pos/pointer_return.poc")
 add_poco_pos_test(sprintf_variadic "pos/sprintf_variadic.poc")
 add_poco_pos_test(struct_nested "pos/struct_nested.poc")
 add_poco_pos_test(struct_semicolons "pos/struct_semicolons.poc")
 add_poco_pos_test(struct_union_enum "pos/struct_union_enum.poc")
 add_poco_pos_test(token_long_idents "pos/token_long_idents.poc")
+add_poco_pos_test(crlf_line_splice "pos/crlf_line_splice.poc")
+add_poco_pos_test(ptrdiff_index "pos/ptrdiff_index.poc")
 
 
 ###############################################################################
@@ -858,6 +935,22 @@ target_link_libraries(poco_runtime_error_report PRIVATE Poco::poco)
 add_test(NAME poco_runtime_error_report COMMAND $<TARGET_FILE:poco_runtime_error_report>)
 set_tests_properties(poco_runtime_error_report PROPERTIES TIMEOUT 10)
 
+# The compiler's arena and struct caches hand out blocks aligned for any of
+# Poco's types, and freeing one reads its own tag.
+add_executable(poco_arena_alignment arena_alignment/arena_alignment.c)
+target_include_directories(poco_arena_alignment PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src")
+target_link_libraries(poco_arena_alignment PRIVATE Poco::poco poco_ffi)
+add_test(NAME poco_arena_alignment COMMAND $<TARGET_FILE:poco_arena_alignment>)
+set_tests_properties(poco_arena_alignment PROPERTIES TIMEOUT 10)
+
+# An error a library routine detects is named from the table of the library
+# that detected it: Poco's standard library's codes from Poco's, a host
+# routine's from the host's get_errtext.
+add_executable(poco_library_error_domain library_error_domain/library_error_domain.c)
+target_link_libraries(poco_library_error_domain PRIVATE Poco::poco)
+add_test(NAME poco_library_error_domain COMMAND $<TARGET_FILE:poco_library_error_domain>)
+set_tests_properties(poco_library_error_domain PROPERTIES TIMEOUT 10)
+
 # A '#pragma poco native' declaration compiles to a native frame with no
 # address, so a program can be built without the host that provides the
 # function and resolved by name -- or refused -- when it is loaded.
@@ -1085,6 +1178,151 @@ set_target_properties(poco_call_builder PROPERTIES
 add_test(NAME poco_call_builder COMMAND $<TARGET_FILE:poco_call_builder>)
 set_tests_properties(poco_call_builder PROPERTIES TIMEOUT 10)
 
+# && and || evaluate the right operand only when the left one leaves the
+# result undecided.  Each script ends with an out-of-bounds store when a case
+# fails, so a wrong result is a non-zero exit as well as a FAIL line.
+foreach(POCO_SC_CASE
+        "short_circuit_and_skips_right_operand_when_left_is_false|and_skips_right_operand.poc"
+        "short_circuit_or_skips_right_operand_when_left_is_true|or_skips_right_operand.poc"
+        "short_circuit_evaluates_right_operand_when_needed|evaluates_right_operand_when_needed.poc"
+        "short_circuit_guarded_index_does_not_fault_at_bound|guarded_index.poc"
+        "short_circuit_null_guard_does_not_dereference|null_guard.poc"
+        "short_circuit_result_is_int_zero_or_one_for_int_long_pointer_double|result_is_int_zero_or_one.poc"
+        "short_circuit_nested_and_mixed_chains_evaluate_left_to_right|nested_and_mixed_chains.poc"
+        "short_circuit_constant_left_operand_does_not_emit_side_effects|constant_left_operand.poc"
+        "short_circuit_in_if_while_for_and_ternary_conditions|conditions.poc"
+        "preprocessor_if_logical_operators_short_circuit|preprocessor_if.poc"
+        "truth_value_of_conditions_compares_with_zero|truth_value.poc"
+        "logical_not_works_on_pointer_long_and_double|logical_not.poc")
+    string(REPLACE "|" ";" POCO_SC_PARTS "${POCO_SC_CASE}")
+    list(GET POCO_SC_PARTS 0 POCO_SC_NAME)
+    list(GET POCO_SC_PARTS 1 POCO_SC_FILE)
+    add_test(
+        NAME "poco_${POCO_SC_NAME}"
+        COMMAND $<TARGET_FILE:poco_cli>
+            "${CMAKE_CURRENT_SOURCE_DIR}/short_circuit/${POCO_SC_FILE}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/short_circuit"
+    )
+    set_tests_properties("poco_${POCO_SC_NAME}" PROPERTIES
+        FAIL_REGULAR_EXPRESSION "FAIL:|Error"
+        TIMEOUT 10
+    )
+endforeach()
+
+# The ?: conditional operator.  Each script ends with an out-of-bounds store
+# when a case fails, so a wrong result is a non-zero exit as well as a FAIL
+# line.  The misuse cases are driven by expect_compile_errors.cmake, which
+# requires each one to be rejected with its own diagnostic.
+foreach(POCO_COND_CASE
+        "conditional_selects_the_arm_by_c_truth|selects_the_arm_by_c_truth.poc"
+        "conditional_evaluates_exactly_one_arm|evaluates_exactly_one_arm.poc"
+        "conditional_is_right_associative_and_binds_below_or_above_assignment|right_associative_and_precedence.poc"
+        "conditional_middle_operand_may_contain_a_comma|middle_operand_may_contain_a_comma.poc"
+        "conditional_arithmetic_arms_use_the_usual_conversions|arithmetic_arms.poc"
+        "conditional_pointer_arms_null_constant_and_void_pointer|pointer_arms.poc"
+        "conditional_void_arms|void_arms.poc"
+        "conditional_constant_condition_folds_and_works_in_static_initializers|constant_condition.poc"
+        "preprocessor_if_accepts_the_conditional_operator|preprocessor_if.poc"
+        "conditional_in_if_while_for_and_return|in_if_while_for_and_return.poc"
+        "constant_int_expressions_keep_every_bit|constant_int_wider_than_a_byte.poc"
+        "unevaluated_constant_operands_fold_quietly|unevaluated_operands_fold_quietly.poc")
+    string(REPLACE "|" ";" POCO_COND_PARTS "${POCO_COND_CASE}")
+    list(GET POCO_COND_PARTS 0 POCO_COND_NAME)
+    list(GET POCO_COND_PARTS 1 POCO_COND_FILE)
+    add_test(
+        NAME "poco_${POCO_COND_NAME}"
+        COMMAND $<TARGET_FILE:poco_cli>
+            "${CMAKE_CURRENT_SOURCE_DIR}/conditional/${POCO_COND_FILE}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/conditional"
+    )
+    set_tests_properties("poco_${POCO_COND_NAME}" PROPERTIES
+        PASS_REGULAR_EXPRESSION "${POCO_COND_NAME} OK"
+        FAIL_REGULAR_EXPRESSION "FAIL:|Error"
+        TIMEOUT 10
+    )
+endforeach()
+foreach(POCO_COND_GROUP
+        "conditional_incompatible_arms_are_a_compile_error|incompatible"
+        "conditional_result_is_not_an_lvalue|lvalue"
+        "evaluated_constant_operands_that_cannot_be_evaluated_are_errors|constant"
+        "evaluated_constant_division_by_zero_in_code_fails_at_run_time|runtime")
+    string(REPLACE "|" ";" POCO_COND_PARTS "${POCO_COND_GROUP}")
+    list(GET POCO_COND_PARTS 0 POCO_COND_NAME)
+    list(GET POCO_COND_PARTS 1 POCO_COND_KIND)
+    add_test(
+        NAME "poco_${POCO_COND_NAME}"
+        COMMAND ${CMAKE_COMMAND}
+            "-DPOCO_EXECUTABLE=$<TARGET_FILE:poco_cli>"
+            "-DCASE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/conditional/errors"
+            "-DGROUP=${POCO_COND_KIND}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/conditional/expect_compile_errors.cmake"
+    )
+    set_tests_properties("poco_${POCO_COND_NAME}" PROPERTIES TIMEOUT 120)
+endforeach()
+
+# A call to a variadic Poco function pops what it pushed, with variadic
+# arguments of mixed sizes and nested calls.
+add_test(
+    NAME poco_variadic_function_calls_keep_the_stack_balanced
+    COMMAND $<TARGET_FILE:poco_cli>
+        "${CMAKE_CURRENT_SOURCE_DIR}/variadic/poco_function_stack_balance.poc"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/variadic"
+)
+set_tests_properties(poco_variadic_function_calls_keep_the_stack_balanced PROPERTIES
+    PASS_REGULAR_EXPRESSION "poco_variadic_function_calls_keep_the_stack_balanced OK"
+    FAIL_REGULAR_EXPRESSION "FAIL:|Error"
+    TIMEOUT 30
+)
+
+# Division and remainder: x % 0 stops as x / 0 does, and INT_MIN / -1 and
+# INT_MIN % -1 give the wrapped result instead of trapping the host.
+add_test(
+    NAME poco_division_and_remainder_edge_cases
+    COMMAND $<TARGET_FILE:poco_cli>
+        "${CMAKE_CURRENT_SOURCE_DIR}/arith/division_edge_cases.poc"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/arith"
+)
+set_tests_properties(poco_division_and_remainder_edge_cases PROPERTIES
+    PASS_REGULAR_EXPRESSION "poco_division_edge_cases OK"
+    FAIL_REGULAR_EXPRESSION "FAIL:|Error"
+    TIMEOUT 10
+)
+
+# C's integer promotions and usual arithmetic conversions for the result types
+# of arithmetic, shift, comparison and compound-assignment operators.
+add_test(
+    NAME poco_binary_operators_apply_the_integer_promotions
+    COMMAND $<TARGET_FILE:poco_cli>
+        "${CMAKE_CURRENT_SOURCE_DIR}/arith/integer_promotions.poc"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/arith"
+)
+set_tests_properties(poco_binary_operators_apply_the_integer_promotions PROPERTIES
+    PASS_REGULAR_EXPRESSION "poco_integer_promotions OK"
+    FAIL_REGULAR_EXPRESSION "FAIL:|Error"
+    TIMEOUT 10
+)
+
+# The public API version is 2.1.0: ?: is an additive language change.
+add_test(NAME poco_api_version_is_2_1_0 COMMAND $<TARGET_FILE:poco_cli> --version)
+set_tests_properties(poco_api_version_is_2_1_0 PROPERTIES
+    PASS_REGULAR_EXPRESSION "^poco version 2\\.1\\.0\n"
+    TIMEOUT 10
+)
+
+# An activation in library scope ACTIVATION keeps its libraries, and with them
+# script malloc blocks, initialised across named calls until reset or release.
+add_executable(poco_library_scope library_scope/library_scope.c)
+target_compile_definitions(poco_library_scope PRIVATE
+    POCO_LIBRARY_SCOPE_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/library_scope"
+)
+target_link_libraries(poco_library_scope PRIVATE Poco::poco)
+set_target_properties(poco_library_scope PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED YES
+)
+add_test(NAME poco_library_scope COMMAND $<TARGET_FILE:poco_library_scope>)
+set_tests_properties(poco_library_scope PROPERTIES TIMEOUT 10)
+
 # A by-name call can be cancelled through the activation's cancel callback.
 # The fixture's spin_forever() only ends when the callback says so, so the
 # timeout below is this test's assertion against a call that cannot be stopped.
@@ -1295,13 +1533,17 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang")
     target_compile_options(poco_core PRIVATE -mno-global-merge)
 endif()
 
-add_test(
-    NAME "poco_global_state_inventory"
-    COMMAND "${CMAKE_COMMAND}"
-        "-DPOCO_CORE_LIBRARY=$<TARGET_FILE:poco_core>"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/verify-global-state.cmake"
-)
-set_tests_properties("poco_global_state_inventory" PROPERTIES TIMEOUT 30)
+# The audit reads section names with nm or objdump, which a Windows build
+# does not have; the source it audits is the same everywhere.
+if(NOT WIN32)
+    add_test(
+        NAME "poco_global_state_inventory"
+        COMMAND "${CMAKE_COMMAND}"
+            "-DPOCO_CORE_LIBRARY=$<TARGET_FILE:poco_core>"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/verify-global-state.cmake"
+    )
+    set_tests_properties("poco_global_state_inventory" PROPERTIES TIMEOUT 30)
+endif()
 
 # The String experiment is compiled by no other configuration, so without this
 # it goes back to rotting the moment someone edits the code around it.
