@@ -72,7 +72,9 @@ typedef struct file_stack { /* file management structure for #includes */
 	} source;
 
 	char* name;
+	const char* presumed_name; /* #line identity, independent of the input path */
 	long line_count;
+	size_t source_index;
 	Fsflags flags;
 	PoBoolean native_region; /* '#pragma poco native' state on entry */
 } File_stack;
@@ -107,6 +109,8 @@ typedef struct tstack {
 	Tunion val;
 	PToken_t type;
 	long line_num;
+	size_t source_index;
+	const char* presumed_name;
 	short char_num;
 	short ctoke_size;
 	char ctoke[MAX_SYM_LEN];

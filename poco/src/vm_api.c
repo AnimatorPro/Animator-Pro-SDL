@@ -957,6 +957,39 @@ static int poco_api_hide_compiled_source_path(Poco_run_env* executable, const ch
 											  source_path, source_name);
 }
 
+/* The image already has a source-index field on every line record. Keep
+ * translation-unit entries intact and append names introduced by #line. */
+static bool poco_api_add_logical_sources(PocoProgram* program, const Poco_cb* owner)
+{
+	const PocoLogicalSource* source;
+	PocoProgramSource* entries;
+
+	if (owner->logical_sources == NULL) {
+		return true;
+	}
+	if (owner->next_logical_source > SIZE_MAX / sizeof(*entries)) {
+		return false;
+	}
+	entries = realloc(program->sources, owner->next_logical_source * sizeof(*entries));
+	if (entries == NULL) {
+		return false;
+	}
+	memset(entries + program->source_count, 0,
+		   (owner->next_logical_source - program->source_count) * sizeof(*entries));
+	program->sources = entries;
+	program->source_count = owner->next_logical_source;
+	for (source = owner->logical_sources; source != NULL; source = source->next) {
+		PocoProgramSource* entry = &entries[source->index];
+
+		entry->name = po_copy_string(source->name);
+		entry->path = po_copy_string(source->name);
+		if (entry->name == NULL || entry->path == NULL) {
+			return false;
+		}
+	}
+	return true;
+}
+
 PocoStatus po_vm_compile_sources(PocoVm* vm, const char* const* source_names,
 								 const char* const* physical_source_paths,
 								 const char* const* sources, const size_t* source_lengths,
@@ -1181,7 +1214,8 @@ PocoStatus po_vm_compile_sources(PocoVm* vm, const char* const* source_names,
 		program->code.allocation_owner = executable->compile_pcb;
 	}
 	++vm->program_count;
-	if (!poco_api_index_literals(&program->code, program->code.literals)) {
+	if (!poco_api_add_logical_sources(program, program->code.allocation_owner) ||
+		!poco_api_index_literals(&program->code, program->code.literals)) {
 		poco_program_destroy(program);
 		return POCO_STATUS_OUT_OF_MEMORY;
 	}

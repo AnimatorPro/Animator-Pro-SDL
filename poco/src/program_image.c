@@ -780,7 +780,7 @@ static PoProgramImageStatus po_encode_prototypes(PoWriter* section, const PoFram
 				return map_status;
 			}
 			if (!po_writer_u64(section, ordinal) ||
-				!po_writer_u32(section, (uint32_t)frame->unit_index) ||
+				!po_writer_u32(section, (uint32_t)frame->ld->source_indices[line]) ||
 				!po_writer_u64(section, (uint64_t)(int64_t)frame->ld->lines[line])) {
 				return PO_PROGRAM_IMAGE_OUT_OF_MEMORY;
 			}
@@ -1620,13 +1620,13 @@ static PoProgramImageStatus po_decode_prototypes(PoSectionView section, Poco_cb*
 			return status;
 		}
 		if (!po_reader_u32(&reader, &line_count) || line_count > INT_MAX ||
-			(line_count != 0 && SIZE_MAX / (size_t)line_count < 2 * sizeof(long)) ||
+			(line_count != 0 && SIZE_MAX / (size_t)line_count < 3 * sizeof(long)) ||
 			line_count > (reader.size - reader.offset) / 20u) {
 			free(frames);
 			return PO_PROGRAM_IMAGE_MALFORMED;
 		}
 		if (line_count != 0) {
-			size_t bytes = (size_t)line_count * 2 * sizeof(long);
+			size_t bytes = (size_t)line_count * 3 * sizeof(long);
 			long* values;
 			frame->ld = po_memzalloc(owner, sizeof(*frame->ld));
 			values = po_memzalloc(owner, bytes);
@@ -1637,6 +1637,7 @@ static PoProgramImageStatus po_decode_prototypes(PoSectionView section, Poco_cb*
 			frame->ld->count = frame->ld->alloc = (int)line_count;
 			frame->ld->offsets = values;
 			frame->ld->lines = values + line_count;
+			frame->ld->source_indices = values + 2 * (size_t)line_count;
 			/* offsets are read as instruction ordinals and stay ordinals until
 			 * po_relocate_line_offsets rewrites them to native byte offsets,
 			 * once po_decode_code has rebuilt this frame's native code. */
@@ -1652,10 +1653,11 @@ static PoProgramImageStatus po_decode_prototypes(PoSectionView section, Poco_cb*
 					free(frames);
 					return PO_PROGRAM_IMAGE_UNSUPPORTED;
 				}
-				if (!po_reader_u32(&reader, &file_index) || file_index != unit_index) {
+				if (!po_reader_u32(&reader, &file_index) || file_index > INT32_MAX) {
 					free(frames);
 					return PO_PROGRAM_IMAGE_MALFORMED;
 				}
+				frame->ld->source_indices[line] = (long)file_index;
 				if (!po_reader_u64(&reader, &value)) {
 					free(frames);
 					return PO_PROGRAM_IMAGE_MALFORMED;

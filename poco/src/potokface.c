@@ -154,12 +154,14 @@ NEED_MORE:
 	{
 		ts->type = po_ptoken(TOK_EOF);
 		ts->line_num = 0;
+		ts->presumed_name = NULL;
 		ts->char_num = 0;
 		ts->ctoke[0] = '\0';
 		prev_ts = ts;
 		ts = ts->next = new_token(pcb);
 		ts->type = po_ptoken(TOK_EOF);
 		ts->line_num = 0;
+		ts->presumed_name = NULL;
 		ts->char_num = 0;
 		ts->ctoke[0] = '\0';
 		goto ENDFILE;
@@ -174,6 +176,8 @@ NEED_MORE:
 		 * lookahead has already read past the region's closing pragma. */
 		ts->native_region = pcb->t.native_region;
 		ts->line_num = line_count;
+		ts->source_index = pcb->t.file_stack->source_index;
+		ts->presumed_name = pcb->t.file_stack->presumed_name;
 
 		line_pos = (char*)tokenize_word((UBYTE*)line_pos, (UBYTE*)ts->ctoke, (UBYTE*)strwrk,
 										&ctoke_size, &token_type, false);

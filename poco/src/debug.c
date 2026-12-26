@@ -4,6 +4,7 @@
 
 #include "debug_internal.h"
 #include "program_internal.h"
+#include "trace.h"
 
 #include <limits.h>
 #include <stdint.h>
@@ -15,6 +16,7 @@ typedef struct PocoLineBreakpoint {
 	const Func_frame* frame;
 	long offset;
 	long line;
+	long source_index;
 } PocoLineBreakpoint;
 
 typedef enum PocoDebugRunMode {
@@ -41,6 +43,7 @@ struct PocoDebugSession {
 	PocoDebugRunMode run_mode;
 	const Func_frame* step_frame;
 	long step_line;
+	long step_source;
 	size_t current_depth;
 	size_t step_depth;
 	unsigned int pause_depth;
@@ -65,25 +68,12 @@ static const Func_frame* po_debug_find_frame(const PocoActivation* activation,
 
 static int po_debug_line_for_offset(const Line_data* data, long offset, long* out_line)
 {
-	int low;
-	int high;
+	const int entry = po_find_line_entry(data, offset);
 
-	if (data == NULL || data->count <= 0 || data->offsets == NULL || data->lines == NULL ||
-		offset < data->offsets[0]) {
+	if (entry < 0) {
 		return 0;
 	}
-	low = 0;
-	high = data->count;
-	while (low < high) {
-		int middle = low + (high - low) / 2;
-
-		if (data->offsets[middle] <= offset) {
-			low = middle + 1;
-		} else {
-			high = middle;
-		}
-	}
-	*out_line = data->lines[low - 1];
+	*out_line = data->lines[entry];
 	return 1;
 }
 
@@ -107,6 +97,9 @@ static int po_debug_line_target_compare(const void* left_pointer, const void* ri
 	}
 	if (left_frame > right_frame) {
 		return 1;
+	}
+	if (left->source_index != right->source_index) {
+		return left->source_index < right->source_index ? -1 : 1;
 	}
 	return left->offset < right->offset ? -1 : left->offset > right->offset;
 }
@@ -143,10 +136,10 @@ static PocoStatus po_debug_build_line_targets(PocoDebugSession* session)
 		}
 		for (index = 0; index < frame->ld->count; ++index) {
 			PocoLineBreakpoint* target;
-			long mapped_line;
+			const int entry = po_find_line_entry(frame->ld, frame->ld->offsets[index]);
 
-			if (!po_debug_line_for_offset(frame->ld, frame->ld->offsets[index], &mapped_line) ||
-				mapped_line != frame->ld->lines[index]) {
+			if (entry < 0 || frame->ld->lines[entry] != frame->ld->lines[index] ||
+				frame->ld->source_indices[entry] != frame->ld->source_indices[index]) {
 				continue;
 			}
 			target = &session->line_targets[session->line_target_count++];
@@ -154,6 +147,7 @@ static PocoStatus po_debug_build_line_targets(PocoDebugSession* session)
 			target->frame = frame;
 			target->offset = frame->ld->offsets[index];
 			target->line = frame->ld->lines[index];
+			target->source_index = frame->ld->source_indices[index];
 		}
 	}
 	qsort(session->line_targets, session->line_target_count, sizeof(*session->line_targets),
@@ -164,7 +158,8 @@ static PocoStatus po_debug_build_line_targets(PocoDebugSession* session)
 
 		if (target->line <= 0 ||
 			(write_index != 0 && session->line_targets[write_index - 1].line == target->line &&
-			 session->line_targets[write_index - 1].frame == target->frame)) {
+			 session->line_targets[write_index - 1].frame == target->frame &&
+			 session->line_targets[write_index - 1].source_index == target->source_index)) {
 			continue;
 		}
 		session->line_targets[write_index++] = *target;
@@ -272,6 +267,9 @@ PocoStatus poco_debug_current_location(const PocoDebugSession* session,
 									   PocoDebugLocation* out_location)
 {
 	const PocoProgram* program;
+	const Line_data* data;
+	size_t file_index;
+	int entry;
 
 	if (session == NULL || out_location == NULL) {
 		return POCO_STATUS_NULL_REFERENCE;
@@ -283,11 +281,14 @@ PocoStatus poco_debug_current_location(const PocoDebugSession* session,
 		return POCO_STATUS_NOT_FOUND;
 	}
 	program = session->activation->program;
-	if (program->sources == NULL || session->current_frame->unit_index >= program->source_count) {
+	data = session->current_frame->ld;
+	entry = po_find_line_entry(data, session->current_offset);
+	file_index = entry >= 0 ? (size_t)data->source_indices[entry] : session->current_frame->unit_index;
+	if (program->sources == NULL || file_index >= program->source_count) {
 		return POCO_STATUS_NOT_FOUND;
 	}
 	{
-		const PocoProgramSource* source = &program->sources[session->current_frame->unit_index];
+		const PocoProgramSource* source = &program->sources[file_index];
 		out_location->file = source->path != NULL ? source->path : source->name;
 	}
 	out_location->line = session->current_line;
@@ -407,6 +408,8 @@ static PocoStatus po_debug_set_run_mode(PocoDebugSession* session, PocoDebugRunM
 	session->run_mode = mode;
 	session->step_frame = session->current_frame;
 	session->step_line = session->current_line;
+	const int entry = po_find_line_entry(session->current_frame->ld, session->current_offset);
+	session->step_source = entry >= 0 ? session->current_frame->ld->source_indices[entry] : -1;
 	session->step_depth = session->current_depth;
 	return POCO_STATUS_OK;
 }
@@ -704,10 +707,13 @@ void po_debug_instruction_hook(PocoActivation* activation, Code* instruction, vo
 		return;
 	}
 	offset = instruction - frame->code_pt;
-	if (!po_debug_line_for_offset(frame->ld, offset, &line)) {
+	const int entry = po_find_line_entry(frame->ld, offset);
+	if (entry < 0) {
 		return;
 	}
-	location_changed = frame != session->step_frame || line != session->step_line;
+	line = frame->ld->lines[entry];
+	location_changed = frame != session->step_frame || line != session->step_line ||
+					   frame->ld->source_indices[entry] != session->step_source;
 	stepping_pause = (session->run_mode == POCO_DEBUG_RUN_STEP_INTO && location_changed) ||
 					 (session->run_mode == POCO_DEBUG_RUN_NEXT_OVER && location_changed &&
 					  activation->debug_call_depth <= session->step_depth);

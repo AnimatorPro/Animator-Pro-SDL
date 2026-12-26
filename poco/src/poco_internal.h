@@ -227,6 +227,12 @@ typedef enum po_nesting {
  * the poco control block, used during compile...
  *--------------------------------------------------------------------------*/
 
+typedef struct PocoLogicalSource {
+	struct PocoLogicalSource* next;
+	char* name;
+	size_t index;
+} PocoLogicalSource;
+
 typedef struct poco_cb {
 	Poco_run_env run; /* the program image being emitted */
 	FILE* po_dump_file;
@@ -242,6 +248,7 @@ typedef struct poco_cb {
 	Symbol* fsym;
 	Errcode global_err;
 	long error_line_number;
+	const char* error_presumed_name;
 	long error_char_number;
 	struct poco_frame* rframe;
 	Loop_frame* loops;
@@ -259,6 +266,8 @@ typedef struct poco_cb {
 	SHORT pp_eval_ttype;           /* Current preprocessor evaluator token type */
 	const char* current_unit_name; /* Current translation-unit identity */
 	size_t current_unit_index;
+	PocoLogicalSource* logical_sources;
+	size_t next_logical_source;
 	const size_t* current_use_indices; /* directly used, already compiled units */
 	size_t current_use_count;
 	bool compile_aborted; /* set to true when a fatal error occurs */

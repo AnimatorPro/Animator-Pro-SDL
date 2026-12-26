@@ -924,6 +924,14 @@ target_link_libraries(poco_trace_line PRIVATE Poco::poco)
 add_test(NAME poco_trace_line COMMAND $<TARGET_FILE:poco_trace_line>)
 set_tests_properties(poco_trace_line PROPERTIES TIMEOUT 10)
 
+add_executable(poco_line_control line_control/line_control.c)
+target_link_libraries(poco_line_control PRIVATE Poco::poco)
+add_test(NAME poco_line_control_preprocessor COMMAND poco_line_control preprocessor)
+add_test(NAME poco_line_control_diagnostics COMMAND poco_line_control diagnostics)
+add_test(NAME poco_line_control_serialized_locations COMMAND poco_line_control serialized)
+set_tests_properties(poco_line_control_diagnostics PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
 # A run-time error reaches the diagnostic callback with its specific reason, the
 # function, and the file and line of that function's own source unit.
 add_executable(poco_runtime_error_report runtime_error_report/runtime_error_report.c)
