@@ -60,12 +60,13 @@
  ****************************************************************************/
 Line_data* po_new_line_data(Poco_cb* pcb)
 {
-#define DSIZE SMALLBLK_CACHE_SIZE / (2 * sizeof(long))
+#define DSIZE (SMALLBLK_CACHE_SIZE / (3 * sizeof(long)))
 	Line_data* new;
 
 	new = po_memzalloc(pcb, sizeof(*new));
 	new->offsets = po_cache_malloc(pcb, &pcb->smallblk_cache);
 	new->lines = new->offsets + DSIZE;
+	new->source_indices = new->lines + DSIZE;
 	new->alloc = DSIZE;
 	return (new);
 }
@@ -75,16 +76,22 @@ Line_data* po_new_line_data(Poco_cb* pcb)
  ****************************************************************************/
 static bool resize_line_data(Poco_cb* pcb, Line_data* ld, int nalloc)
 {
-	long *no, *nl;
+	long *no, *nl, *indices;
 	int count = ld->count;
 
-	no = po_memalloc(pcb, nalloc * 2 * sizeof(long));
+	no = po_memalloc(pcb, nalloc * 3 * sizeof(long));
+	if (no == NULL) {
+		return false;
+	}
 	nl = no + nalloc;
+	indices = nl + nalloc;
 	poco_copy_bytes(ld->offsets, no, count * sizeof(long));
 	poco_copy_bytes(ld->lines, nl, count * sizeof(long));
+	poco_copy_bytes(ld->source_indices, indices, count * sizeof(long));
 	po_freemem(ld->offsets);
 	ld->offsets = no;
 	ld->lines = nl;
+	ld->source_indices = indices;
 	ld->alloc = nalloc;
 	return (true);
 }
@@ -126,7 +133,7 @@ void po_free_line_data(Line_data* ld)
  * add a new line number/code offset pair to a line_data struct.
  * if we are out of room, we resize the data area to twice its current size.
  ****************************************************************************/
-bool po_add_line_data(Poco_cb* pcb, Line_data* ld, long offset, long line)
+bool po_add_line_data(Poco_cb* pcb, Line_data* ld, long offset, long line, size_t source_index)
 {
 	int count;
 
@@ -146,21 +153,21 @@ bool po_add_line_data(Poco_cb* pcb, Line_data* ld, long offset, long line)
 	}
 	ld->offsets[count] = offset;
 	ld->lines[count] = line;
+	ld->source_indices[count] = (long)source_index;
 	ld->count += 1;
 	return (true);
 }
 
 /*****************************************************************************
- * find the source code line number for a given code offset: the line of the
- * last statement whose code starts at or before it.  0 if there is none.
+ * Find the last statement that starts at or before the code offset.
  ****************************************************************************/
-static long find_line(const Line_data* ld, long offset)
+int po_find_line_entry(const Line_data* ld, long offset)
 {
 	int low = 0;
 	int high;
 
 	if (ld == NULL || ld->count <= 0 || offset < ld->offsets[0]) {
-		return 0;
+		return -1;
 	}
 	high = ld->count;
 	while (low < high) {
@@ -172,7 +179,7 @@ static long find_line(const Line_data* ld, long offset)
 			high = middle;
 		}
 	}
-	return ld->lines[low - 1];
+	return low - 1;
 }
 
 /*****************************************************************************
@@ -209,18 +216,17 @@ static Func_frame* which_frame(PocoActivation* pe, void* ipin)
 }
 
 /*****************************************************************************
- * the name of the source unit a function was compiled from, from the program's
- * source table (which a loaded image keeps too); NULL when there is none.
+ * Resolve the statement's source index through the program's source table,
+ * which a loaded image keeps too.
  ****************************************************************************/
-static const char* unit_name(const PocoActivation* pe, const Func_frame* fuf)
+static const char* source_name_for_index(const PocoActivation* pe, size_t source_index)
 {
 	const PocoProgram* program = pe != NULL ? pe->program : NULL;
 
-	if (fuf == NULL || program == NULL || program->sources == NULL ||
-		fuf->unit_index >= program->source_count) {
+	if (program == NULL || program->sources == NULL || source_index >= program->source_count) {
 		return NULL;
 	}
-	return program->sources[fuf->unit_index].name;
+	return program->sources[source_index].name;
 }
 
 /*****************************************************************************
@@ -228,9 +234,12 @@ static const char* unit_name(const PocoActivation* pe, const Func_frame* fuf)
  * and may sit on the first byte of the next statement; the byte before it is
  * inside the failing instruction.
  ****************************************************************************/
-static long fault_line(const Func_frame* fuf, const Pt_num* ip)
+static long fault_location(const Func_frame* fuf, const Pt_num* ip, size_t* source_index)
 {
-	return find_line(fuf->ld, (long)((const Code*)ip - fuf->code_pt) - 1);
+	const int entry = po_find_line_entry(fuf->ld, (long)((const Code*)ip - fuf->code_pt) - 1);
+
+	*source_index = entry >= 0 ? (size_t)fuf->ld->source_indices[entry] : fuf->unit_index;
+	return entry >= 0 ? fuf->ld->lines[entry] : 0;
 }
 
 void po_clear_fault(PocoActivation* pe)
@@ -252,7 +261,7 @@ void po_record_fault(PocoActivation* pe, Pt_num* ip, Errcode err, Errcode cerr,
 	pe->fault.err = err;
 	pe->fault.outside_vm_region = outside_vm_region;
 	pe->fault.frame = fuf = which_frame(pe, ip);
-	pe->fault.line = fuf != NULL ? fault_line(fuf, ip) : 0;
+	pe->fault.line = fuf != NULL ? fault_location(fuf, ip, &pe->fault.source_index) : 0;
 	pe->fault.library_function = cerr ? find_builtin_name(pe, ip->func) : NULL;
 	pe->fault.library_code = cerr ? ip->func : NULL;
 }
@@ -291,7 +300,7 @@ void po_report_run_failure(PocoActivation* pe, PocoStatus status, long line,
 	} else {
 		snprintf(message, sizeof(message), "%s", reason);
 	}
-	source_name = unit_name(pe, fault->frame);
+	source_name = fault->frame != NULL ? source_name_for_index(pe, fault->source_index) : NULL;
 	po_vm_report(pe->program->vm, status, source_name, fault->line != 0 ? fault->line : line, 0,
 				 message);
 }
@@ -390,11 +399,11 @@ void po_print_trace(PocoActivation* pe, FILE* tfile, Pt_num* stack, Pt_num* base
 	long line = 0;
 
 	if ((fuf = which_frame(pe, ip)) != NULL) {
-		const char* source_name = unit_name(pe, fuf);
+		size_t source_index;
+		const char* source_name;
 
-		/* The line counts through the failing function's own source unit, so
-		 * name that unit rather than the program's first one. */
-		line = fault_line(fuf, ip);
+		line = fault_location(fuf, ip, &source_index);
+		source_name = source_name_for_index(pe, source_index);
 		fprintf(tfile, "near line %ld of %s\n", line,
 				source_name != NULL ? source_name : pe->code->functions->name);
 	}

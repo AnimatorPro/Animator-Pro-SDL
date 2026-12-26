@@ -95,6 +95,7 @@ typedef struct line_data {
 	int alloc;
 	long* offsets;
 	long* lines;
+	long* source_indices;
 } Line_data;
 
 #define CFF_FIELDS      \

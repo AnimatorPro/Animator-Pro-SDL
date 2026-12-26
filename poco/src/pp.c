@@ -109,6 +109,7 @@
 #include "ppeval.h"
 #include "stdtypes.h"
 #include <ctype.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -216,6 +217,8 @@ void pp_say_fatal(Poco_cb* pcb, const char* fmt, ...)
 
 	if (pcb->t.file_stack != NULL) {
 		pcb->error_line_number = pcb->t.file_stack->line_count;
+		pcb->error_presumed_name = pcb->t.file_stack->presumed_name;
+		pcb->error_char_number = 0;
 	}
 	po_say_fatal(pcb, "%s", sbuf);
 }
@@ -393,6 +396,8 @@ static void new_file_stack_entry(Poco_cb* pcb, void* fp, char* fname, Fsflags fl
 
 	new_filep->source.file = fp;
 	new_filep->name = po_clone_string(pcb, fname);
+	new_filep->presumed_name = NULL;
+	new_filep->source_index = pcb->current_unit_index;
 	new_filep->line_count = 0;
 	new_filep->flags = flags;
 	new_filep->native_region = pcb->t.native_region;
@@ -411,6 +416,8 @@ static void new_buffer_stack_entry(Poco_cb* pcb, const char* source, size_t sour
 	new_filep->source.buffer.length = source_length;
 	new_filep->source.buffer.position = 0;
 	new_filep->name = po_clone_string(pcb, source_name);
+	new_filep->presumed_name = NULL;
+	new_filep->source_index = pcb->current_unit_index;
 	new_filep->line_count = 0;
 	new_filep->flags = FSF_ISBUFFER | FSF_MACSUB;
 	new_filep->native_region = pcb->t.native_region;
@@ -752,6 +759,35 @@ static char* pp_join_strings(char* dest, char* s)
 	return dest;
 }
 
+/* Escape the presumed file name so expanding __FILE__ yields one string token. */
+static bool pp_file_literal(Poco_cb* pcb, char* out, size_t capacity)
+{
+	const File_stack* source = pcb->t.file_stack;
+	const unsigned char* name = (const unsigned char*)(source->presumed_name != NULL
+														   ? source->presumed_name : source->name);
+	size_t size = 0;
+
+	out[size++] = '"';
+	while (*name != '\0') {
+		unsigned char byte = *name++;
+		if (size + 6 > capacity) {
+			pp_say_fatal(pcb, "__FILE__ exceeds the preprocessor line limit");
+			return false;
+		}
+		if (byte == '"' || byte == '\\') {
+			out[size++] = '\\';
+			out[size++] = (char)byte;
+		} else if (byte < ' ' || byte == 127) {
+			size += (size_t)snprintf(out + size, capacity - size, "\\%03o", (unsigned)byte);
+		} else {
+			out[size++] = (char)byte;
+		}
+	}
+	out[size++] = '"';
+	out[size] = '\0';
+	return true;
+}
+
 /*****************************************************************************
  * perform macro substitution.
  ****************************************************************************/
@@ -762,6 +798,7 @@ static char* pp_expand(Poco_cb* pcb, register char* outbuf, char* savbuf, Text_s
 	char* line;
 	char* template;
 	PPToken pptok;
+	char dtlbuf[LINE_MAX];
 
 	rv = line = outbuf;
 	template = ts->value;
@@ -770,14 +807,15 @@ static char* pp_expand(Poco_cb* pcb, register char* outbuf, char* savbuf, Text_s
 	{
 		time_t timenow;         /* time value return by time()			*/
 		char* ctimestr;         /* -> string returned by ctime()		*/
-		char dtlbuf[PATH_SIZE]; /* buffer for filename/date/time/line#	*/
 
 		pptok = *template;
 		template = dtlbuf;
 
 		switch (pptok) {
 			case PPTOK_SFILE:
-				sprintf(dtlbuf, "\"%s\"", pcb->t.file_stack->name);
+				if (!pp_file_literal(pcb, dtlbuf, sizeof(dtlbuf))) {
+					return outbuf;
+				}
 				goto SIMPLE_SUBSTITUTE;
 
 			case PPTOK_SLINE:
@@ -1717,6 +1755,105 @@ static void pp_include(Poco_cb* pcb, char* line, char* word_buf)
 	new_file_stack_entry(pcb, fp, path, FSF_ISFILE | FSF_MACSUB);
 }
 
+/* Intern diagnostic names for tokens, opcode locations and serialized images. */
+static PocoLogicalSource* pp_logical_source(Poco_cb* pcb, const char* name)
+{
+	PocoLogicalSource* source;
+
+	for (source = pcb->logical_sources; source != NULL; source = source->next) {
+		if (strcmp(source->name, name) == 0) {
+			return source;
+		}
+	}
+	if (pcb->next_logical_source >= INT32_MAX) {
+		pp_say_fatal(pcb, "too many #line file names");
+		return NULL;
+	}
+	source = po_memalloc(pcb, sizeof(*source));
+	if (source == NULL) {
+		return NULL;
+	}
+	source->name = po_clone_string(pcb, name);
+	if (source->name == NULL) {
+		return NULL;
+	}
+	source->index = pcb->next_logical_source++;
+	source->next = pcb->logical_sources;
+	pcb->logical_sources = source;
+	return source;
+}
+
+static void pp_line(Poco_cb* pcb, char* line, char* word_buf)
+{
+	File_stack* file = pcb->t.file_stack;
+	PocoLogicalSource* mapped = NULL;
+	long number = 0;
+
+	line = po_skip_space(line);
+	if (line == NULL) {
+		goto malformed;
+	}
+	/* Expand arguments just as ordinary tokens, keeping enough room to
+	 * grow the replacement even when the original directive was indented. */
+	memmove(pcb->t.line_b1, line, strlen(line) + 1);
+	line = (char*)prep_line(pcb, (UBYTE*)pcb->t.line_b1, (UBYTE*)word_buf, LINE_MAX);
+	PO_CHECK_ABORT_VOID(pcb);
+	line = po_skip_space(line);
+	if (line == NULL || *line < '0' || *line > '9') {
+		goto malformed;
+	}
+	do {
+		int digit = *line++ - '0';
+
+		if (number > (INT32_MAX - digit) / 10) {
+			goto malformed;
+		}
+		number = number * 10 + digit;
+	} while (*line >= '0' && *line <= '9');
+	if (number == 0) {
+		goto malformed;
+	}
+	line = po_skip_space(line);
+	if (line != NULL) {
+		char name[SZTOKE];
+		short length;
+		short type;
+		char* end;
+
+		if (*line != '"') {
+			goto malformed;
+		}
+		end = tokenize_word(line, word_buf, name, &length, &type, false);
+		if (end == NULL || type != TOK_QUO || end[-1] != '"' ||
+			po_skip_space(end) != NULL) {
+			goto malformed;
+		}
+		if (memchr(name, '\0', (size_t)length) != NULL) {
+			goto malformed;
+		}
+		mapped = pp_logical_source(pcb, name);
+		if (mapped == NULL) {
+			return;
+		}
+	} else if (file->presumed_name == NULL && file->pred != NULL &&
+			   !(file->pred->flags & FSF_ISLIB)) {
+		mapped = pp_logical_source(pcb, file->name);
+		if (mapped == NULL) {
+			return;
+		}
+	}
+
+	if (mapped != NULL) {
+		file->presumed_name = mapped->name;
+		file->source_index = mapped->index;
+	}
+	file->line_count = number - 1;
+	return;
+
+malformed:
+	pp_say_fatal(pcb, "expected #line followed by a decimal line from 1 to 2147483647 and an optional file name");
+}
+
 /*****************************************************************************
  * feed a line to the preprocessor, we know it starts with a sharp character.
  ****************************************************************************/
@@ -1766,7 +1903,7 @@ static void feed_preproc(Poco_cb* pcb, char* line, char* word_buf)
 		/* line */
 
 		else if (po_eqstrcmp(word_buf, "line") == 0 && pcb->t.out_of_it == 0) {
-			/* allow but ignore #line directives */
+			pp_line(pcb, line, word_buf);
 		}
 
 		/* pragma */

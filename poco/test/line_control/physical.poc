@@ -1,0 +1,7 @@
+#line 40 "nowhere/original.ls"
+#include "relative.inc"
+int main(void)
+{
+	return inner() == 300 && __LINE__ == 43 &&
+		   strcmp(__FILE__, "nowhere/original.ls") == 0 ? 0 : 1;
+}

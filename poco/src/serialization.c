@@ -131,15 +131,18 @@ static PocoStatus po_serialize_allocate(const PocoProgram* program, PocoDebugLev
 	for (source_index = 0; source_index < program->source_count; ++source_index) {
 		size_t name_size;
 		size_t path_size;
-		if (program->sources[source_index].name == NULL ||
-			(debug_level == POCO_DEBUG_LEVEL_EXTENDED &&
-			 (program->sources[source_index].path == NULL ||
-			  program->sources[source_index].path[0] == '\0'))) {
+		const PocoProgramSource* source = &program->sources[source_index];
+		const bool empty_alias = source->name != NULL && source->name[0] == '\0' &&
+								 source_index != program->primary_source_index;
+
+		if (source->name == NULL ||
+			(debug_level == POCO_DEBUG_LEVEL_EXTENDED && !empty_alias &&
+			 (source->path == NULL || source->path[0] == '\0'))) {
 			return POCO_STATUS_PARAMETER_RANGE;
 		}
-		name_size = strlen(program->sources[source_index].name);
-		path_size = debug_level == POCO_DEBUG_LEVEL_EXTENDED
-						? strlen(program->sources[source_index].path)
+		name_size = strlen(source->name);
+		path_size = debug_level == POCO_DEBUG_LEVEL_EXTENDED && source->path != NULL
+						? strlen(source->path)
 						: 0;
 		if (name_size > SIZE_MAX - PO_SERIALIZED_SOURCE_ENTRY_SIZE ||
 			path_size > SIZE_MAX - PO_SERIALIZED_SOURCE_ENTRY_SIZE - name_size ||
@@ -195,7 +198,9 @@ static PocoStatus po_serialize_allocate(const PocoProgram* program, PocoDebugLev
 	for (source_index = 0; source_index < program->source_count; ++source_index) {
 		const PocoProgramSource* source = &program->sources[source_index];
 		size_t name_size = strlen(source->name);
-		size_t path_size = debug_level == POCO_DEBUG_LEVEL_EXTENDED ? strlen(source->path) : 0;
+		size_t path_size = debug_level == POCO_DEBUG_LEVEL_EXTENDED && source->path != NULL
+							   ? strlen(source->path)
+							   : 0;
 		po_store_le64(archive + table_offset, (uint64_t)name_size);
 		po_store_le64(archive + table_offset + 8, (uint64_t)path_size);
 		memcpy(archive + table_offset + 16, source->hash, sizeof(source->hash));
@@ -273,6 +278,23 @@ PocoStatus poco_program_serialize_file(const PocoProgram* program, PocoDebugLeve
 									   FILE* file)
 {
 	return po_serialize_to_file(program, debug_level, file);
+}
+
+static bool po_serialized_frame_sources_valid(const Func_frame* frame, size_t source_count)
+{
+	for (; frame != NULL; frame = frame->next) {
+		if (frame->unit_index >= source_count) {
+			return false;
+		}
+		if (frame->ld != NULL) {
+			for (int i = 0; i < frame->ld->count; ++i) {
+				if ((size_t)frame->ld->source_indices[i] >= source_count) {
+					return false;
+				}
+			}
+		}
+	}
+	return true;
 }
 
 static PocoStatus po_vm_deserialize_buffer_impl(PocoVm* vm, const void* buffer, size_t buffer_size,
@@ -381,7 +403,8 @@ static PocoStatus po_vm_deserialize_buffer_impl(PocoVm* vm, const void* buffer, 
 		name_size = (size_t)name_size64;
 		path_size = (size_t)path_size64;
 		if ((view.debug_level == PO_BYTECODE_DEBUG_MINIMAL && path_size != 0) ||
-			(view.debug_level == PO_BYTECODE_DEBUG_EXTENDED && path_size == 0) ||
+			(view.debug_level == PO_BYTECODE_DEBUG_EXTENDED && path_size == 0 &&
+			 (source_index == primary_source || name_size != 0)) ||
 			name_size > source_table_size - source_offset - PO_SERIALIZED_SOURCE_ENTRY_SIZE ||
 			path_size >
 				source_table_size - source_offset - PO_SERIALIZED_SOURCE_ENTRY_SIZE - name_size) {
@@ -415,20 +438,10 @@ static PocoStatus po_vm_deserialize_buffer_impl(PocoVm* vm, const void* buffer, 
 		poco_program_destroy(program);
 		return POCO_STATUS_IMAGE_CORRUPT;
 	}
-	{
-		const Func_frame* frame;
-		for (frame = program->code.functions; frame != NULL; frame = frame->next) {
-			if (frame->unit_index >= source_count) {
-				poco_program_destroy(program);
-				return POCO_STATUS_IMAGE_CORRUPT;
-			}
-		}
-		for (frame = program->code.prototypes; frame != NULL; frame = frame->next) {
-			if (frame->unit_index >= source_count) {
-				poco_program_destroy(program);
-				return POCO_STATUS_IMAGE_CORRUPT;
-			}
-		}
+	if (!po_serialized_frame_sources_valid(program->code.functions, source_count) ||
+		!po_serialized_frame_sources_valid(program->code.prototypes, source_count)) {
+		poco_program_destroy(program);
+		return POCO_STATUS_IMAGE_CORRUPT;
 	}
 	program->source_name = strdup(program->sources[primary_source].name);
 	program->source_path = program->sources[primary_source].path != NULL

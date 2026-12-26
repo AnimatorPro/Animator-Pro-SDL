@@ -150,6 +150,7 @@ typedef struct Poco_fault {
 	const char* library_function;
 	const void* library_code; /* the routine library_function names */
 	long line;
+	size_t source_index;
 } Poco_fault;
 
 struct PocoActivation {

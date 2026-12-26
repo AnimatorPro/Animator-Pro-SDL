@@ -26,6 +26,7 @@
 
 #include "poco_internal.h"
 #include <ctype.h>
+#include <limits.h>
 #include <string.h>
 #include "chopper.h"
 
@@ -93,6 +94,7 @@ char* po_get_csource_line(Poco_cb* pcb)
 	 */
 
 	pcb->error_line_number = fstack->line_count;
+	pcb->error_presumed_name = fstack->presumed_name;
 
 	/*----------------------------------------------------------------------------
 	 * Loop to assemble a significant logical line.
@@ -127,6 +129,10 @@ char* po_get_csource_line(Poco_cb* pcb)
 				PO_CHECK_ABORT(pcb, NULL);
 			} else /* Not EOF, we got a line....	*/
 			{
+				if (fstack->line_count == LONG_MAX) {
+					po_say_fatal(pcb, "source line number out of range");
+					return NULL;
+				}
 				pcb->error_line_number = ++fstack->line_count; /* Count the line*/
 
 				icount = strlen(buf) - 1; /* Size of string, less \n char.*/

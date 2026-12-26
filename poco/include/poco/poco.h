@@ -895,9 +895,10 @@ PocoStatus poco_debug_attach(PocoActivation* activation, PocoDebugPauseCallback 
 void poco_debug_detach(PocoDebugSession* session);
 
 /*
- * Return the executing opcode's source location. The file is the retained
- * source path when extended debug metadata provides one, otherwise the
- * diagnostic source name. Before execution reaches mapped code this returns
+ * Return the executing opcode's source location. A location set by #line
+ * uses its logical source name and line. For other locations the file is
+ * the retained source path when extended debug metadata provides one,
+ * otherwise the diagnostic source name. Before execution reaches mapped code this returns
  * POCO_STATUS_NOT_FOUND.
  */
 PocoStatus poco_debug_current_location(const PocoDebugSession* session,

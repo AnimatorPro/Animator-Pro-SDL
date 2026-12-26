@@ -23,13 +23,16 @@ static void po_say_err(Poco_cb* pcb, char* s)
 	char errtxtbuf[128];
 	long line_num = 0;
 	long char_num = 0;
+	const char* name;
 
 	if (0 == (line_num = pcb->error_line_number)) {
 		if (pcb->curtoken != NULL) {
 			line_num = pcb->curtoken->line_num;
+			pcb->error_presumed_name = pcb->curtoken->presumed_name;
 			char_num = pcb->curtoken->char_num;
 		} else if (fs != NULL) {
 			line_num = fs->line_count;
+			pcb->error_presumed_name = fs->presumed_name;
 			char_num = 0;
 		}
 		pcb->error_line_number = line_num;
@@ -42,10 +45,14 @@ static void po_say_err(Poco_cb* pcb, char* s)
 		po_errtext(pcb->global_err, errtxtbuf);
 	}
 
-	if (fs == NULL) {
+	name = pcb->error_presumed_name;
+	if (name == NULL && fs != NULL) {
+		name = fs->name;
+	}
+	if (name == NULL) {
 		fprintf(t->err_file, "%s\n%s\n", errtxtbuf, s);
 	} else {
-		fprintf(t->err_file, "%s in %s near line %ld:\n%s\n", errtxtbuf, fs->name, line_num, s);
+		fprintf(t->err_file, "%s in %s near line %ld:\n%s\n", errtxtbuf, name, line_num, s);
 	}
 }
 

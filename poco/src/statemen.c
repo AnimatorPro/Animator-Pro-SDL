@@ -617,9 +617,11 @@ static void get_for(Poco_cb* pcb, Poco_frame* pf)
 	Loop_frame* lf;
 	long cpos;
 	long for_line;
+	size_t for_source;
 	bool got_cond = false;
 
 	for_line = pcb->curtoken->line_num;
+	for_source = pcb->curtoken->source_index;
 	if ((lf = start_loop(pcb, pf)) == NULL) {
 		return;
 	}
@@ -677,7 +679,7 @@ static void get_for(Poco_cb* pcb, Poco_frame* pf)
 	statement(pcb, pf);
 	/* continue runs the increment before the test, as in C */
 	lf->cont->code_pos = po_cbuf_code_size(&pf->fcd);
-	po_add_line_data(pcb, pf->ld, po_cbuf_code_size(&pf->fcd), for_line);
+	po_add_line_data(pcb, pf->ld, po_cbuf_code_size(&pf->fcd), for_line, for_source);
 	if (!po_concatenate_code(pcb, &pf->fcd, &efend->ecd)) {
 		goto OUT;
 	}
@@ -854,7 +856,8 @@ static void parse_statement(Poco_cb* pcb, Poco_frame* pf)
 	 */
 
 	if (pf->frame_type != FTY_STRUCT && linenum != 0) {
-		po_add_line_data(pcb, pf->ld, po_cbuf_code_size(&pf->fcd), linenum);
+		po_add_line_data(pcb, pf->ld, po_cbuf_code_size(&pf->fcd), linenum,
+						 pcb->curtoken->source_index);
 	}
 
 	if (!po_need_token(pcb)) {

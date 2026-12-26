@@ -180,6 +180,7 @@ static Errcode compile_poco_sources_with_vm(
 	}
 
 	pcb->run.vm = vm;
+	pcb->next_logical_source = source_count;
 	pcb->compile_aborted = false;
 	pcb->compile_err = Success;
 
@@ -272,7 +273,11 @@ OUT:
 	if (err != Success) {
 		*err_char = 0;
 		fs = pcb->t.file_stack;
-		if (fs == NULL || fs->line_count == 0) {
+		if (pcb->error_presumed_name != NULL) {
+			*err_line = pcb->error_line_number;
+			*err_char = pcb->error_char_number;
+			snprintf(err_file, err_file_capacity, "%s", pcb->error_presumed_name);
+		} else if (fs == NULL || fs->line_count == 0) {
 			*err_line = pcb->error_line_number;
 			*err_char = pcb->error_char_number;
 			snprintf(err_file, err_file_capacity, "%s", current_source_name);

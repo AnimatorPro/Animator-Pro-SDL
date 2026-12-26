@@ -4,6 +4,15 @@ Poco scripts are C.  This page records where an expression behaves in a way
 worth knowing, and what each operator does where Poco once differed from C.
 Anything not listed here follows C11.
 
+## Line control
+
+`#line 42 "original.poc"` sets the next line's logical location to line 42 of
+`original.poc`. Omit the filename to retain the current logical filename.
+The arguments may come from macros. The mapping affects `__LINE__` and
+`__FILE__` as well as compiler diagnostics and statement locations in runtime
+errors and the debugger. Compiled images retain mapped runtime locations.
+The directive does not change how Poco resolves physical includes.
+
 ## Truth
 
 `if`, `while`, `do`, `for`, `!`, `&&`, `||` and the condition of `?:` test an
